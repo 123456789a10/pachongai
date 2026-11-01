@@ -1,0 +1,150 @@
+/**
+ * Web Service Definition：搜索与抓取的 provider 注册、选择与统一错误（`ctx.web`）。
+ *
+ * 一个 provider 只注册，不拥有服务。选择在每次调用时解析：
+ * 配置了 id 就用它；未配置时必须有且仅有一个可用 provider。
+ *
+ * @module @coridis/web
+ */
+
+import { Service, type Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    web: WebRuntime
+  }
+}
+
+export interface WebSearchRequest {
+  readonly query: string
+  readonly maxResults?: number
+}
+
+export interface WebSearchSource {
+  readonly title: string
+  readonly url: string
+  readonly summary?: string
+}
+
+export interface WebSearchResult {
+  readonly sources: readonly WebSearchSource[]
+  readonly truncated?: boolean
+}
+
+export interface WebFetchRequest {
+  readonly url: string
+}
+
+export interface WebFetchResult {
+  readonly url: string
+  readonly status: number
+  readonly contentType?: string
+  readonly text: string
+}
+
+/** 搜索后端契约。`available()` 必须无副作用，用于调用前选择。 */
+export interface WebSearchProvider {
+  readonly id: string
+  available(): boolean
+  search(request: WebSearchRequest, signal: AbortSignal): Promise<WebSearchResult>
+}
+
+/** 抓取后端契约。 */
+export interface WebFetchProvider {
+  readonly id: string
+  available(): boolean
+  fetch(request: WebFetchRequest, signal: AbortSignal): Promise<WebFetchResult>
+}
+
+export type WebErrorCode =
+  | 'WEB_PROVIDER_CONFIGURED_MISSING'
+  | 'WEB_PROVIDER_CONFIGURED_UNAVAILABLE'
+  | 'WEB_PROVIDER_AMBIGUOUS'
+  | 'WEB_PROVIDER_UNAVAILABLE'
+  | 'WEB_DUPLICATE_PROVIDER'
+
+export class WebError extends Error {
+  constructor(message: string, readonly code: WebErrorCode) {
+    super(message)
+    this.name = 'WebError'
+  }
+}
+
+export interface Config {
+  /** 固定使用的搜索 provider id；缺省时自动选择唯一可用者。 */
+  searchProvider?: string
+  /** 固定使用的抓取 provider id；缺省时自动选择唯一可用者。 */
+  fetchProvider?: string
+}
+
+export const Config: z<Config> = z.object({
+  searchProvider: z.string(),
+  fetchProvider: z.string(),
+})
+
+/** Web 能力服务。 */
+export default class WebRuntime extends Service {
+  static Config = Config
+
+  private readonly searches = new Map<string, WebSearchProvider>()
+  private readonly fetches = new Map<string, WebFetchProvider>()
+  private readonly config: Config
+
+  constructor(ctx: Context, config: Config) {
+    super(ctx, 'web')
+    this.config = config
+  }
+
+  registerSearchProvider(provider: WebSearchProvider): () => void {
+    if (this.searches.has(provider.id)) {
+      throw new WebError(`搜索 provider ${provider.id} 重复注册`, 'WEB_DUPLICATE_PROVIDER')
+    }
+    this.searches.set(provider.id, provider)
+    return () => this.searches.delete(provider.id)
+  }
+
+  registerFetchProvider(provider: WebFetchProvider): () => void {
+    if (this.fetches.has(provider.id)) {
+      throw new WebError(`抓取 provider ${provider.id} 重复注册`, 'WEB_DUPLICATE_PROVIDER')
+    }
+    this.fetches.set(provider.id, provider)
+    return () => this.fetches.delete(provider.id)
+  }
+
+  search(request: WebSearchRequest, signal: AbortSignal): Promise<WebSearchResult> {
+    const provider = this.pick('search', this.config.searchProvider, this.searches)
+    return provider.search(request, signal)
+  }
+
+  fetch(request: WebFetchRequest, signal: AbortSignal): Promise<WebFetchResult> {
+    const provider = this.pick('fetch', this.config.fetchProvider, this.fetches)
+    return provider.fetch(request, signal)
+  }
+
+  private pick<T extends { id: string; available(): boolean }>(
+    kind: 'search' | 'fetch',
+    configured: string | undefined,
+    table: Map<string, T>,
+  ): T {
+    if (configured) {
+      const provider = table.get(configured)
+      if (!provider) {
+        throw new WebError(`配置的 ${kind} provider 不存在：${configured}`, 'WEB_PROVIDER_CONFIGURED_MISSING')
+      }
+      if (!provider.available()) {
+        throw new WebError(`配置的 ${kind} provider 不可用：${configured}`, 'WEB_PROVIDER_CONFIGURED_UNAVAILABLE')
+      }
+      return provider
+    }
+    const usable = [...table.values()].filter((provider) => provider.available())
+    if (usable.length === 1) return usable[0]!
+    if (usable.length === 0) {
+      throw new WebError(`没有可用的 ${kind} provider`, 'WEB_PROVIDER_UNAVAILABLE')
+    }
+    throw new WebError(
+      `存在多个可用的 ${kind} provider（${usable.map((p) => p.id).join(', ')}），请显式配置`,
+      'WEB_PROVIDER_AMBIGUOUS',
+    )
+  }
+}

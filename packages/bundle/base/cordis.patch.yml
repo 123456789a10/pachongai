@@ -1,0 +1,66 @@
+# @coridis/bundle-base：基础装配层。
+#
+# 一个 bundle 以“一次 insert”分发一组 Cordis 配置行；上层 profile 与用户
+# cordis.patch.yml 可以按 id 整行替换。当前仓库还没有 profile 组合器，
+# 因此根目录的 cordis.yml 先直接列出同一组行；组合器落地后本文件成为唯一来源。
+
+- insert:
+    - id: timer
+      name: '@deepseek-ai/cordis-plugin-timer'
+
+    # ---- 会话与核心服务 ---------------------------------------------------
+
+    - id: session
+      name: '@coridis/session'
+
+    - id: tools
+      name: '@coridis/tools'
+
+    - id: tool-executor-native
+      name: '@coridis/tool-executor-native'
+
+    - id: system-prompt
+      name: '@coridis/system-prompt'
+
+    - id: agents
+      name: '@coridis/agent'
+
+    - id: agent-loop
+      name: '@coridis/agent-loop'
+      config:
+        maxParallelToolCalls: 4
+        defaultModel: deepseek-chat
+
+    # ---- 模型 -------------------------------------------------------------
+
+    - id: llm
+      name: '@coridis/llm'
+
+    - id: llm-deepseek
+      name: '@coridis/llm-deepseek'
+      config:
+        apiKeyEnv: DEEPSEEK_API_KEY
+        baseUrlEnv: DEEPSEEK_BASE_URL
+        defaultModel: deepseek-chat
+
+    # ---- 文件系统 ---------------------------------------------------------
+
+    - id: fs-local
+      name: '@coridis/fs-local'
+
+    - id: tool-fs
+      name: '@coridis/tool-fs'
+
+    # ---- Web --------------------------------------------------------------
+
+    - id: web
+      name: '@coridis/web'
+
+    - id: web-fetch-http
+      name: '@coridis/web-fetch-http'
+
+    - id: web-search-deepseek
+      name: '@coridis/web-search-deepseek'
+
+    - id: tool-web
+      name: '@coridis/tool-web'

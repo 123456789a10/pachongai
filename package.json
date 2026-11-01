@@ -1,0 +1,39 @@
+{
+  "name": "coridis",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A minimal Cordis-style agent harness modeled on deepseek-harness.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "packageManager": "pnpm@10.15.0",
+  "scripts": {
+    "build": "pnpm -r run build",
+    "dev": "tsx apps/cli/src/bin.ts",
+    "coridis": "tsx apps/cli/src/bin.ts",
+    "clean": "rm -rf packages/*/*/lib apps/*/lib",
+    "test": "node --test tests/*.spec.ts",
+    "test:web-fetch": "node --test tests/web-fetch.spec.ts",
+    "typecheck:tests": "tsc -p tests/tsconfig.json",
+    "test:turn": "node --test tests/turn.spec.ts"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "^4.0.5",
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0",
+    "@coridis/agent": "workspace:*",
+    "@coridis/agent-loop": "workspace:*",
+    "@coridis/fs-local": "workspace:*",
+    "@coridis/llm": "workspace:*",
+    "@coridis/session": "workspace:*",
+    "@coridis/system-prompt": "workspace:*",
+    "@coridis/tool-fs": "workspace:*",
+    "@coridis/tools": "workspace:*",
+    "@coridis/web": "workspace:*",
+    "@coridis/web-fetch-http": "workspace:*",
+    "@coridis/tool-web": "workspace:*"
+  }
+}

@@ -1,0 +1,70 @@
+# coridis 默认装配（base profile）。
+#
+# 行序不代表加载顺序：激活由服务可用性驱动，分组只为阅读。
+# 图中的每个 id 都可以被上层 patch 按 id 整行替换。
+#
+# 角色对应关系：
+#   Service Definition  @coridis/session  @coridis/tools  system-prompt  agent  llm  web
+#   Provider            llm-deepseek  fs-local  web-fetch-http  web-search-deepseek
+#   Consumer            tool-executor-native  tool-fs  tool-web
+#   Driver              agent-loop
+
+- id: timer
+  name: '@deepseek-ai/cordis-plugin-timer'
+
+# ---- 会话与核心服务 -------------------------------------------------------
+
+- id: session
+  name: '@coridis/session'
+
+- id: tools
+  name: '@coridis/tools'
+
+- id: tool-executor-native
+  name: '@coridis/tool-executor-native'
+
+- id: system-prompt
+  name: '@coridis/system-prompt'
+
+- id: agents
+  name: '@coridis/agent'
+
+- id: agent-loop
+  name: '@coridis/agent-loop'
+  config:
+    maxParallelToolCalls: 4
+    defaultModel: deepseek-chat
+
+# ---- 模型 -----------------------------------------------------------------
+
+- id: llm
+  name: '@coridis/llm'
+
+- id: llm-deepseek
+  name: '@coridis/llm-deepseek'
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    baseUrlEnv: DEEPSEEK_BASE_URL
+    defaultModel: deepseek-chat
+
+# ---- 文件系统 -------------------------------------------------------------
+
+- id: fs-local
+  name: '@coridis/fs-local'
+
+- id: tool-fs
+  name: '@coridis/tool-fs'
+
+# ---- Web ------------------------------------------------------------------
+
+- id: web
+  name: '@coridis/web'
+
+- id: web-fetch-http
+  name: '@coridis/web-fetch-http'
+
+- id: web-search-deepseek
+  name: '@coridis/web-search-deepseek'
+
+- id: tool-web
+  name: '@coridis/tool-web'

@@ -1,0 +1,16 @@
+{
+  "name": "@coridis/bundle-base",
+  "version": "0.1.0",
+  "private": true,
+  "description": "基础装配层：以 cordis.patch.yml 分发一组有序插件行，供 profile 叠加。",
+  "type": "module",
+  "license": "MIT",
+  "coridis": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "cordis.patch.yml"
+  ]
+}

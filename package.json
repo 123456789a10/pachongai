@@ -38,6 +38,8 @@
     "@coridis/web-fetch-http": "workspace:*",
     "@coridis/tool-web": "workspace:*",
     "@coridis/llm-deepseek": "workspace:*",
-    "@coridis/web-search-deepseek": "workspace:*"
+    "@coridis/web-search-deepseek": "workspace:*",
+    "eslint": "^9.39.1",
+    "typescript-eslint": "^8.46.3"
   }
 }

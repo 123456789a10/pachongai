@@ -18,7 +18,8 @@
     "test:web-fetch": "node --test tests/web-fetch.spec.ts",
     "typecheck:tests": "tsc -p tests/tsconfig.json",
     "test:turn": "node --test tests/turn.spec.ts",
-    "test:live": "node --env-file=.env --test tests/live.spec.ts"
+    "test:live": "node --env-file=.env --test tests/live.spec.ts",
+    "lint": "eslint ."
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "^4.0.5",

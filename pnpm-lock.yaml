@@ -8,42 +8,6 @@ importers:
 
   .:
     devDependencies:
-      '@coridis/agent':
-        specifier: workspace:*
-        version: link:packages/core/agent
-      '@coridis/agent-loop':
-        specifier: workspace:*
-        version: link:packages/core/agent-loop
-      '@coridis/fs-local':
-        specifier: workspace:*
-        version: link:packages/fs/fs-local
-      '@coridis/llm':
-        specifier: workspace:*
-        version: link:packages/llm/llm
-      '@coridis/llm-deepseek':
-        specifier: workspace:*
-        version: link:packages/llm/llm-deepseek
-      '@coridis/session':
-        specifier: workspace:*
-        version: link:packages/core/session
-      '@coridis/system-prompt':
-        specifier: workspace:*
-        version: link:packages/core/system-prompt
-      '@coridis/tool-fs':
-        specifier: workspace:*
-        version: link:packages/fs/tool-fs
-      '@coridis/tool-web':
-        specifier: workspace:*
-        version: link:packages/web/tool-web
-      '@coridis/tools':
-        specifier: workspace:*
-        version: link:packages/core/tools
-      '@coridis/web':
-        specifier: workspace:*
-        version: link:packages/web/web
-      '@coridis/web-fetch-http':
-        specifier: workspace:*
-        version: link:packages/web/web-fetch-http
       '@deepseek-ai/cordis':
         specifier: ^4.0.5
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)

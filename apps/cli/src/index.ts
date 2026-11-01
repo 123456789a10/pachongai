@@ -1,10 +1,8 @@
 /**
  * coridis CLI 入口。
  *
- * 流程：
- * 1. 解析 `--profile`、`--patch`、`--dump-config`、`--message`。
- * 2. 读取 `cordis.yml`，按行动态导入插件并挂到 cordis 根上下文。
- * 3. 把终端输入送入 `ctx.agents`。
+ * 组合顺序：bundle 的 patch 行 → profile（根 cordis.yml）→ 用户 `--patch` 覆盖层，
+ * 同 id 整行替换，新 id 追加。`--dump-config` 打印合并后的结果。
  *
  * @module @coridis/cli
  */
@@ -12,6 +10,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@coridis/session'
 import type {} from '@coridis/agent-loop'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -28,6 +27,72 @@ export interface CliOptions {
 export interface PluginRow {
   readonly id: string
   readonly name: string
+  readonly config?: Record<string, unknown>
+}
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const PROJECT_ROOT = resolve(HERE, '../../..')
+
+function unquote(raw: string): string {
+  return raw.trim().replace(/^['"]|['"]$/g, '')
+}
+
+function parseScalar(raw: string): unknown {
+  const text = raw.trim()
+  if (/^'.*'$/.test(text) || /^".*"$/.test(text)) return unquote(text)
+  if (text === 'true') return true
+  if (text === 'false') return false
+  if (/^-?\d+(\.\d+)?$/.test(text)) return Number(text)
+  return text
+}
+
+/** 解析 `- id/name/config` 形式的行；只认这三种键，其余忽略。 */
+export function parseRows(source: string): PluginRow[] {
+  const rows: PluginRow[] = []
+  let current: { id?: string; name?: string; config?: Record<string, unknown> } | null = null
+  let inConfig = false
+
+  const flush = (): void => {
+    if (current?.id && current.name) rows.push(current as PluginRow)
+    current = null
+    inConfig = false
+  }
+
+  for (const rawLine of source.split('\n')) {
+    const line = rawLine.replace(/#.*$/, '')
+    if (!line.trim()) continue
+    const text = line.trim()
+
+    if (text.startsWith('- id:')) {
+      flush()
+      current = { id: unquote(text.slice('- id:'.length)) }
+      continue
+    }
+    if (!current) continue
+    if (text.startsWith('name:')) {
+      current.name = unquote(text.slice('name:'.length))
+      inConfig = false
+      continue
+    }
+    if (text === 'config:') {
+      current.config = {}
+      inConfig = true
+      continue
+    }
+    if (inConfig && current.config && text.includes(':')) {
+      const at = text.indexOf(':')
+      current.config[text.slice(0, at).trim()] = parseScalar(text.slice(at + 1))
+    }
+  }
+  flush()
+  return rows
+}
+
+/** 同 id 覆盖，新 id 追加，保持首次出现的顺序。 */
+export function mergeRows(base: readonly PluginRow[], overlay: readonly PluginRow[]): PluginRow[] {
+  const table = new Map<string, PluginRow>()
+  for (const row of [...base, ...overlay]) table.set(row.id, row)
+  return [...table.values()]
 }
 
 /** 解析命令行参数。 */
@@ -54,38 +119,29 @@ export function parseArgs(argv: readonly string[]): CliOptions {
   return { profile, patches, dumpConfig, message }
 }
 
-/** 解析 `cordis.yml` 中的插件行（只认 `- id:` 与 `name:` 两列）。 */
-export function parseComposition(source: string): PluginRow[] {
-  const rows: PluginRow[] = []
-  let current: { id?: string; name?: string } = {}
-  const flush = (): void => {
-    if (current.id && current.name) rows.push({ id: current.id, name: current.name })
-    current = {}
+/** 按 bundle → profile → 用户 patch 的顺序叠加组合行。 */
+export async function compose(profile: string, patches: readonly string[]): Promise<PluginRow[]> {
+  const bundlePath = resolve(PROJECT_ROOT, 'packages/bundle/base/cordis.patch.yml')
+  const profilePath = resolve(PROJECT_ROOT, 'cordis.yml')
+
+  let rows: PluginRow[] = []
+  if (existsSync(bundlePath)) {
+    rows = mergeRows(rows, parseRows(await readFile(bundlePath, 'utf8')))
   }
-  for (const raw of source.split('\n')) {
-    const line = raw.replace(/#.*$/, '').trimEnd()
-    if (!line.trim()) continue
-    const idMatch = /^-\s*id:\s*(.+)$/.exec(line.trim())
-    if (idMatch) {
-      flush()
-      current.id = idMatch[1]!.trim().replace(/^['"]|['"]$/g, '')
-      continue
-    }
-    const nameMatch = /^name:\s*(.+)$/.exec(line.trim())
-    if (nameMatch) current.name = nameMatch[1]!.trim().replace(/^['"]|['"]$/g, '')
+  if (existsSync(profilePath)) {
+    rows = mergeRows(rows, parseRows(await readFile(profilePath, 'utf8')))
   }
-  flush()
+  for (const patch of patches) {
+    rows = mergeRows(rows, parseRows(await readFile(resolve(PROJECT_ROOT, patch), 'utf8')))
+  }
+  void profile
   return rows
 }
-
-const HERE = dirname(fileURLToPath(import.meta.url))
-const PROJECT_ROOT = resolve(HERE, '../../..')
 
 /** 加载组合、启动插件树并等待退出。 */
 export async function main(argv: readonly string[]): Promise<void> {
   const options = parseArgs(argv)
-  const compositionPath = resolve(PROJECT_ROOT, 'cordis.yml')
-  const rows = parseComposition(await readFile(compositionPath, 'utf8'))
+  const rows = await compose(options.profile, options.patches)
 
   if (options.dumpConfig) {
     console.log(JSON.stringify({ profile: options.profile, patches: options.patches, plugins: rows }, null, 2))
@@ -96,17 +152,20 @@ export async function main(argv: readonly string[]): Promise<void> {
   for (const row of rows) {
     const mod = (await import(row.name)) as { default?: unknown; apply?: unknown }
     const plugin = (mod.default ?? mod.apply ?? mod) as Parameters<Context['plugin']>[0]
-    ctx.plugin(plugin, {})
+    ctx.plugin(plugin, row.config ?? {})
   }
 
   const session = ctx.sessions.create()
   const message = options.message ?? argv.filter((arg) => !arg.startsWith('-')).at(-1)
 
-  if (message) {
-    await ctx.agentLoop.submit(session.id, message)
+  const reply = async (text: string): Promise<string> => {
+    await ctx.agentLoop.submit(session.id, text)
     const last = [...session.events].reverse().find((event) => event.type === 'assistant/message')
-    const data = last?.data as { text?: string } | undefined
-    console.log(data?.text ?? '(没有回复)')
+    return ((last?.data as { text?: string } | undefined)?.text ?? '').trim() || '(没有回复)'
+  }
+
+  if (message) {
+    console.log(await reply(message))
     return
   }
 
@@ -115,10 +174,7 @@ export async function main(argv: readonly string[]): Promise<void> {
   for (;;) {
     const line = (await rl.question('> ')).trim()
     if (!line || line === 'exit' || line === 'quit') break
-    await ctx.agentLoop.submit(session.id, line)
-    const last = [...session.events].reverse().find((event) => event.type === 'assistant/message')
-    const data = last?.data as { text?: string } | undefined
-    console.log(data?.text ?? '(没有回复)')
+    console.log(await reply(line))
   }
   rl.close()
 }

@@ -37,6 +37,7 @@
     "@coridis/web": "workspace:*",
     "@coridis/web-fetch-http": "workspace:*",
     "@coridis/tool-web": "workspace:*",
-    "@coridis/llm-deepseek": "workspace:*"
+    "@coridis/llm-deepseek": "workspace:*",
+    "@coridis/web-search-deepseek": "workspace:*"
   }
 }

@@ -111,3 +111,32 @@ test('工具失败不会终止 turn', async () => {
   assert.equal((result?.data as { isError: boolean }).isError, true)
   assert.equal(agent.status, 'idle')
 })
+
+test('模型无限发起工具调用时由 maxSteps 中止', async () => {
+  const ctx = new Context()
+  await ctx.plugin(SessionStore, {})
+  await ctx.plugin(ToolRegistry, {})
+  await ctx.plugin(SystemPrompt, {})
+  await ctx.plugin(LlmRuntime, {})
+  await ctx.plugin(AgentRegistry, {})
+  await ctx.plugin(AgentLoop, { maxSteps: 3 })
+  await ctx.plugin(LocalFileSystem as never, { cwd: PROJECT_ROOT })
+  await ctx.plugin(toolFs as never, {})
+
+  const loopy: LlmAdapter = {
+    provider: 'fake',
+    async *stream() {
+      yield { type: 'tool-call', call: { id: 'c', name: 'read', arguments: { path: 'package.json', limit: 1 } } }
+      yield { type: 'finish', reason: 'tool-calls' }
+    },
+  }
+  ctx.llm.registerAdapter(loopy)
+
+  const session = ctx.sessions.create()
+  const agent = await ctx.agents.create({ sessionId: session.id, provider: 'fake', model: 'fake' })
+  await assert.rejects(() => agent.send('一直读文件'), /最大步数/)
+
+  const error = session.events.find((event) => event.type === 'turn/error')
+  assert.equal((error?.data as { reason: string }).reason, 'max-steps')
+  assert.equal(agent.status, 'failed')
+})

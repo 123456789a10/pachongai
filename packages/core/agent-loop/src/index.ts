@@ -36,11 +36,14 @@ export interface Config {
   maxParallelToolCalls?: number
   /** 未显式选择时使用的模型。 */
   defaultModel?: string
+  /** 单个 turn 内允许的最大 step 数；超出视为模型失控。 */
+  maxSteps?: number
 }
 
 export const Config: z<Config> = z.object({
   maxParallelToolCalls: z.number().step(1).min(1).default(4),
   defaultModel: z.string().default('deepseek-chat'),
+  maxSteps: z.number().step(1).min(1).default(16),
 })
 
 /** 把 `ToolSchema` 投影为 OpenAI 风格的函数声明。 */
@@ -116,11 +119,13 @@ export default class AgentLoop extends Service {
 
   private readonly maxParallel: number
   private readonly defaultModel: string
+  private readonly maxSteps: number
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'agentLoop')
     this.maxParallel = config.maxParallelToolCalls ?? 4
     this.defaultModel = config.defaultModel ?? 'deepseek-chat'
+    this.maxSteps = config.maxSteps ?? 16
     ctx.effect(
       () => ctx.agents.setFactory((request) => this.createAgent(request)),
       'agent-loop:factory',
@@ -159,6 +164,15 @@ export default class AgentLoop extends Service {
         }
 
         for (let step = 0; ; step += 1) {
+          if (step >= this.maxSteps) {
+            loop.session.append({
+              type: 'turn/error',
+              at: Date.now(),
+              data: { reason: 'max-steps', limit: this.maxSteps },
+            })
+            loop.status = 'failed'
+            throw new Error(`coridis/agent-loop: 超过最大步数 ${this.maxSteps}，turn 中止`)
+          }
           loop.session.append({ type: 'step/start', at: Date.now(), data: { index: step } })
           const prompt = this.ctx.systemPrompt.assemble()
           const history = loop.session.messages() as readonly LlmMessage[]

@@ -20,6 +20,9 @@ importers:
       '@coridis/llm':
         specifier: workspace:*
         version: link:packages/llm/llm
+      '@coridis/llm-deepseek':
+        specifier: workspace:*
+        version: link:packages/llm/llm-deepseek
       '@coridis/session':
         specifier: workspace:*
         version: link:packages/core/session

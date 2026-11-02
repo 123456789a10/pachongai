@@ -3,6 +3,9 @@
 参考 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的架构风格，用
 [Cordis](https://github.com/cordiverse/cordis) 组装的最小 agent harness。
 
+产品目标：面向大数据学习场景的智能网络爬取 Agent。完整的产品定位、场景、合规边界与验收标准见
+[产品需求文档](docs/product-requirements.md)。
+
 目标不是复刻产品，而是保留它最关键的几条骨架：
 
 - **一切皆插件**：模型适配器、工具、会话日志、agent loop、文件系统与 Web 访问都可替换。
@@ -11,8 +14,8 @@
 - **模型可见 ⇔ 已记录**：模型请求必须能从追加式会话日志重建。
 - **组合而非补丁核心**：通过 `cordis.yml` 的行与 patch 层扩展，没有需要修改的特权内核。
 
-> **当前状态：只有骨架。** 所有 `apply()` 与服务方法都是 TODO 占位，尚不能运行。
-> 首个可用版本的范围是 `web_search`、`web_fetch`、`read` 三个工具。
+> **当前状态：核心架构与首期工具已落地。** 会话、工具、LLM、文件系统与 Web 搜索/抓取已实现，
+> 产品能力按 [产品需求文档](docs/product-requirements.md) 分阶段完善。
 
 ## 目录
 

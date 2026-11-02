@@ -121,4 +121,4 @@ cp .env.example .env
 
 ## 教程
 
-- [Cordis 实战教程：构建持续爬取的开发型 Agent](docs/cordis-tutorial.docx)（Word 文档，案例驱动，含可运行示例）
+- [Cordis 实战教程：构建持续爬取的开发型 Agent](docs/cordis-tutorial.md)（Markdown，案例驱动，含可运行示例）

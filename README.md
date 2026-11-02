@@ -119,6 +119,10 @@ cp .env.example .env
 
 `tests/cordis-llm-web.spec.ts` 同时覆盖两条路径：离线时用假搜索 provider 和假模型适配器验证 Cordis 装配；配置 `DEEPSEEK_API_KEY` 后追加真实搜索与模型请求。
 
+## 产品需求
+
+- [产品需求文档](docs/product-requirements.md)（草稿，持续补充）
+
 ## 教程
 
 - [Cordis 实战教程：构建持续爬取的开发型 Agent](docs/cordis-tutorial.md)（Markdown，案例驱动，含可运行示例）

@@ -17,23 +17,26 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@deepseek-ai/cordis": "^4.0.5",
-    "@deepseek-ai/cordis-plugin-loader": "^1.0.6",
-    "@deepseek-ai/cordis-plugin-timer": "^1.1.7",
-    "@coridis/session": "workspace:*",
-    "@coridis/system-prompt": "workspace:*",
-    "@coridis/tools": "workspace:*",
-    "@coridis/tool-executor-native": "workspace:*",
     "@coridis/agent": "workspace:*",
     "@coridis/agent-loop": "workspace:*",
-    "@coridis/llm": "workspace:*",
-    "@coridis/llm-deepseek": "workspace:*",
     "@coridis/fs": "workspace:*",
     "@coridis/fs-local": "workspace:*",
+    "@coridis/llm": "workspace:*",
+    "@coridis/llm-deepseek": "workspace:*",
+    "@coridis/session": "workspace:*",
+    "@coridis/system-prompt": "workspace:*",
+    "@coridis/tool-executor-native": "workspace:*",
     "@coridis/tool-fs": "workspace:*",
+    "@coridis/tool-web": "workspace:*",
+    "@coridis/tools": "workspace:*",
     "@coridis/web": "workspace:*",
     "@coridis/web-fetch-http": "workspace:*",
     "@coridis/web-search-deepseek": "workspace:*",
-    "@coridis/tool-web": "workspace:*"
+    "@deepseek-ai/cordis": "^4.0.5",
+    "@deepseek-ai/cordis-plugin-loader": "^1.0.6",
+    "@deepseek-ai/cordis-plugin-timer": "^1.1.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5"
   }
 }

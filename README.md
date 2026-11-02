@@ -102,3 +102,7 @@ cp .env.example .env
 8. **验证**：无 key 的录制回放测试 + 一个真实 API 冒烟测试。
 
 更细的设计约束见 [docs/architecture.md](docs/architecture.md)。
+
+## 教程
+
+- [Cordis 实战教程：构建持续爬取的开发型 Agent](docs/cordis-tutorial.docx)（Word 文档，案例驱动，含可运行示例）

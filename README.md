@@ -103,6 +103,22 @@ cp .env.example .env
 
 更细的设计约束见 [docs/architecture.md](docs/architecture.md)。
 
+## 测试
+
+按文件运行，不默认执行全量测试。
+
+```sh
+# 离线用例：不需要 API key
+./.local/bin/node --import tsx --test tests/turn.spec.ts
+./.local/bin/node --import tsx --test tests/cordis-llm-web.spec.ts
+
+# 真实 DeepSeek 联调：从 .env 读取凭据
+./.local/bin/node --env-file=.env --import tsx --test tests/live.spec.ts
+./.local/bin/node --env-file=.env --import tsx --test tests/cordis-llm-web.spec.ts
+```
+
+`tests/cordis-llm-web.spec.ts` 同时覆盖两条路径：离线时用假搜索 provider 和假模型适配器验证 Cordis 装配；配置 `DEEPSEEK_API_KEY` 后追加真实搜索与模型请求。
+
 ## 教程
 
 - [Cordis 实战教程：构建持续爬取的开发型 Agent](docs/cordis-tutorial.docx)（Word 文档，案例驱动，含可运行示例）

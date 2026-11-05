@@ -416,12 +416,12 @@ export interface SessionEventMap {
    *
    * A fresh fork child owns one `{ inherited: true }` marker at its exact
    * inherited-prefix cut, even when that prefix ends in an ancestor marker.
-   * `buildForkSeed` appends that marker before any synthetic closers; the
+   * Seed construction appends that marker before any synthetic closers; the
    * `Session` constructor supplies it when given only the inherited prefix.
    * The last tagged marker is the current Session's cut; untagged markers
    * keep ordinary restore and replay lifecycle boundaries.
    *
-   * Only the `Session` constructor and `buildForkSeed` may create this marker.
+   * Only the `Session` constructor may create this marker.
    * Session append does not reject other writers, so a plugin appending one
    * would silently classify every live bracket before it as seed history.
    *

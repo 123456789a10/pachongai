@@ -199,9 +199,7 @@ export class ToolCallRecovery {
 
 /**
  * Crash-recovery entry point: synthetic closers that balance a persisted log
- * whose tail turn was interrupted. Used by crash-recovery callers; fork
- * seeds receive their `forked`-cause closers through `buildForkSeed` in
- * `./fork.ts`.
+ * whose tail turn was interrupted. Used by crash-recovery callers.
  *
  * @param events - the persisted log to scan, possibly ending inside an open turn.
  * @returns the synthetic `interrupted` closer events to append after `events`; empty when the log is already balanced.

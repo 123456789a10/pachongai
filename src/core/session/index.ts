@@ -16,15 +16,12 @@ import type { Message } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq } from './types.ts'
 import type { TypertLookup } from '@deepseek-ai/dsh-typert-protocol'
 import type { CreateSessionOptions, EpochHeader, PluginRecord, PluginRecordMap, PluginRecordType, PrepareSessionOptions, RequestContext, SessionEvent, SessionEventMap, SessionEventType, SessionHeader, SessionId, SessionSeedEventState, SurfaceIntent, SurfaceEventType } from './types.ts'
-import { SurfaceManager, validateSessionEventData, validateSurfaceMetadata } from './surface.ts'
+import { SurfaceManager, validateSessionEventData } from './surface.ts'
 import type { SessionSurface, SessionMessageProjection } from './surface.ts'
 import { foldRequestHeader } from './request-header.ts'
 import { ToolHistoryProjection } from './tool-history.ts'
 import type { ToolHistory } from '@deepseek-ai/dsh-llm'
 
-import { buildForkSeed } from './fork.ts'
-
-export { buildForkSeed } from './fork.ts'
 export * from './types.ts'
 export { SessionPreparation } from './preparation.ts'
 export type { SessionPreparationOptions } from './preparation.ts'
@@ -155,48 +152,6 @@ function snapshotSessionHeader(id: SessionId, source?: SessionHeader): SessionHe
   const snapshot = snapshotJsonValue(input)
   if (snapshot === undefined) throw new Error('session header is not losslessly JSON-serializable')
   return validateSessionHeader(id, snapshot)
-}
-
-/**
- * Validate an exclusively owned event and deeply freeze its identified message
- * without copying the event. The caller transfers an object graph that no
- * producer retains and that shares no mutable children with another event.
- * Use {@link snapshotSessionEvent} when exclusive ownership is not guaranteed.
- * @param event - exclusively owned event imported across a trusted boundary.
- * @returns the same event object with a validated, deeply frozen message.
- * @throws when event-local surface metadata, request-header fields, or message invariants are invalid; history relations are not checked.
- */
-export function adoptSessionEvent<T extends SessionEvent>(event: T): T {
-  validateSessionEventData(event, `session event at seq ${event.seq}`)
-  validateSurfaceMetadata(event)
-  assertMessageEventShape(
-    event,
-    `session event at seq ${event.seq}`,
-  )
-  switch (event.type) {
-    case 'user/message':
-      deepFreeze(event.data)
-      break
-    case 'developer/message':
-    case 'system/message':
-    case 'assistant/message':
-    case 'tool/result':
-      deepFreeze(event.data.message)
-      break
-    default:
-      // SessionEventMap is merge-extensible; plugin-owned events carry no core message.
-      break
-  }
-  return event
-}
-
-/**
- * Detach one event while preserving deep immutability for its identified message.
- * @param event - event imported across a query or persistence boundary.
- * @returns a detached event snapshot with a validated, deeply frozen message.
- */
-export function snapshotSessionEvent<T extends SessionEvent>(event: T): T {
-  return adoptSessionEvent(structuredClone(event))
 }
 
 /** Validate the fixed event envelope after one-pass JSON materialization. */
@@ -1030,30 +985,6 @@ export class Session {
   }
 }
 
-/** A fork source: either the live session object or its live store id. */
-export type SessionForkSource = Session | SessionId
-
-/**
- * Rejection codes for session forking: the fork source id is unknown to the
- * live store (`SESSION_NOT_FOUND`) or names a session object that is not the
- * store's live instance (`SESSION_NOT_LIVE`); the requested child id is
- * already taken (`SESSION_ALREADY_EXISTS`); or the boundary is not a contiguous
- * existing seq (`INVALID_BOUNDARY`).
- */
-export type SessionForkErrorCode =
-  | 'SESSION_NOT_FOUND'
-  | 'SESSION_NOT_LIVE'
-  | 'SESSION_ALREADY_EXISTS'
-  | 'INVALID_BOUNDARY'
-
-/** Typed error for session fork rejections. */
-export class SessionForkError extends Error {
-  constructor(message: string, public readonly code: SessionForkErrorCode) {
-    super(message)
-    this.name = 'SessionForkError'
-  }
-}
-
 /**
  * In-memory session store (`ctx.sessions`).
  *
@@ -1384,92 +1315,6 @@ export class SessionStore extends Service {
     return [...this.store.values()].map(entry => entry.session)
   }
 
-  /**
-   * Create an independent live session from an exact prefix of a live source.
-   * `boundary` is an inclusive source event seq; omitted means the source's
-   * current last event. An open tail receives synthetic tool results and
-   * step/turn closers with the forked cause. Closed steps and turns remain
-   * unchanged, including any failed tool calls already missing results.
-   * `inheritedEventCount` counts only copied source events, excluding these closers.
-   *
-   * @param source - Live source session object or id.
-   * @param boundary - Inclusive source event seq to fork through; omitted means
-   *   the source's current last event, and omitted on an empty source forks an
-   *   empty child.
-   * @param childSessionId - Optional child session id; omitted delegates to
-   *   `SessionStore`'s id policy.
-   * @returns The created live child session.
-   */
-  fork(source: SessionForkSource, boundary?: SessionSeq, childSessionId?: SessionId): Session {
-    if (childSessionId !== undefined && this.get(childSessionId) !== undefined) {
-      throw new SessionForkError(`session "${childSessionId}" already exists`, 'SESSION_ALREADY_EXISTS')
-    }
-    const liveSource = this._resolveForkSource(source)
-    // oxlint-disable-next-line typescript/no-deprecated -- Existing fork snapshot read; migration deferred.
-    const events = liveSource.snapshotEvents()
-    const resolved = this._forkBoundary(liveSource.id, events, boundary)
-    const seed = resolved === undefined ? [] : buildForkSeed(events, resolved)
-    return this.create(childSessionId, {
-      seed,
-      inheritedEventCount: SessionLogOffset(resolved === undefined ? 0 : resolved + 1),
-      meta: {
-        ...liveSource.header.cwd !== undefined ? { cwd: liveSource.header.cwd } : {},
-        isSeeded: true,
-      },
-    })
-  }
-
-  private _forkBoundary(
-    sessionId: SessionId, events: readonly SessionEvent[], requestedBoundary: SessionSeq | undefined,
-  ): SessionSeq | undefined {
-    const lastEvent = events.at(-1)
-    let boundary: SessionSeq
-    if (requestedBoundary !== undefined) {
-      boundary = requestedBoundary
-    } else {
-      if (lastEvent === undefined) return undefined
-      boundary = lastEvent.seq
-    }
-    if (!Number.isSafeInteger(boundary) || boundary < 0) {
-      throw new SessionForkError(
-        `fork boundary for session "${sessionId}" must be a non-negative safe integer, got ${String(boundary)}`,
-        'INVALID_BOUNDARY',
-      )
-    }
-    if (boundary >= events.length) {
-      const lastSeq = lastEvent?.seq
-      throw new SessionForkError(
-        `fork boundary ${boundary} does not exist in session "${sessionId}" (last seq: ${lastSeq ?? 'none'})`,
-        'INVALID_BOUNDARY',
-      )
-    }
-
-    const boundaryEvent = events[boundary]
-    if (boundaryEvent === undefined || boundaryEvent.seq !== boundary) {
-      throw new SessionForkError(
-        `fork boundary ${boundary} does not match a contiguous event seq in session "${sessionId}"`,
-        'INVALID_BOUNDARY',
-      )
-    }
-    return boundary
-  }
-
-  private _resolveForkSource(source: SessionForkSource): Session {
-    if (typeof source === 'string') {
-      const session = this.get(source)
-      if (session === undefined) throw new SessionForkError(`session "${source}" not found`, 'SESSION_NOT_FOUND')
-      return session
-    }
-
-    const live = this.get(source.id)
-    if (live === undefined) {
-      throw new SessionForkError(`session "${source.id}" not found`, 'SESSION_NOT_FOUND')
-    }
-    if (live !== source) throw new SessionForkError(`session "${source.id}" is not the live store instance`, 'SESSION_NOT_LIVE')
-    return source
-  }
-
 }
 
-export { decodeSeqRanges, encodeSeqRanges } from './seq-ranges.ts'
 export default SessionStore

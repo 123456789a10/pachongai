@@ -69,7 +69,7 @@ turn/start
      agent/request -> prepareCall
      提交 user/message；写 request/header 与 request/context
      从日志冻结模型历史
-     llm/stream（瀑布）-> agent/assistant-stream 的 start / chunk* / end
+     llm/stream（瀑布）-> 累积 chunk 后提交 assistant/message 或 assistant/attempt
      tool/call* -> tools/pre-execute -> tools/execute -> tools/post-execute -> tool/result*
      step/end
      还有工具欠一次请求，或新输入到达 -> 下一个 step

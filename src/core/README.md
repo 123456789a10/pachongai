@@ -18,7 +18,7 @@
 
 `llm/` 不在 `packages/core` 下，但 agent、agent-loop 与 session 的事件契约直接引用它的 `Message`、`StreamChunk`、`LlmCallConfig` 等类型。产品需求中的自然语言理解、摘要聚合与字段规整都经由 `ctx.llm`，因此把它与核心模块放在一起，参考时才能自洽。
 
-复制保持原样：文件内容与上游一致，仅去掉 `src/` 一层目录。导入仍指向上游包名（`@deepseek-ai/dsh-*`）和 `.ts` 扩展名，尚未接入本项目的构建与依赖，改动前需先完成适配。
+除 `agent/index.ts` 已移除 Cordis 服务与工厂接入外，其余文件保持原样：内容与上游一致，仅去掉 `src/` 一层目录。导入仍指向上游包名（`@deepseek-ai/dsh-*`）和 `.ts` 扩展名，尚未接入本项目的构建与依赖，改动前需先完成适配。
 
 ## agent 模块依赖
 
@@ -33,15 +33,14 @@ flowchart TD
     selection["model-selection.ts<br/>模型选择"]
     dispatch["dispatch.ts<br/>事件分发"]
     archive["archive-admission.ts<br/>归档准入"]
-    index["index.ts<br/>Agent 服务与聚合导出"]
+    index["index.ts<br/>类型与导出聚合"]
 
     index --> types
     index --> runtime
     index --> consumed
-    index --> projection
+    index -.-> projection
     index --> selection
     index --> dispatch
-    index --> archive
 
     runtime -.-> types
     selection -.-> runtime
@@ -56,7 +55,8 @@ flowchart TD
 - `types.ts` 是唯一的根，不依赖任何内部模块；其余七个模块都以它的事件与实体类型为共同语言。
 - `runtime-types.ts` 在 `types.ts` 之上补充运行时选项与 live 事件；`model-selection.ts` 同时依赖这两层。
 - `consumed-work.ts` 内部零依赖，只读取 `dsh-session` 的事件类型。
-- `index.ts` 是唯一的聚合点，负责实例化 `AgentRegistry` 服务，并重新导出其余七个模块的公开符号。
+- `archive-admission.ts` 只被上游的服务构造函数使用；服务移除后，它在参考副本中不再被 `index.ts` 引用。
+- `index.ts` 现在只做类型与公开符号的聚合导出，不再实例化服务，也不再持有工厂。
 
 ## agent 对外依赖
 
@@ -64,14 +64,14 @@ flowchart TD
 
 | 包 | 导入符号 | 形式 | 使用模块 |
 |---|---|---|---|
-| `@deepseek-ai/cordis` | `Context`、`Service`、`FiberState`、`getTraceable`、`symbols`、`Fiber`、`Events` | 运行时 + 类型 | `index.ts`、`archive-admission.ts`、`dispatch.ts`、`model-selection.ts`、`runtime-types.ts` |
-| `@deepseek-ai/dsh-scope` | `scopeTarget`、`Scoped` | 运行时 + 类型 | `index.ts`、`dispatch.ts`、`runtime-types.ts` |
+| `@deepseek-ai/cordis` | `Context`、`Events` | 仅类型 | `index.ts`、`archive-admission.ts`、`dispatch.ts`、`model-selection.ts`、`runtime-types.ts` |
+| `@deepseek-ai/dsh-scope` | `scopeTarget`、`Scoped` | 运行时 + 类型 | `dispatch.ts`、`runtime-types.ts` |
 | `@deepseek-ai/dsh-llm` | `boundContextSummary`、`createUserMessage`、`ContextFormed`、`LlmAttemptId`、`LlmCallConfig`、`LlmFailure`、`MessageId`、`ResolvedRetryPolicy`、`StreamChunk` | 运行时 + 类型 | `model-selection.ts`、`runtime-types.ts` |
 | `@deepseek-ai/dsh-llm/brand` | `ReasoningEffortId` | 运行时 + 类型 | `model-selection.ts`、`types.ts` |
 | `@deepseek-ai/dsh-llm/types` | `UserMessage` | 仅类型 | `types.ts` |
 | `@deepseek-ai/dsh-session` | `Session`、`SessionEvent`、`SessionId`、`SessionLogOffset`、`SessionSeq`、`UserMessage`、`TurnEndReason`、`AgentCancelCause`、`EpochHeader` | 仅类型 | `archive-admission.ts`、`consumed-work.ts`、`index.ts`、`model-selection.ts`、`runtime-types.ts` |
 | `@deepseek-ai/dsh-session/types` | `SessionId`、`SessionSeq`、`OptionalSessionSeq` | 仅类型 | `projection.ts`、`types.ts` |
-| `@deepseek-ai/dsh-session-projection` | `ProjectionDefinition`、`ProjectionHandle` | 仅类型 | `index.ts`、`model-selection.ts`、`projection.ts` |
+| `@deepseek-ai/dsh-session-projection` | `ProjectionDefinition` | 仅类型 | `model-selection.ts`、`projection.ts` |
 | `@deepseek-ai/dsh-system-prompt` | `AssembleContext`（模块增强） | 仅类型 | `dispatch.ts`、`runtime-types.ts` |
 | `@deepseek-ai/dsh-workspace` | `SessionActivity` | 仅类型 | `archive-admission.ts` |
 | `@deepseek-ai/dsh-workspace/types` | 模块增强 | 仅类型 | `types.ts` |
@@ -80,11 +80,4 @@ flowchart TD
 | `@deepseek-ai/dsh-brand` | `brandNumber` | 运行时 | `projection.ts` |
 | `zod` | `z` | 运行时 | `model-selection.ts`、`projection.ts` |
 
-### Node 内建
-
-| 模块 | 导入符号 | 使用模块 |
-|---|---|---|
-| `node:async_hooks` | `AsyncLocalStorage` | `index.ts` |
-| `node:util/types` | `isPromise` | `index.ts` |
-
-运行时真正会加载的外部模块只有 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-scope`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-llm/brand`、`@deepseek-ai/dsh-brand`、`zod` 以及两个 Node 内建；其余全是类型导入，适配到本项目时可先只替换这批运行时依赖。
+运行时真正会加载的外部模块只有 `@deepseek-ai/dsh-scope`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-llm/brand`、`@deepseek-ai/dsh-brand` 与 `zod`；Cordis 在本模块中只以类型出现，适配到本项目时可先只替换这批运行时依赖。

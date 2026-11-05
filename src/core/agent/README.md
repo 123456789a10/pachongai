@@ -1,28 +1,25 @@
-# core 参考源码
+# agent 参考源码
 
-本目录扁平复制了 [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的核心模块源码，作为接口与 Cordis 调用方式的参考。
+来源：[deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 `packages/core/agent/src`，上游提交 `fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159`（2026-11-04），共 8 个文件。许可证：MIT，见 [../LICENSE](../LICENSE)。
 
-- 上游提交：`fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159`（2026-11-04）
-- 来源路径：`packages/core/<module>/src/*.ts`；`llm/` 来自 `packages/llm/llm/src/*.ts`
-- 许可证：MIT，见 [LICENSE](LICENSE)
+`index.ts` 已移除 Cordis 服务与工厂接入（`AgentRegistry`、`AgentFactory`、`setFactory` 与 `Context` 模块增强），只保留类型定义、纯函数导出与聚合导出；其余文件与上游一致。
 
-| 目录 | 上游包 | 文件数 |
-|---|---|---|
-| `agent/` | `@deepseek-ai/dsh-agent` | 8 |
-| `agent-loop/` | `@deepseek-ai/dsh-agent-loop` | 6 |
-| `llm/` | `@deepseek-ai/dsh-llm` | 13 |
-| `scope/` | `@deepseek-ai/dsh-scope` | 2 |
-| `session/` | `@deepseek-ai/dsh-session` | 10 |
-| `system-prompt/` | `@deepseek-ai/dsh-system-prompt` | 1 |
-| `tools/` | `@deepseek-ai/dsh-tools` | 9 |
+## 模块职责
 
-`llm/` 不在 `packages/core` 下，但 agent、agent-loop 与 session 的事件契约直接引用它的 `Message`、`StreamChunk`、`LlmCallConfig` 等类型。产品需求中的自然语言理解、摘要聚合与字段规整都经由 `ctx.llm`，因此把它与核心模块放在一起，参考时才能自洽。
+| 文件 | 职责 |
+|---|---|
+| `types.ts` | 可持久化的 agent 事件词汇与公共实体类型 |
+| `runtime-types.ts` | 运行时选项、inbox、状态与 `agent/*` 事件契约 |
+| `consumed-work.ts` | 从会话日志核算 turn 实际消费的工作 |
+| `projection.ts` | Session 的 turn/step 边界投影 |
+| `model-selection.ts` | 模型选择与选择投影 |
+| `dispatch.ts` | agent 作用域的事件载体与分发辅助 |
+| `archive-admission.ts` | Workspace 归档准入；服务移除后未接入 |
+| `index.ts` | 类型、纯函数与公开符号的聚合导出 |
 
-除 `agent/index.ts` 已移除 Cordis 服务与工厂接入外，其余文件保持原样：内容与上游一致，仅去掉 `src/` 一层目录。导入仍指向上游包名（`@deepseek-ai/dsh-*`）和 `.ts` 扩展名，尚未接入本项目的构建与依赖，改动前需先完成适配。
+## 内部依赖
 
-## agent 模块依赖
-
-下图只描述 `src/core/agent` 内部的依赖，箭头指向被依赖方。实线是运行时导入或导出，虚线是 `import type`，编译后不产生模块加载。
+箭头指向被依赖方。实线是运行时导入或导出，虚线是 `import type`，编译后不产生模块加载。
 
 ```mermaid
 flowchart TD
@@ -52,13 +49,13 @@ flowchart TD
 
 分层结论：
 
-- `types.ts` 是唯一的根，不依赖任何内部模块；其余七个模块都以它的事件与实体类型为共同语言。
+- `types.ts` 是模块类型层的根；`runtime-types.ts`、`projection.ts`、`model-selection.ts`、`dispatch.ts`、`archive-admission.ts` 都以它的事件与实体类型为基础。
 - `runtime-types.ts` 在 `types.ts` 之上补充运行时选项与 live 事件；`model-selection.ts` 同时依赖这两层。
 - `consumed-work.ts` 内部零依赖，只读取 `dsh-session` 的事件类型。
 - `archive-admission.ts` 只被上游的服务构造函数使用；服务移除后，它在参考副本中不再被 `index.ts` 引用。
 - `index.ts` 现在只做类型与公开符号的聚合导出，不再实例化服务，也不再持有工厂。
 
-## agent 对外依赖
+## 对外依赖
 
 ### npm 与 workspace 包
 

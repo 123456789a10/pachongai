@@ -1,46 +1,71 @@
-# agent 最小核心
+# agent 参考源码
 
-从 [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 `packages/core/agent/src` 裁剪而来，上游提交 `fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159`（2026-11-04）。许可证：MIT，见 [../LICENSE](../LICENSE)。
+来源：[deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 `packages/core/agent/src`，上游提交 `fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159`（2026-11-04），共 6 个文件。许可证：MIT，见 [../LICENSE](../LICENSE)。
 
-保留驱动一个爬虫 turn 所需的最小契约：身份、生命周期、输入投递、取消与三个生命周期事件。完整上游副本可通过 Git 历史或标签 `reference/upstream-core-903fcde` 取回。
+`index.ts` 已移除 Cordis 服务与工厂接入（`AgentRegistry`、`AgentFactory`、`setFactory` 与 `Context` 模块增强），只保留类型定义、纯函数导出与聚合导出。另删除 `consumed-work.ts`（子代理工作量核算）与 `archive-admission.ts`（Workspace 归档准入），两者与爬虫 agent 无关；其余文件与上游一致。
 
 ## 模块职责
 
 | 文件 | 职责 |
 |---|---|
-| `types.ts` | `Agent` 身份与会话句柄 |
-| `runtime-types.ts` | `AgentOptions`、`AgentStatus`、Agent 能力增强与 `agent/*` 事件 |
-| `index.ts` | 聚合导出 |
+| `types.ts` | 可持久化的 agent 事件词汇与公共实体类型 |
+| `runtime-types.ts` | 运行时选项、inbox、状态与 `agent/*` 事件契约 |
+| `projection.ts` | Session 的 turn/step 边界投影 |
+| `model-selection.ts` | 模型选择与选择投影 |
+| `dispatch.ts` | agent 作用域的事件载体与分发辅助 |
+| `index.ts` | 类型、纯函数与公开符号的聚合导出 |
 
 ## 内部依赖
 
-箭头指向被依赖方。实线为运行时导入，虚线为 `import type`。
+箭头指向被依赖方。实线是运行时导入或导出，虚线是 `import type`，编译后不产生模块加载。
 
 ```mermaid
 flowchart TD
-    types["types.ts<br/>Agent 身份"]
-    runtime["runtime-types.ts<br/>运行时契约与事件"]
-    index["index.ts<br/>聚合导出"]
+    types["types.ts<br/>事件词汇与公共类型"]
+    runtime["runtime-types.ts<br/>运行时类型与选项"]
+    projection["projection.ts<br/>turn 边界投影"]
+    selection["model-selection.ts<br/>模型选择"]
+    dispatch["dispatch.ts<br/>事件分发"]
+    index["index.ts<br/>类型与导出聚合"]
+
+    index --> types
+    index --> runtime
+    index -.-> projection
+    index --> selection
+    index --> dispatch
 
     runtime -.-> types
-    index --> runtime
-    index --> types
+    selection -.-> runtime
+    selection -.-> types
+    projection -.-> types
+    dispatch -.-> types
 ```
 
-`types.ts` 是根；`runtime-types.ts` 通过模块增强补上 `session`、`status`、`options`、`send`、`inject`、`cancel`；`index.ts` 只做导出。
+分层结论：
+
+- `types.ts` 是模块类型层的根；`runtime-types.ts`、`projection.ts`、`model-selection.ts`、`dispatch.ts` 都以它的事件与实体类型为基础。
+- `runtime-types.ts` 在 `types.ts` 之上补充运行时选项与 live 事件；`model-selection.ts` 同时依赖这两层。
+- `index.ts` 现在只做类型与公开符号的聚合导出，不再实例化服务，也不再持有工厂。
 
 ## 对外依赖
 
+### npm 与 workspace 包
+
 | 包 | 导入符号 | 形式 | 使用模块 |
 |---|---|---|---|
-| `@deepseek-ai/cordis` | `Events`（模块增强） | 仅类型 | `runtime-types.ts` |
+| `@deepseek-ai/cordis` | `Context`、`Events` | 仅类型 | `index.ts`、`dispatch.ts`、`model-selection.ts`、`runtime-types.ts` |
+| `@deepseek-ai/dsh-scope` | `scopeTarget`、`Scoped` | 运行时 + 类型 | `dispatch.ts`、`runtime-types.ts` |
+| `@deepseek-ai/dsh-llm` | `boundContextSummary`、`createUserMessage`、`ContextFormed`、`LlmAttemptId`、`LlmCallConfig`、`LlmFailure`、`MessageId`、`ResolvedRetryPolicy`、`StreamChunk` | 运行时 + 类型 | `model-selection.ts`、`runtime-types.ts` |
+| `@deepseek-ai/dsh-llm/brand` | `ReasoningEffortId` | 运行时 + 类型 | `model-selection.ts`、`types.ts` |
+| `@deepseek-ai/dsh-llm/types` | `UserMessage` | 仅类型 | `types.ts` |
+| `@deepseek-ai/dsh-session` | `Session`、`SessionEvent`、`SessionId`、`SessionLogOffset`、`SessionSeq`、`UserMessage`、`AgentCancelCause`、`EpochHeader` | 仅类型 | `index.ts`、`model-selection.ts`、`runtime-types.ts` |
+| `@deepseek-ai/dsh-session/types` | `SessionId`、`SessionSeq`、`OptionalSessionSeq` | 仅类型 | `projection.ts`、`types.ts` |
+| `@deepseek-ai/dsh-session-projection` | `ProjectionDefinition` | 仅类型 | `model-selection.ts`、`projection.ts` |
+| `@deepseek-ai/dsh-system-prompt` | `AssembleContext`（模块增强） | 仅类型 | `dispatch.ts`、`runtime-types.ts` |
+| `@deepseek-ai/dsh-workspace/types` | 模块增强 | 仅类型 | `types.ts` |
+| `@deepseek-ai/dsh-typert-protocol` | `TypertContext`、`TypertLookup` | 仅类型 | `types.ts` |
+| `@deepseek-ai/dsh-util-values` | `JsonValue` | 仅类型 | `types.ts` |
+| `@deepseek-ai/dsh-brand` | `brandNumber` | 运行时 | `projection.ts` |
+| `zod` | `z` | 运行时 | `model-selection.ts`、`projection.ts` |
 
-除此之外没有运行时依赖。Agent 的驱动、工具调用与持久化分别由 `agent-loop`、`tools`、`session` 承担。
-
-## 相对上游删除的内容
-
-- `consumed-work.ts`：子代理工作量核算；
-- `projection.ts`、`model-selection.ts`：会话投影与模型热切换；
-- `dispatch.ts`：scoped 事件载体；
-- `archive-admission.ts`：Workspace 归档准入；
-- 上游 `runtime-types.ts` 中的 inbox 增删改/splice、`whenIdle`、`runMaintenance`、`followup`、`steer`、`preStep`、请求重试与流式发布事件。
+运行时真正会加载的外部模块只有 `@deepseek-ai/dsh-scope`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-llm/brand`、`@deepseek-ai/dsh-brand` 与 `zod`；Cordis 在本模块中只以类型出现，适配到本项目时可先只替换这批运行时依赖。

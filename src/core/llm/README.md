@@ -1,46 +1,92 @@
-# llm 最小核心
+# llm 参考源码
 
-从 [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 `packages/llm/llm/src` 裁剪而来，上游提交 `fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159`（2026-11-04）。许可证：MIT，见 [../LICENSE](../LICENSE)。
+来源：[deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 `packages/llm/llm/src`，上游提交 `fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159`（2026-11-04），共 11 个文件。许可证：MIT，见 [../LICENSE](../LICENSE)。
 
-保留一次模型调用所需的最小词汇与接缝：文本消息、工具调用、用量、结束原因、流式帧、适配器注册表与 `llm/stream` 瀑布。完整上游副本可通过 Git 历史或标签 `reference/upstream-core-903fcde` 取回。
+本模块定义 provider 中立的模型消息与流式词汇，并提供 `ctx.llm` 适配器注册表。具体 provider（如 `llm-deepseek`）实现 `LlmAdapter`，不在本目录内。已删除 `attribution.ts`（请求 User-Agent）与 `assistant-stream.ts`（流式 replay 记录），二者与爬虫核心无关。
 
 ## 模块职责
 
 | 文件 | 职责 |
 |---|---|
-| `types.ts` | provider 中立的角色、消息、工具声明与流式帧 |
-| `index.ts` | `LlmAdapter` 契约、`LlmRuntime` 适配器注册表与流式调用 |
+| `types.ts` | provider 中立的模型消息、内容块与流式词汇 |
+| `message.ts` | 消息值类型、身份与不可变构造 |
+| `brand.ts` | tool call 与 request id 的品牌类型 |
+| `error.ts` | `HarnessError` 基类与稳定错误码 |
+| `adapter-failure.ts` | 适配器边界抛错的归一化 |
+| `api-key.ts` | provider API key 形状校验 |
+| `call-config.ts` | 会话级调用配置、冻结与比较 |
+| `retry-policy.ts` | provider 级重试策略配置与解析 |
+| `content.ts` | content block 结构辅助与附件投影 |
+| `assembler.ts` | 流式 chunk 到 assistant message 的增量组装 |
+| `index.ts` | `LlmRuntime` 服务、适配器注册表与流式调用 API |
 
 ## 内部依赖
 
-箭头指向被依赖方。实线为运行时导入或导出。
+箭头指向被依赖方。实线是运行时导入或导出，虚线是 `import type`，编译后不产生模块加载。`types.ts` 与 `message.ts` 互为类型引用，形成类型级环，不影响运行时。
 
 ```mermaid
 flowchart TD
-    types["types.ts<br/>消息与流式词汇"]
-    index["index.ts<br/>适配器接缝与运行时"]
+    brand["brand.ts<br/>品牌 ID"]
+    error["error.ts<br/>错误基类"]
+    apiKey["api-key.ts<br/>API key 校验"]
+    types["types.ts<br/>中性消息与流式词汇"]
+    message["message.ts<br/>消息构造"]
+    callConfig["call-config.ts<br/>调用配置"]
+    content["content.ts<br/>内容块辅助"]
+    assembler["assembler.ts<br/>chunk 组装"]
+    failure["adapter-failure.ts<br/>失败归一化"]
+    retry["retry-policy.ts<br/>重试策略"]
+    index["index.ts<br/>LlmRuntime 与聚合导出"]
+
+    types -.-> brand
+    types -.-> message
+    message -.-> brand
+    message -.-> types
+    callConfig -.-> types
+    callConfig -.-> brand
+    content -.-> types
+    content -.-> message
+    content -.-> brand
+    assembler --> message
+    assembler -.-> brand
+    assembler -.-> types
+    failure --> error
+    failure -.-> types
+    retry --> error
 
     index --> types
+    index --> message
+    index --> retry
+    index --> brand
+    index --> callConfig
+    index --> error
+    index --> failure
+    index --> apiKey
+    index --> content
+    index --> assembler
 ```
 
-`types.ts` 不依赖内部模块；`index.ts` 在词汇之上实现适配器注册与 waterfall 调用。
+分层结论：
+
+- `brand.ts`、`error.ts`、`api-key.ts` 是叶子模块，不依赖其他内部文件。
+- `types.ts` 与 `message.ts` 构成类型层的双根，其余类型模块围绕它们展开。
+- `assembler.ts` 在 `message.ts` 之上实现 chunk 组装。
+- `index.ts` 是唯一的聚合点，持有 `LlmRuntime` 服务并重新导出其余模块的公开符号。
 
 ## 对外依赖
 
+### npm 与 workspace 包
+
 | 包 | 导入符号 | 形式 | 使用模块 |
 |---|---|---|---|
-| `@deepseek-ai/cordis` | `Service`、`Context` | 运行时 + 类型 | `index.ts` |
+| `@deepseek-ai/cordis` | `Context` | 导入为值，仅作类型使用 | `index.ts` |
+| `@deepseek-ai/dsh-typert-protocol` | `Remote`、`RemoteError`、`TypertRemoteService` | 运行时 + 类型 | `index.ts` |
+| `@deepseek-ai/dsh-util-values` | `assertNever`、`deepFreeze`、`snapshotJsonValue` | 运行时 | `assembler.ts`、`content.ts`、`index.ts`、`message.ts` |
+| `@deepseek-ai/dsh-brand` | `brandString`、`Branded` | 运行时 + 类型 | `assembler.ts`、`brand.ts`、`message.ts`、`types.ts` |
+| `@deepseek-ai/dsh-attachment` | `FileAttachmentRef`、`ImageAttachmentRef`、`ImageRequestTarget`、`AttachmentStore`、`ImageMediaType`、`RequestImageAttachment` | 仅类型 | `content.ts`、`index.ts`、`types.ts` |
+| `@deepseek-ai/dsh-package-manifest` | `LocalizedText` | 仅类型 | `types.ts` |
+| `@deepseek-ai/dsh-util-crypto` | `randomUUID` | 运行时 | `message.ts` |
+| `@deepseek-ai/schemastery` | `z` | 运行时 | `retry-policy.ts` |
+| `@deepseek-ai/dsh-timeout` | `MAX_TIMER_DELAY_MS` | 运行时 | `retry-policy.ts` |
 
-`AbortSignal` 与 `AsyncIterable` 来自运行时内置类型，不需要额外依赖。具体 provider 传输（如 DeepSeek 的 SSE 与请求序列化）由独立插件实现。
-
-## 相对上游删除的内容
-
-- `assistant-stream.ts`：无损流式记录与 replay；
-- `assembler.ts`：chunk 增量组装；最小实现由 agent-loop 直接累积文本与工具调用；
-- `content.ts`：图片、文件附件与 tool update 投影；
-- `message.ts`：消息构造器、随机 id、深冻结与来源元数据；
-- `error.ts`、`adapter-failure.ts`：错误码体系与失败归一化；
-- `api-key.ts`、`attribution.ts`：API key 校验与 User-Agent 身份；
-- `call-config.ts`、`retry-policy.ts`：调用配置冻结与重试策略；
-- `brand.ts`：名义类型 id，最小实现直接使用 `string`；
-- 上游 `index.ts` 中的模型发现、可配置 provider、图片定价、`prepareCall` 一次性校验、原子注册替换与 Typert Remote。
+运行时真正会加载的外部模块是 `@deepseek-ai/dsh-typert-protocol`、`@deepseek-ai/dsh-util-values`、`@deepseek-ai/dsh-brand`、`@deepseek-ai/dsh-util-crypto`、`@deepseek-ai/schemastery`、`@deepseek-ai/dsh-timeout`，以及 `index.ts` 中的 Cordis；其余全是类型导入。

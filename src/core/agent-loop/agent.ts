@@ -19,8 +19,10 @@ import type {
   RequestErrorAction,
 } from '@deepseek-ai/dsh-agent'
 import { AgentModel, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
-import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
+import type { AssistantStreamRecord, GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
 import {
+  AssistantStreamAccumulator,
+  BlockAssembler,
   LlmError,
   createAssistantMessage,
   createDeveloperMessage,
@@ -39,7 +41,6 @@ import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
 import { ReactLoopInbox } from './inbox.ts'
 import { RuntimeContextProjection } from './runtime-context.ts'
-import { AssistantStreamAttempt } from './assistant-stream.ts'
 import { SystemPromptProjection } from './runtime-context.ts'
 
 /** Projected facts consumed by this driver; registration stays with the factory. */
@@ -127,9 +128,6 @@ export class ReactLoopAgent implements Agent {
   /** Surface generation at attachment or the preceding built request. */
   private requestSurfaceGeneration: number
   private readonly runtimeContext: RuntimeContextProjection
-  /** Process-local revision of assistant frames for this attached Session. */
-  private assistantStreamRevision = 0
-  private assistantAttemptCounter = 0
   private readonly systemPrompt: SystemPromptProjection
   /** Identities fully frozen by this loop; weak references do not retain replaced history. */
   private readonly frozenMessages = new WeakSet<Message>()
@@ -477,32 +475,28 @@ export class ReactLoopAgent implements Agent {
       }
       firstAttempt = false
       const request = this.buildRequest(config, preparedCall, assembly.tools, { turn, step }, startsRequestSeries, signal)
-      const live = new AssistantStreamAttempt(
-        this.session.id,
-        ++this.assistantAttemptCounter,
-        () => ++this.assistantStreamRevision,
-        turn,
-        step,
-        (frame) => { this.dispatch.emit('agent/assistant-stream', { frame }) },
-      )
+      const accumulator = new AssistantStreamAccumulator()
+      const assembler = new BlockAssembler()
+      const durableStream = (): AssistantStreamRecord[] =>
+        [...accumulator.snapshot()] as AssistantStreamRecord[]
       let started = false
       try {
         const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request)
         signal.throwIfAborted()
-        live.start()
         started = true
         for await (const chunk of stream) {
           signal.throwIfAborted()
-          live.push(chunk)
+          accumulator.push({ time: Date.now(), chunk })
+          assembler.push(chunk)
         }
         signal.throwIfAborted()
       } catch (error: unknown) {
         if (!started) throw error
         try {
           if (signal.aborted) {
-            const content = live.interruptedBlocks()
+            const content = assembler.interruptedBlocks()
             if (content.length > 0) {
-              live.settle('assistant/message', () => this.session.append('assistant/message', {
+              this.session.append('assistant/message', {
                 turn,
                 step,
                 message: createAssistantMessage({
@@ -510,24 +504,18 @@ export class ReactLoopAgent implements Agent {
                   source: {
                     provider: request.provider,
                     model: request.model,
-                    ...live.replayState === undefined ? {} : { replayState: live.replayState },
+                    ...assembler.replayState === undefined ? {} : { replayState: assembler.replayState },
                   },
                 }),
                 interrupted: true,
-                ...live.usage === undefined ? {} : { usage: live.usage },
-                stream: live.stream,
-              }, { surfaceOp: 'append' }).seq)
+                ...assembler.usage === undefined ? {} : { usage: assembler.usage },
+                stream: durableStream(),
+              }, { surfaceOp: 'append' })
             } else {
-              live.settle(
-                'assistant/attempt',
-                () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
-              )
+              this.session.append('assistant/attempt', { turn, step, stream: durableStream() })
             }
           } else {
-            live.settle(
-              'assistant/attempt',
-              () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
-            )
+            this.session.append('assistant/attempt', { turn, step, stream: durableStream() })
           }
         } catch (settlementError: unknown) {
           throw new AggregateError(
@@ -538,73 +526,62 @@ export class ReactLoopAgent implements Agent {
         }
         throw error
       }
-      try {
-        const finish = live.finish
-        if (finish.kind === 'error' || finish.kind === 'aborted') {
-          live.settle(
-            'assistant/attempt',
-            () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
-          )
-          const action = await this.dispatch.waterfall(
-            'agent/request-error', {
-              turn,
-              step,
-              provider: request.provider,
-              failure: finish.failure,
-              retryPolicy: preparedCall?.retryPolicy,
-              signal,
-            },
-            () => Promise.resolve<RequestErrorAction>(undefined),
-          )
-          signal.throwIfAborted()
-          if (action?.kind !== 'retry') {
-            throw new LlmError(finish.failure.message, finish.failure.code, finish.failure)
-          }
-          continue
-        }
-
-        const message = createAssistantMessage({
-          content: live.blocks(),
-          source: {
-            provider: request.provider,
-            model: request.model,
-            ...live.replayState !== undefined ? { replayState: live.replayState } : {},
-          },
-        })
-        live.settle(
-          'assistant/message',
-          () => this.session.append('assistant/message', {
+      const finish = assembler.finish
+      if (finish.kind === 'error' || finish.kind === 'aborted') {
+        this.session.append('assistant/attempt', { turn, step, stream: durableStream() })
+        const action = await this.dispatch.waterfall(
+          'agent/request-error', {
             turn,
             step,
-            message,
-            ...live.usage === undefined ? {} : { usage: live.usage },
-            stream: live.stream,
-          }, { surfaceOp: 'append' }).seq,
+            provider: request.provider,
+            failure: finish.failure,
+            retryPolicy: preparedCall?.retryPolicy,
+            signal,
+          },
+          () => Promise.resolve<RequestErrorAction>(undefined),
         )
-        if (finish.kind === 'max-tokens') return { kind: 'max-tokens' }
-
-        const toolCalls = message.content.filter(block => block.type === 'tool-call')
-        if (toolCalls.length === 0) return { kind: 'completed' }
-        const maxParallelToolCalls = this.loopCtx.agentLoop.config.maxParallelToolCalls.get()
-        try {
-          const result = await this.loopCtx.tools.execute({
-            calls: toolCalls, signal, agent: this, log: { turn, step },
-            maxParallelToolCalls, toolSet: decision.toolSet,
-          })
-          for (const context of result.additionalContexts) {
-            this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context])
-          }
-          return result.concluded ? { kind: 'completed' } : null
-        } catch (error: unknown) {
-          if (!(error instanceof ToolBatchExecutionError)) throw error
-          for (const context of error.partial.additionalContexts) {
-            this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context])
-          }
-          throw error.cause
+        signal.throwIfAborted()
+        if (action?.kind !== 'retry') {
+          throw new LlmError(finish.failure.message, finish.failure.code, finish.failure)
         }
+        continue
+      }
+
+      const message = createAssistantMessage({
+        content: assembler.blocks(),
+        source: {
+          provider: request.provider,
+          model: request.model,
+          ...assembler.replayState !== undefined ? { replayState: assembler.replayState } : {},
+        },
+      })
+      this.session.append('assistant/message', {
+        turn,
+        step,
+        message,
+        ...assembler.usage === undefined ? {} : { usage: assembler.usage },
+        stream: durableStream(),
+      }, { surfaceOp: 'append' })
+      if (finish.kind === 'max-tokens') return { kind: 'max-tokens' }
+
+      const toolCalls = message.content.filter(block => block.type === 'tool-call')
+      if (toolCalls.length === 0) return { kind: 'completed' }
+      const maxParallelToolCalls = this.loopCtx.agentLoop.config.maxParallelToolCalls.get()
+      try {
+        const result = await this.loopCtx.tools.execute({
+          calls: toolCalls, signal, agent: this, log: { turn, step },
+          maxParallelToolCalls, toolSet: decision.toolSet,
+        })
+        for (const context of result.additionalContexts) {
+          this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context])
+        }
+        return result.concluded ? { kind: 'completed' } : null
       } catch (error: unknown) {
-        if (!live.ended) live.abandon()
-        throw error
+        if (!(error instanceof ToolBatchExecutionError)) throw error
+        for (const context of error.partial.additionalContexts) {
+          this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context])
+        }
+        throw error.cause
       }
     }
   }

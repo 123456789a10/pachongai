@@ -9,8 +9,8 @@
 
 import { type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { readFile, stat } from 'node:fs/promises'
-import { isAbsolute, resolve } from 'node:path'
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, resolve } from 'node:path'
 import { FileSystem, type FsReadOptions, type FsReadResult, type FsStat, type FsTarget } from '@coridis/fs'
 
 export interface Config {
@@ -76,6 +76,15 @@ export class LocalFileSystem extends FileSystem {
     const slice = lines.slice(offset - 1, offset - 1 + limit)
     return { text: slice.join('\n'), truncated: offset - 1 + slice.length < lines.length }
   }
+
+  override async writeText(target: FsTarget, text: string, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
+    await mkdir(dirname(target.path), { recursive: true })
+    const temporary = `${target.path}.tmp-${process.pid}`
+    await writeFile(temporary, text, { encoding: 'utf8', signal })
+    await rename(temporary, target.path)
+  }
 }
+
 
 export default LocalFileSystem

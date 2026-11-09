@@ -38,6 +38,9 @@ importers:
       '@coridis/system-prompt':
         specifier: workspace:*
         version: link:packages/core/system-prompt
+      '@coridis/tool-export':
+        specifier: workspace:*
+        version: link:packages/fs/tool-export
       '@coridis/tool-fs':
         specifier: workspace:*
         version: link:packages/fs/tool-fs
@@ -116,6 +119,9 @@ importers:
       '@coridis/system-prompt':
         specifier: workspace:*
         version: link:../../packages/core/system-prompt
+      '@coridis/tool-export':
+        specifier: workspace:*
+        version: link:../../packages/fs/tool-export
       '@coridis/tool-fs':
         specifier: workspace:*
         version: link:../../packages/fs/tool-fs
@@ -229,6 +235,22 @@ importers:
       '@coridis/fs':
         specifier: workspace:*
         version: link:../fs
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
+  packages/fs/tool-export:
+    dependencies:
+      '@coridis/fs':
+        specifier: workspace:*
+        version: link:../fs
+      '@coridis/tools':
+        specifier: workspace:*
+        version: link:../../core/tools
       '@deepseek-ai/schemastery':
         specifier: ^3.18.5
         version: 3.18.5

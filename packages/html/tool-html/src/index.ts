@@ -33,6 +33,7 @@ interface ExtractArgs {
   item_selector?: string
   fields?: Record<string, string>
   limit?: number
+  format?: string
 }
 
 /** 渲染成「表头 + 制表符分隔行」，比 JSON 省 token。 */
@@ -72,6 +73,10 @@ export function apply(ctx: Context, config: Config): void {
               additionalProperties: { type: 'string' },
             },
             limit: { type: 'number', description: '最多返回多少行，受工具上限约束' },
+            format: {
+              type: 'string',
+              description: 'tsv（默认，省 token）或 json（可原样传给 export_rows）',
+            },
           },
           required: ['html'],
         },
@@ -94,6 +99,10 @@ export function apply(ctx: Context, config: Config): void {
           })
           const body = render(result.rows, maxCell)
           const summary = `命中 ${result.total} 项，返回 ${result.rows.length} 行`
+
+          if ((args.format ?? 'tsv').toLowerCase() === 'json') {
+            return JSON.stringify(result.rows)
+          }
           return result.truncated ? `${summary}（已截断）\n${body}` : `${summary}\n${body}`
         },
       }),

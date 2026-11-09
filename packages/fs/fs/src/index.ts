@@ -54,4 +54,7 @@ export abstract class FileSystem extends Service {
     options?: FsReadOptions,
     signal?: AbortSignal,
   ): Promise<FsReadResult>
+
+  /** 原子写入 UTF-8 文本：实现应避免留下半截文件。 */
+  abstract writeText(target: FsTarget, text: string, signal?: AbortSignal): Promise<void>
 }

@@ -32,6 +32,7 @@
     "@coridis/robots": "workspace:*",
     "@coridis/session": "workspace:*",
     "@coridis/system-prompt": "workspace:*",
+    "@coridis/tool-export": "workspace:*",
     "@coridis/tool-fs": "workspace:*",
     "@coridis/tool-html": "workspace:*",
     "@coridis/tool-web": "workspace:*",

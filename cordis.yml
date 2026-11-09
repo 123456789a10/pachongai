@@ -51,6 +51,9 @@
 - id: tool-fs
   name: '@coridis/tool-fs'
 
+- id: tool-export
+  name: '@coridis/tool-export'
+
 # ---- Web ------------------------------------------------------------------
 
 - id: web

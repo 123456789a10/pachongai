@@ -22,24 +22,25 @@
     "lint": "eslint ."
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.0.5",
-    "@types/node": "^22.15.0",
-    "tsx": "^4.19.0",
-    "typescript": "^5.8.0",
     "@coridis/agent": "workspace:*",
     "@coridis/agent-loop": "workspace:*",
     "@coridis/fs-local": "workspace:*",
     "@coridis/llm": "workspace:*",
+    "@coridis/llm-deepseek": "workspace:*",
+    "@coridis/robots": "workspace:*",
     "@coridis/session": "workspace:*",
     "@coridis/system-prompt": "workspace:*",
     "@coridis/tool-fs": "workspace:*",
+    "@coridis/tool-web": "workspace:*",
     "@coridis/tools": "workspace:*",
     "@coridis/web": "workspace:*",
     "@coridis/web-fetch-http": "workspace:*",
-    "@coridis/tool-web": "workspace:*",
-    "@coridis/llm-deepseek": "workspace:*",
     "@coridis/web-search-deepseek": "workspace:*",
+    "@deepseek-ai/cordis": "^4.0.5",
+    "@types/node": "^22.15.0",
     "eslint": "^9.39.1",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0",
     "typescript-eslint": "^8.46.3"
   }
 }

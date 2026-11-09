@@ -56,6 +56,9 @@
 - id: web
   name: '@coridis/web'
 
+- id: robots
+  name: '@coridis/robots'
+
 - id: web-fetch-http
   name: '@coridis/web-fetch-http'
 

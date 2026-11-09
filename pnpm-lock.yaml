@@ -23,6 +23,9 @@ importers:
       '@coridis/llm-deepseek':
         specifier: workspace:*
         version: link:packages/llm/llm-deepseek
+      '@coridis/robots':
+        specifier: workspace:*
+        version: link:packages/web/robots
       '@coridis/session':
         specifier: workspace:*
         version: link:packages/core/session
@@ -86,6 +89,9 @@ importers:
       '@coridis/llm-deepseek':
         specifier: workspace:*
         version: link:../../packages/llm/llm-deepseek
+      '@coridis/robots':
+        specifier: workspace:*
+        version: link:../../packages/web/robots
       '@coridis/session':
         specifier: workspace:*
         version: link:../../packages/core/session
@@ -246,8 +252,21 @@ importers:
         specifier: ^4.0.5
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
 
+  packages/web/robots:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
   packages/web/tool-web:
     dependencies:
+      '@coridis/robots':
+        specifier: workspace:*
+        version: link:../robots
       '@coridis/tools':
         specifier: workspace:*
         version: link:../../core/tools

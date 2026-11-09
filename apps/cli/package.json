@@ -23,6 +23,7 @@
     "@coridis/fs-local": "workspace:*",
     "@coridis/llm": "workspace:*",
     "@coridis/llm-deepseek": "workspace:*",
+    "@coridis/robots": "workspace:*",
     "@coridis/session": "workspace:*",
     "@coridis/system-prompt": "workspace:*",
     "@coridis/tool-fs": "workspace:*",

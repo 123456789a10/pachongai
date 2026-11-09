@@ -55,12 +55,19 @@
 
 - id: web
   name: '@coridis/web'
+  config:
+    fetchProvider: 'http'
 
 - id: robots
   name: '@coridis/robots'
 
 - id: web-fetch-http
   name: '@coridis/web-fetch-http'
+
+- id: web-render-chrome
+  name: '@coridis/web-render-chrome'
+  config:
+    userAgent: coridis-bot/0.1
 
 - id: web-search-deepseek
   name: '@coridis/web-search-deepseek'

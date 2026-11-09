@@ -47,6 +47,9 @@ importers:
       '@coridis/web-fetch-http':
         specifier: workspace:*
         version: link:packages/web/web-fetch-http
+      '@coridis/web-render-chrome':
+        specifier: workspace:*
+        version: link:packages/web/web-render-chrome
       '@coridis/web-search-deepseek':
         specifier: workspace:*
         version: link:packages/web/web-search-deepseek
@@ -113,6 +116,9 @@ importers:
       '@coridis/web-fetch-http':
         specifier: workspace:*
         version: link:../../packages/web/web-fetch-http
+      '@coridis/web-render-chrome':
+        specifier: workspace:*
+        version: link:../../packages/web/web-render-chrome
       '@coridis/web-search-deepseek':
         specifier: workspace:*
         version: link:../../packages/web/web-search-deepseek
@@ -292,6 +298,19 @@ importers:
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
 
   packages/web/web-fetch-http:
+    dependencies:
+      '@coridis/web':
+        specifier: workspace:*
+        version: link:../web
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
+  packages/web/web-render-chrome:
     dependencies:
       '@coridis/web':
         specifier: workspace:*

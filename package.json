@@ -35,6 +35,7 @@
     "@coridis/tools": "workspace:*",
     "@coridis/web": "workspace:*",
     "@coridis/web-fetch-http": "workspace:*",
+    "@coridis/web-render-chrome": "workspace:*",
     "@coridis/web-search-deepseek": "workspace:*",
     "@deepseek-ai/cordis": "^4.0.5",
     "@types/node": "^22.15.0",

@@ -25,7 +25,6 @@
     "@coridis/llm-deepseek": "workspace:*",
     "@coridis/session": "workspace:*",
     "@coridis/system-prompt": "workspace:*",
-    "@coridis/tool-executor-native": "workspace:*",
     "@coridis/tool-fs": "workspace:*",
     "@coridis/tool-web": "workspace:*",
     "@coridis/tools": "workspace:*",

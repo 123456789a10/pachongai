@@ -92,9 +92,6 @@ importers:
       '@coridis/system-prompt':
         specifier: workspace:*
         version: link:../../packages/core/system-prompt
-      '@coridis/tool-executor-native':
-        specifier: workspace:*
-        version: link:../../packages/core/tool-executor-native
       '@coridis/tool-fs':
         specifier: workspace:*
         version: link:../../packages/fs/tool-fs
@@ -126,8 +123,6 @@ importers:
       '@types/node':
         specifier: ^22.20.5
         version: 22.20.5
-
-  packages/bundle/base: {}
 
   packages/core/agent:
     dependencies:
@@ -182,16 +177,6 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: ^3.18.5
         version: 3.18.5
-    devDependencies:
-      '@deepseek-ai/cordis':
-        specifier: ^4.0.5
-        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
-
-  packages/core/tool-executor-native:
-    dependencies:
-      '@coridis/tools':
-        specifier: workspace:*
-        version: link:../tools
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ^4.0.5

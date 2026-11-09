@@ -74,3 +74,14 @@
 
 - id: tool-web
   name: '@coridis/tool-web'
+
+# ---- HTML 解析 -------------------------------------------------------------
+
+- id: html
+  name: '@coridis/html'
+
+- id: html-cheerio
+  name: '@coridis/html-cheerio'
+
+- id: tool-html
+  name: '@coridis/tool-html'

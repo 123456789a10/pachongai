@@ -1,0 +1,102 @@
+/**
+ * 面向模型的 `html_extract` 工具（消费 `ctx.html`）。
+ *
+ * 工具只负责参数校验与输出渲染；解析由 `ctx.html` 的 provider 决定。
+ * 传 `item_selector` 时按条目抽字段，不传时退化为整页正文。
+ *
+ * @module @coridis/tool-html
+ */
+
+import type { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
+import { defineTool } from '@coridis/tools'
+import type {} from '@coridis/html'
+
+export const name = 'tool-html'
+
+export const inject = ['tools', 'html']
+
+export interface Config {
+  /** 单次最多返回多少行。 */
+  maxRows?: number
+  /** 单行字段的最大字符数。 */
+  maxCellLength?: number
+}
+
+export const Config: z<Config> = z.object({
+  maxRows: z.number().step(1).min(1).default(200),
+  maxCellLength: z.number().step(1).min(1).default(200),
+})
+
+interface ExtractArgs {
+  html: string
+  item_selector?: string
+  fields?: Record<string, string>
+  limit?: number
+}
+
+/** 渲染成「表头 + 制表符分隔行」，比 JSON 省 token。 */
+function render(rows: readonly Record<string, string>[], maxCell: number): string {
+  if (rows.length === 0) return '(没有匹配到条目)'
+  const columns = Object.keys(rows[0] ?? {})
+  const cell = (value: string): string =>
+    value.length > maxCell ? `${value.slice(0, maxCell)}…` : value.replace(/\t/g, ' ')
+  const lines = [columns.join('\t')]
+  for (const row of rows) lines.push(columns.map((column) => cell(row[column] ?? '')).join('\t'))
+  return lines.join('\n')
+}
+
+/** 注册 HTML 工具。 */
+export function apply(ctx: Context, config: Config): void {
+  const maxRows = config.maxRows ?? 200
+  const maxCell = config.maxCellLength ?? 200
+
+  ctx.effect(() =>
+    ctx.tools.register(
+      defineTool<ExtractArgs, string>({
+        name: 'html_extract',
+        description:
+          '从 HTML 抽取结构化数据。给 item_selector 时每个命中项输出一行；不给时返回整页标题与正文。',
+        parameters: {
+          type: 'object',
+          properties: {
+            html: { type: 'string', description: '待解析的 HTML 源码' },
+            item_selector: {
+              type: 'string',
+              description: '条目选择器，例如 ul.list > li；省略则返回整页正文',
+            },
+            fields: {
+              type: 'object',
+              description:
+                '字段名到取值规则的映射。规则以 @ 开头取条目属性（如 @href），否则在条目内取匹配文本',
+              additionalProperties: { type: 'string' },
+            },
+            limit: { type: 'number', description: '最多返回多少行，受工具上限约束' },
+          },
+          required: ['html'],
+        },
+        async execute(args, exec) {
+          void exec.signal
+          const html = String(args.html ?? '')
+          const selector = args.item_selector?.trim()
+
+          if (!selector) {
+            const page = await ctx.html.text(html)
+            return page.title ? `${page.title}\n\n${page.text}` : page.text
+          }
+
+          const limit = Math.min(args.limit ?? maxRows, maxRows)
+          const result = await ctx.html.query({
+            html,
+            itemSelector: selector,
+            fields: args.fields,
+            limit,
+          })
+          const body = render(result.rows, maxCell)
+          const summary = `命中 ${result.total} 项，返回 ${result.rows.length} 行`
+          return result.truncated ? `${summary}（已截断）\n${body}` : `${summary}\n${body}`
+        },
+      }),
+    ),
+  'tool-html:extract')
+}

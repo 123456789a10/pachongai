@@ -1,0 +1,56 @@
+/**
+ * HTML 解析 Service Definition：把一段 HTML 变成结构化条目（`ctx.html`）。
+ *
+ * 本包只定义契约，不提供实现。`html-cheerio`（静态解析）与未来的
+ * `html-browser`（渲染后解析）都实现同一个 `HtmlParser`，工具与清洗插件因此
+ * 无需感知后端差异。
+ *
+ * @module @coridis/html
+ */
+
+import { Service, type Context } from '@deepseek-ai/cordis'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    html: HtmlParser
+  }
+}
+
+/** 字段名到取值规则的映射。规则以 `@` 开头时取条目自身的属性，否则取条目内的匹配文本。 */
+export type HtmlFieldMap = Readonly<Record<string, string>>
+
+export interface HtmlQueryRequest {
+  readonly html: string
+  /** 条目选择器；每个命中项产出一行。 */
+  readonly itemSelector: string
+  /** 每行要抽哪些字段；留空时整块文本作为 `text` 字段。 */
+  readonly fields?: HtmlFieldMap
+  /** 最多返回多少行。 */
+  readonly limit?: number
+}
+
+export interface HtmlQueryResult {
+  readonly rows: readonly Readonly<Record<string, string>>[]
+  /** 命中总数，用于判断是否被 `limit` 截断。 */
+  readonly total: number
+  readonly truncated: boolean
+}
+
+export interface HtmlTextResult {
+  readonly title: string
+  /** 已去除脚本、样式与多余空白的正文。 */
+  readonly text: string
+}
+
+/** HTML 解析提供者契约。实现必须丢弃脚本内容，不得执行页面中的任何代码。 */
+export abstract class HtmlParser extends Service {
+  constructor(ctx: Context) {
+    super(ctx, 'html')
+  }
+
+  /** 按条目选择器抽取结构化数据。选择器非法时抛出结构化错误。 */
+  abstract query(request: HtmlQueryRequest): Promise<HtmlQueryResult>
+
+  /** 抽取标题与可读正文。 */
+  abstract text(html: string): Promise<HtmlTextResult>
+}

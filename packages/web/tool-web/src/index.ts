@@ -50,6 +50,7 @@ interface SearchArgs {
 
 interface FetchArgs {
   url: string
+  provider?: string
 }
 
 /** 注册 web 工具。 */
@@ -92,10 +93,17 @@ export function apply(ctx: Context, config: Config): void {
       ctx.tools.register(
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
-          description: '抓取一个网页并返回正文文本；命中 robots.txt 禁止时不会发起请求。',
+          description:
+            '抓取一个网页并返回正文。默认用静态抓取；指定 provider=chrome 可渲染 JavaScript 页面。命中 robots.txt 禁止时不会发起请求。',
           parameters: {
             type: 'object',
-            properties: { url: { type: 'string', description: '完整 URL' } },
+            properties: {
+              url: { type: 'string', description: '完整 URL' },
+              provider: {
+                type: 'string',
+                description: '抓取后端：http（静态，快）或 chrome（渲染，慢但能拿到 JS 内容）',
+              },
+            },
             required: ['url'],
           },
           async execute(args, exec) {
@@ -111,7 +119,7 @@ export function apply(ctx: Context, config: Config): void {
               }
             }
 
-            const result = await ctx.web.fetch({ url }, signal)
+            const result = await ctx.web.fetch({ url, provider: args.provider }, signal)
             const limit = config.fetchMaxOutputChars ?? 200_000
             const text = result.text.length > limit ? `${result.text.slice(0, limit)}\n[已截断]` : result.text
             return `HTTP ${result.status} ${result.contentType ?? ''}\n\n${text}`

@@ -19,6 +19,8 @@ declare module '@deepseek-ai/cordis' {
 export interface WebSearchRequest {
   readonly query: string
   readonly maxResults?: number
+  /** 指定本次使用的搜索后端，覆盖全局配置。 */
+  readonly provider?: string
 }
 
 export interface WebSearchSource {
@@ -34,6 +36,8 @@ export interface WebSearchResult {
 
 export interface WebFetchRequest {
   readonly url: string
+  /** 指定本次使用的抓取后端，覆盖全局配置；用于按需切换静态抓取与渲染。 */
+  readonly provider?: string
 }
 
 export interface WebFetchResult {
@@ -112,13 +116,13 @@ export default class WebRuntime extends Service {
     return () => this.fetches.delete(provider.id)
   }
 
-  search(request: WebSearchRequest, signal: AbortSignal): Promise<WebSearchResult> {
-    const provider = this.pick('search', this.config.searchProvider, this.searches)
+  async search(request: WebSearchRequest, signal: AbortSignal): Promise<WebSearchResult> {
+    const provider = this.pick('search', request.provider ?? this.config.searchProvider, this.searches)
     return provider.search(request, signal)
   }
 
-  fetch(request: WebFetchRequest, signal: AbortSignal): Promise<WebFetchResult> {
-    const provider = this.pick('fetch', this.config.fetchProvider, this.fetches)
+  async fetch(request: WebFetchRequest, signal: AbortSignal): Promise<WebFetchResult> {
+    const provider = this.pick('fetch', request.provider ?? this.config.fetchProvider, this.fetches)
     return provider.fetch(request, signal)
   }
 

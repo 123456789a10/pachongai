@@ -39,8 +39,14 @@
 - `--dump-dom` 不暴露 HTTP 状态码，返回值固定为 `200`，`contentType` 标记为
   `text/html; rendered`。需要真实状态码时用 `web-fetch-http`。
 
-## 已知限制
+## 按请求切换
 
-`ctx.web.fetch()` 的 provider 是**全局选择**，不能按请求切换。也就是同一个进程里
-要么全部走渲染，要么全部走静态抓取。按请求切换需要给 `WebFetchRequest` 增加
-`render` 字段，属于 `web` 接缝的接口变更，留待设计评审决定。
+`ctx.web.fetch()` 支持在请求里指定后端，同一个进程可以混用：
+
+```ts
+await ctx.web.fetch({ url, provider: 'chrome' })  // 渲染
+await ctx.web.fetch({ url })                      // 走全局配置（http）
+```
+
+`web_fetch` 工具同样暴露 `provider` 参数，模型可按页面类型自行选择：
+静态页用 http（几百毫秒），JS 渲染页用 chrome（数秒）。

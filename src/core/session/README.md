@@ -11,7 +11,7 @@
 | `types.ts` | 569 | 会话、事件、请求头、surface 与插件记录的类型词汇 |
 | `index.ts` | 1,320 | `Session` 追加日志、消息投影、`SessionStore` 生命周期与校验 |
 | `surface.ts` | 712 | 消息 surface：追加、替换、压缩与派生历史 |
-| `repair.ts` | 211 | 崩溃遗留 turn 的关闭与工具调用恢复 |
+| `repair.ts` | 209 | 崩溃遗留 turn 的关闭与工具调用恢复 |
 | `known-event-types.ts` | 91 | 已知事件类型与消息投影事件集合 |
 | `tool-history.ts` | 75 | 请求所需的工具定义历史投影 |
 | `request-header.ts` | 69 | `request/header` 的规范化、折叠与相等比较 |

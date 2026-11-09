@@ -90,3 +90,19 @@ flowchart TD
 | `@deepseek-ai/dsh-timeout` | `MAX_TIMER_DELAY_MS` | 运行时 | `retry-policy.ts` |
 
 运行时真正会加载的外部模块是 `@deepseek-ai/dsh-typert-protocol`、`@deepseek-ai/dsh-util-values`、`@deepseek-ai/dsh-brand`、`@deepseek-ai/dsh-util-crypto`、`@deepseek-ai/schemastery`、`@deepseek-ai/dsh-timeout`，以及 `index.ts` 中的 Cordis；其余全是类型导入。
+
+## 防御性与冗余评估
+
+| 内容 | 判断 |
+|---|---|
+| `content.ts` | 可整文件删除。处理图片、文件附件与 offload 投影；爬虫的文本摘要与工具调用不需要多模态。删除后需同步移除 `index.ts` 与 `types.ts` 中的附件引用。 |
+| `api-key.ts` | 可整文件删除。只做 key 字符集与空白校验；最简实现直接把环境变量传给 provider。 |
+| `brand.ts` | 可整文件删除。`MessageId`、`ToolCallId`、`ProviderRequestId` 等名义类型提供编译期区分；最小实现用 `string` 即可，但改动面较大。 |
+| `adapter-failure.ts` | 可整文件删除。把任意抛出值归一化为 `LlmFailure`；简单实现只处理 `Error`。 |
+| `call-config.ts` | 可整文件删除。调用配置冻结、相等比较与 agent-loop 请求标记；最少实现可直接传对象。 |
+| `retry-policy.ts` | 可删除，但会失去重试。当前实验三不重试；真实爬虫需要网络容错时再加回。 |
+| `error.ts` | 只保留一个错误类即可。`HarnessError` 与厂商错误码分类属于防御性扩展。 |
+| `assembler.ts` | 保留。把流式 chunk 组装成 assistant message 是模型调用的必要环节。 |
+| `message.ts`、`types.ts`、`index.ts` | 保留并裁剪。消息词汇、适配器接缝与服务入口是 llm 核心。 |
+
+结论：llm 不能整模块删除，它是模型调用的接缝。若最小化，保留 `types`、`message`、`assembler`、`error`、`index`，删除 `content`、`api-key`、`brand`、`adapter-failure`、`call-config`、`retry-policy`，可从 3,540 行压到约 1,500 行。

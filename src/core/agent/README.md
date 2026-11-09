@@ -69,3 +69,15 @@ flowchart TD
 | `zod` | `z` | 运行时 | `model-selection.ts`、`projection.ts` |
 
 运行时真正会加载的外部模块只有 `@deepseek-ai/dsh-scope`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-llm/brand`、`@deepseek-ai/dsh-brand` 与 `zod`；Cordis 在本模块中只以类型出现，适配到本项目时可先只替换这批运行时依赖。
+
+## 防御性与冗余评估
+
+| 内容 | 判断 |
+|---|---|
+| `dispatch.ts` | 可整文件删除。它提供 scoped 事件载体与提示词装配上下文；项目自有实现直接使用 `ctx.emit`，没有 scoped 上下文。删除后需同步移除 `index.ts` 的导出。 |
+| `model-selection.ts` | 可整文件删除。模型热切换、选择投影与上下文摘要服务多模型 UI；当前爬虫 Agent 在创建时固定 provider/model。 |
+| `projection.ts` | 可整文件删除。它依赖 `session-projection` 维护 turn/step 边界；当前 session 没有投影层。 |
+| `types.ts`、`runtime-types.ts` | 保留。它们是 Agent 契约与事件词汇；可进一步裁剪 inbox、maintenance、streaming 等字段。 |
+| `index.ts` | 保留。已移除服务与工厂，只做类型与纯函数聚合。 |
+
+结论：agent 不能整模块删除，它是驱动方的契约。若最小化，删除 `dispatch`、`model-selection`、`projection`，只留 `types`、`runtime-types`、`index`，可从 1,057 行压到 300 行以内。

@@ -14,6 +14,9 @@ importers:
       '@coridis/agent-loop':
         specifier: workspace:*
         version: link:packages/core/agent-loop
+      '@coridis/crawl-planner':
+        specifier: workspace:*
+        version: link:packages/crawl/crawl-planner
       '@coridis/fs-local':
         specifier: workspace:*
         version: link:packages/fs/fs-local
@@ -95,6 +98,9 @@ importers:
       '@coridis/agent-loop':
         specifier: workspace:*
         version: link:../../packages/core/agent-loop
+      '@coridis/crawl-planner':
+        specifier: workspace:*
+        version: link:../../packages/crawl/crawl-planner
       '@coridis/fs':
         specifier: workspace:*
         version: link:../../packages/fs/fs
@@ -225,6 +231,19 @@ importers:
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
 
   packages/core/tools:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
+  packages/crawl/crawl-planner:
+    dependencies:
+      '@coridis/tools':
+        specifier: workspace:*
+        version: link:../../core/tools
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ^4.0.5

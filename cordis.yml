@@ -59,6 +59,9 @@
 - id: tool-paginate
   name: '@coridis/tool-paginate'
 
+- id: crawl-planner
+  name: '@coridis/crawl-planner'
+
 # ---- Web ------------------------------------------------------------------
 
 - id: web

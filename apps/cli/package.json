@@ -19,6 +19,7 @@
   "dependencies": {
     "@coridis/agent": "workspace:*",
     "@coridis/agent-loop": "workspace:*",
+    "@coridis/crawl-planner": "workspace:*",
     "@coridis/fs": "workspace:*",
     "@coridis/fs-local": "workspace:*",
     "@coridis/html": "workspace:*",

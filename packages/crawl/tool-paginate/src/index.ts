@@ -52,6 +52,11 @@ interface Args {
   delay_ms?: number
   provider?: string
   format?: string
+  /** 由 plan_crawl 产出的计划；给了就强制执行它的白名单与上限。 */
+  plan?: {
+    allowedHosts?: string[]
+    limits?: { maxPages?: number; maxRows?: number; timeBudgetMs?: number }
+  }
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -120,13 +125,37 @@ export function apply(ctx: Context, config: Config): void {
             delay_ms: { type: 'number', description: '页间间隔（ms），不会低于 robots 的 Crawl-delay' },
             provider: { type: 'string', description: '抓取后端：http 或 chrome' },
             format: { type: 'string', description: 'tsv（默认）或 json' },
+            plan: {
+              type: 'object',
+              description: 'plan_crawl 产出的计划；给出后强制校验域名白名单与各项上限',
+              properties: {
+                allowedHosts: { type: 'array', items: { type: 'string' } },
+                limits: {
+                  type: 'object',
+                  properties: {
+                    maxPages: { type: 'number' },
+                    maxRows: { type: 'number' },
+                    timeBudgetMs: { type: 'number' },
+                  },
+                },
+              },
+            },
           },
           required: ['url', 'item_selector'],
         },
         async execute(args, exec) {
           const startUrl = String(args.url)
           const mode = args.page?.mode === 'next' ? 'next' : 'url'
-          const limit = Math.min(args.max_pages ?? maxPages, maxPages)
+          const planHosts = (args.plan?.allowedHosts ?? []).map((host) => host.toLowerCase())
+          const planLimits = args.plan?.limits ?? {}
+          const limit = Math.max(
+            1,
+            Math.min(args.max_pages ?? maxPages, maxPages, planLimits.maxPages ?? Number.POSITIVE_INFINITY),
+          )
+          const rowCap = Math.max(1, Math.min(maxRows, planLimits.maxRows ?? Number.POSITIVE_INFINITY))
+          const deadline = planLimits.timeBudgetMs
+            ? Date.now() + Math.max(1, planLimits.timeBudgetMs)
+            : Number.POSITIVE_INFINITY
           const fields = args.fields ?? {}
           const start = args.page?.start ?? 1
           const step = args.page?.step ?? 1
@@ -148,6 +177,26 @@ export function apply(ctx: Context, config: Config): void {
           for (let index = 0; index < limit; index += 1) {
             const pageUrl =
               mode === 'url' ? startUrl.replace('{page}', String(start + index * step)) : current
+            if (Date.now() > deadline) {
+              stopped = `超过计划的时间预算，停止`
+              break
+            }
+
+            if (planHosts.length > 0) {
+              let pageHost = ''
+              try {
+                pageHost = new URL(pageUrl).hostname.toLowerCase()
+              } catch {
+                stopped = `第 ${index + 1} 页网址无法解析：${pageUrl}`
+                break
+              }
+              const allowed = planHosts.some((host) => pageHost === host || pageHost.endsWith(`.${host}`))
+              if (!allowed) {
+                stopped = `域名 ${pageHost} 不在计划白名单内，停止`
+                break
+              }
+            }
+
             const key = normalize(pageUrl)
             if (seen.has(key)) {
               stopped = `第 ${index + 1} 页与已抓页面重复，停止`
@@ -178,8 +227,8 @@ export function apply(ctx: Context, config: Config): void {
             }
             log.push(`第 ${index + 1} 页 ${result.total} 项`)
 
-            if (rows.length >= maxRows) {
-              stopped = `达到行数上限 ${maxRows}，停止`
+            if (rows.length >= rowCap) {
+              stopped = `达到行数上限 ${rowCap}，停止`
               break
             }
             if (result.total === 0) {
@@ -210,7 +259,7 @@ export function apply(ctx: Context, config: Config): void {
             return [`没有抓到数据`, ...log, stopped].filter(Boolean).join('\n')
           }
 
-          const final = rows.slice(0, maxRows)
+          const final = rows.slice(0, rowCap)
           const columns = Object.keys(final[0] ?? {})
           const summary = [`共访问 ${visited} 页，得到 ${final.length} 行`, ...log]
           if (stopped) summary.push(stopped)

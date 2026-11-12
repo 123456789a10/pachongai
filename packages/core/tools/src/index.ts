@@ -72,7 +72,6 @@ export function defineTool<Args, Value>(
 
 interface Entry {
   readonly definition: ToolDefinition
-  readonly when?: (context: { signal: AbortSignal }) => boolean | Promise<boolean>
 }
 
 interface Mask {
@@ -93,15 +92,9 @@ export default class ToolRegistry extends Service {
     super(ctx, 'tools')
   }
 
-  /**
-   * 注册一个工具。返回 fiber 持有的 disposer。
-   * `when` 在每个模型步骤求值一次；返回 false 时该工具对这一步不可见。
-   */
-  register(
-    definition: ToolDefinition,
-    options?: { when?: (context: { signal: AbortSignal }) => boolean | Promise<boolean> },
-  ): () => void {
-    const entry: Entry = { definition, when: options?.when }
+  /** 注册一个工具。返回 fiber 持有的 disposer。 */
+  register(definition: ToolDefinition): () => void {
+    const entry: Entry = { definition }
     this.entries.push(entry)
     this.ctx.emit('tools/change')
     return () => {

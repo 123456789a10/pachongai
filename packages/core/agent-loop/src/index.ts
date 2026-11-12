@@ -57,7 +57,6 @@ function toFunctionSchema(schema: ToolSchema): Record<string, unknown> {
 class LoopAgent implements Agent {
   readonly id = randomUUID()
   private readonly inputs: string[] = []
-  private readonly injections: string[] = []
   private controller: AbortController | undefined
   private current: AgentStatus = 'idle'
   private running: Promise<void> | undefined
@@ -86,20 +85,12 @@ class LoopAgent implements Agent {
     await this.running
   }
 
-  inject(text: string): void {
-    this.injections.push(text)
-  }
-
   cancel(): void {
     this.controller?.abort()
   }
 
   nextInput(): string | undefined {
     return this.inputs.shift()
-  }
-
-  drainInjections(): string[] {
-    return this.injections.splice(0, this.injections.length)
   }
 
   beginTurn(): AbortSignal {
@@ -159,9 +150,6 @@ export default class AgentLoop extends Service {
         if (input === undefined) break
         loop.session.append({ type: 'turn/start', at: Date.now(), data: {} })
         loop.session.append({ type: 'user/message', at: Date.now(), data: { text: input } })
-        for (const note of loop.drainInjections()) {
-          loop.session.append({ type: 'request/context', at: Date.now(), data: { text: note } })
-        }
 
         for (let step = 0; ; step += 1) {
           if (step >= this.maxSteps) {

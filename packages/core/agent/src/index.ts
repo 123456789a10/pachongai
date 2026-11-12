@@ -23,7 +23,7 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-export type AgentStatus = 'idle' | 'running' | 'waiting' | 'stopped' | 'failed'
+export type AgentStatus = 'idle' | 'running' | 'failed'
 
 /** 一个会话在内存中的执行句柄。 */
 export interface Agent {
@@ -32,8 +32,6 @@ export interface Agent {
   readonly status: AgentStatus
   /** 把一条用户消息送入 inbox；会唤醒一个 turn。 */
   send(text: string): Promise<void>
-  /** 注入运行时上下文；等下一个唤醒消息到达后才进入请求。 */
-  inject(text: string): void
   /** 取消当前 step 与 turn。 */
   cancel(): void
 }
@@ -92,8 +90,4 @@ export default class AgentRegistry extends Service {
     return [...this.agents.values()].find((agent) => agent.session.id === sessionId)
   }
 
-  /** 注销一个 Agent。 */
-  remove(id: string): void {
-    this.agents.delete(id)
-  }
 }

@@ -113,7 +113,7 @@ export default class LlmRuntime extends Service {
     )
   }
 
-  /** 当前已注册的 provider id。 */
+  /** 当前已注册的 provider id；供测试与诊断使用。 */
   listAdapters(): readonly string[] {
     return [...this.adapters.keys()]
   }

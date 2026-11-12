@@ -158,14 +158,29 @@ export async function main(argv: readonly string[]): Promise<void> {
   const session = ctx.sessions.create()
   const message = options.message ?? argv.filter((arg) => !arg.startsWith('-')).at(-1)
 
+  // Ctrl-C 先取消当前 turn，再按一次才退出（PRD FR-062：人工终止）
+  let interrupted = false
+  process.on('SIGINT', () => {
+    const agent = ctx.agents.findBySession(session.id)
+    if (agent && !interrupted) {
+      interrupted = true
+      agent.cancel()
+      console.log('\n[已取消当前任务，再按一次 Ctrl-C 退出]')
+      return
+    }
+    console.log('\n已退出。')
+    process.exit(130)
+  })
+
   const reply = async (text: string): Promise<string> => {
+    interrupted = false
     await ctx.agentLoop.submit(session.id, text)
     const last = [...session.events].reverse().find((event) => event.type === 'assistant/message')
     return ((last?.data as { text?: string } | undefined)?.text ?? '').trim() || '(没有回复)'
   }
 
   if (message) {
-    console.log(await reply(message))
+    console.log(await reply(message).catch((error: Error) => `[失败] ${error.message}`))
     return
   }
 
@@ -174,7 +189,7 @@ export async function main(argv: readonly string[]): Promise<void> {
   for (;;) {
     const line = (await rl.question('> ')).trim()
     if (!line || line === 'exit' || line === 'quit') break
-    console.log(await reply(line))
+    console.log(await reply(line).catch((error: Error) => `[失败] ${error.message}`))
   }
   rl.close()
 }

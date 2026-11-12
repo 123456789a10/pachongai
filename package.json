@@ -35,6 +35,7 @@
     "@coridis/tool-export": "workspace:*",
     "@coridis/tool-fs": "workspace:*",
     "@coridis/tool-html": "workspace:*",
+    "@coridis/tool-paginate": "workspace:*",
     "@coridis/tool-web": "workspace:*",
     "@coridis/tools": "workspace:*",
     "@coridis/web": "workspace:*",

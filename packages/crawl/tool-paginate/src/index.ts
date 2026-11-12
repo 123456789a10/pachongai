@@ -1,0 +1,226 @@
+/**
+ * 面向模型的分页采集工具（消费 `ctx.web` / `ctx.html` / `ctx.robots`）。
+ *
+ * 一次调用抓多页并汇总成一张表，覆盖 PRD 的 FR-022（分页串联）、
+ * FR-013（URL 去重）、FR-054（来源可追溯），并在每页请求前做 robots 判定。
+ *
+ * 只做「按确定的规则翻页」，不做站点发现、不做反爬对抗：
+ * 拿不到下一页就停，被 robots 拒绝就停，绝不绕过访问控制。
+ *
+ * @module @coridis/tool-paginate
+ */
+
+import type { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
+import { defineTool } from '@coridis/tools'
+import type {} from '@coridis/web'
+import type {} from '@coridis/html'
+import type {} from '@coridis/robots'
+
+export const name = 'tool-paginate'
+
+export const inject = ['tools', 'web', 'html', 'robots']
+
+export interface Config {
+  /** 单次调用最多翻多少页。 */
+  maxPages?: number
+  /** 页间固定间隔（ms）；实际取它与 robots 的 Crawl-delay 中较大者。 */
+  delayMs?: number
+  /** 单次调用最多产出多少行。 */
+  maxRows?: number
+}
+
+export const Config: z<Config> = z.object({
+  maxPages: z.number().step(1).min(1).default(5),
+  delayMs: z.number().step(1).min(0).default(0),
+  maxRows: z.number().step(1).min(1).default(5_000),
+})
+
+interface PageStrategy {
+  mode?: string
+  start?: number
+  step?: number
+  next_selector?: string
+}
+
+interface Args {
+  url: string
+  item_selector: string
+  fields?: Record<string, string>
+  page?: PageStrategy
+  max_pages?: number
+  delay_ms?: number
+  provider?: string
+  format?: string
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms)
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer)
+      reject(new Error('coridis/tool-paginate: 已取消'))
+    })
+  })
+}
+
+/** 去掉锚点，避免同一页的不同 fragment 被当成两页。 */
+function normalize(url: string): string {
+  try {
+    const parsed = new URL(url)
+    parsed.hash = ''
+    return parsed.toString()
+  } catch {
+    return url
+  }
+}
+
+function renderTsv(rows: readonly Record<string, string>[], columns: readonly string[]): string {
+  const cell = (value: string): string => value.replace(/\t/g, ' ')
+  const lines = [columns.join('\t')]
+  for (const row of rows) lines.push(columns.map((column) => cell(row[column] ?? '')).join('\t'))
+  return lines.join('\n')
+}
+
+export function apply(ctx: Context, config: Config): void {
+  const maxPages = config.maxPages ?? 5
+  const delayMs = config.delayMs ?? 0
+  const maxRows = config.maxRows ?? 5_000
+
+  ctx.effect(() =>
+    ctx.tools.register(
+      defineTool<Args, string>({
+        name: 'crawl_pages',
+        description:
+          '按分页规则连续抓取多页并汇总成一张表。url 含 {page} 时按页码自增翻页；page.mode=next 时跟随下一页链接。每页先过 robots.txt，每行自动附带 _source_url 与 _fetched_at。',
+        parameters: {
+          type: 'object',
+          properties: {
+            url: {
+              type: 'string',
+              description: '起始 URL；mode=url 时必须包含 {page} 占位符，例如 https://x/list?page={page}',
+            },
+            item_selector: { type: 'string', description: '条目选择器，每命中一项产出一行' },
+            fields: {
+              type: 'object',
+              description: '字段名到取值规则的映射（同 html_extract）',
+              additionalProperties: { type: 'string' },
+            },
+            page: {
+              type: 'object',
+              description: '分页策略；省略时按 url 里的 {page} 自增',
+              properties: {
+                mode: { type: 'string', description: 'url（默认）或 next' },
+                start: { type: 'number', description: '起始页码，默认 1' },
+                step: { type: 'number', description: '页码步长，默认 1' },
+                next_selector: { type: 'string', description: 'mode=next 时「下一页」元素的选择器' },
+              },
+            },
+            max_pages: { type: 'number', description: '最多翻多少页，受工具上限约束' },
+            delay_ms: { type: 'number', description: '页间间隔（ms），不会低于 robots 的 Crawl-delay' },
+            provider: { type: 'string', description: '抓取后端：http 或 chrome' },
+            format: { type: 'string', description: 'tsv（默认）或 json' },
+          },
+          required: ['url', 'item_selector'],
+        },
+        async execute(args, exec) {
+          const startUrl = String(args.url)
+          const mode = args.page?.mode === 'next' ? 'next' : 'url'
+          const limit = Math.min(args.max_pages ?? maxPages, maxPages)
+          const fields = args.fields ?? {}
+          const start = args.page?.start ?? 1
+          const step = args.page?.step ?? 1
+
+          if (mode === 'url' && !startUrl.includes('{page}')) {
+            return 'mode=url 时 url 必须包含 {page} 占位符；若站点靠「下一页」链接翻页，请用 page.mode=next'
+          }
+          if (mode === 'next' && !args.page?.next_selector) {
+            return 'mode=next 时必须提供 page.next_selector'
+          }
+
+          const seen = new Set<string>()
+          const rows: Record<string, string>[] = []
+          const log: string[] = []
+          let current = startUrl
+          let visited = 0
+          let stopped = ''
+
+          for (let index = 0; index < limit; index += 1) {
+            const pageUrl =
+              mode === 'url' ? startUrl.replace('{page}', String(start + index * step)) : current
+            const key = normalize(pageUrl)
+            if (seen.has(key)) {
+              stopped = `第 ${index + 1} 页与已抓页面重复，停止`
+              break
+            }
+            seen.add(key)
+
+            const verdict = await ctx.robots.check(pageUrl, exec.signal)
+            if (!verdict.allowed) {
+              stopped = `第 ${index + 1} 页被 robots 拒绝（${verdict.pattern ?? verdict.reason}），停止`
+              break
+            }
+
+            const page = await ctx.web.fetch({ url: pageUrl, provider: args.provider }, exec.signal)
+            visited += 1
+            const result = await ctx.html.query({
+              html: page.text,
+              itemSelector: String(args.item_selector),
+              fields,
+            })
+
+            for (const row of result.rows) {
+              rows.push({
+                ...row,
+                _source_url: pageUrl,
+                _fetched_at: new Date().toISOString(),
+              })
+            }
+            log.push(`第 ${index + 1} 页 ${result.total} 项`)
+
+            if (rows.length >= maxRows) {
+              stopped = `达到行数上限 ${maxRows}，停止`
+              break
+            }
+            if (result.total === 0) {
+              stopped = `第 ${index + 1} 页没有命中条目，停止`
+              break
+            }
+
+            if (mode === 'next') {
+              const found = await ctx.html.query({
+                html: page.text,
+                itemSelector: String(args.page?.next_selector),
+                fields: { href: '@href' },
+                limit: 1,
+              })
+              const href = found.rows[0]?.['href']
+              if (!href) {
+                stopped = '没有找到下一页链接，停止'
+                break
+              }
+              current = normalize(new URL(href, pageUrl).toString())
+            }
+
+            const wait = Math.max(args.delay_ms ?? delayMs, verdict.crawlDelayMs ?? 0)
+            if (wait > 0 && index < limit - 1) await sleep(wait, exec.signal)
+          }
+
+          if (rows.length === 0) {
+            return [`没有抓到数据`, ...log, stopped].filter(Boolean).join('\n')
+          }
+
+          const final = rows.slice(0, maxRows)
+          const columns = Object.keys(final[0] ?? {})
+          const summary = [`共访问 ${visited} 页，得到 ${final.length} 行`, ...log]
+          if (stopped) summary.push(stopped)
+
+          if ((args.format ?? 'tsv').toLowerCase() === 'json') {
+            return JSON.stringify(final)
+          }
+          return `${summary.join('\n')}\n\n${renderTsv(final, columns)}`
+        },
+      }),
+    ),
+  'tool-paginate:crawl')
+}

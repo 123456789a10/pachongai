@@ -1,0 +1,146 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { Context } from '@deepseek-ai/cordis'
+import Tools from '@coridis/tools'
+import Web from '@coridis/web'
+import Html from '@coridis/html-cheerio'
+import Robots from '@coridis/robots'
+import * as HttpPkg from '@coridis/web-fetch-http'
+import * as Paginate from '@coridis/tool-paginate'
+
+const ROWS_PER_PAGE = 2
+const TOTAL_PAGES = 3
+
+async function startServer({ disallow = false } = {}) {
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1')
+    if (url.pathname === '/robots.txt') {
+      res.setHeader('content-type', 'text/plain; charset=utf-8')
+      res.end(disallow ? 'User-agent: *\nDisallow: /list\n' : 'User-agent: *\nAllow: /\n')
+      return
+    }
+    if (url.pathname === '/list') {
+      const page = Number(url.searchParams.get('page') ?? '1')
+      const items = Array.from({ length: ROWS_PER_PAGE }, (_, i) => {
+        const n = (page - 1) * ROWS_PER_PAGE + i + 1
+        return `<li><a href="/detail/${n}">标题${n}</a><span class="t">${n * 10}</span></li>`
+      }).join('')
+      res.setHeader('content-type', 'text/html; charset=utf-8')
+      res.end(`<html><body><ul class="list">${items}</ul></body></html>`)
+      return
+    }
+    res.statusCode = 404
+    res.end('not found')
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  return { server, base: `http://127.0.0.1:${port}` }
+}
+
+async function setup() {
+  const ctx = new Context()
+  await ctx.plugin(Tools)
+  await ctx.plugin(Web, {})
+  HttpPkg.apply(ctx, {})
+  await ctx.plugin(Html, {})
+  await ctx.plugin(Robots, { userAgent: 'coridis-bot/0.1' })
+  Paginate.apply(ctx, {})
+  return ctx
+}
+
+function crawl(ctx, args) {
+  return ctx.tools.execute([{ id: 'c1', name: 'crawl_pages', arguments: args }])
+}
+
+const FIELDS = { 标题: 'a', 链接: 'a@href', 数值: '.t' }
+
+test('按页码翻完三页并附来源字段', async () => {
+  const { server, base } = await startServer()
+  try {
+    const ctx = await setup()
+    const [result] = await crawl(ctx, {
+      url: `${base}/list?page={page}`,
+      item_selector: '.list li',
+      fields: FIELDS,
+      max_pages: TOTAL_PAGES,
+      format: 'json',
+    })
+    assert.equal(result.isError, undefined, result.content)
+
+    const rows = JSON.parse(result.content)
+    assert.equal(rows.length, ROWS_PER_PAGE * TOTAL_PAGES)
+    assert.ok(rows[0]._source_url.includes('page=1'), '缺少来源 URL')
+    assert.ok(rows[0]._fetched_at, '缺少抓取时间')
+    assert.equal(rows[0].标题, '标题1')
+    assert.equal(rows[1].数值, '20')
+  } finally {
+    server.close()
+  }
+})
+
+test('默认 tsv 输出带表头与汇总', async () => {
+  const { server, base } = await startServer()
+  try {
+    const ctx = await setup()
+    const [result] = await crawl(ctx, {
+      url: `${base}/list?page={page}`,
+      item_selector: '.list li',
+      fields: FIELDS,
+      max_pages: 2,
+    })
+    assert.match(result.content, /共访问 2 页，得到 4 行/)
+    const lines = result.content.split('\n')
+    const header = lines.find((line) => line.includes('_source_url'))
+    assert.ok(header, '缺少表头')
+    assert.ok(header.includes('_fetched_at'), '表头缺少抓取时间列')
+  } finally {
+    server.close()
+  }
+})
+
+test('robots 禁止时一页都不抓', async () => {
+  const { server, base } = await startServer({ disallow: true })
+  try {
+    const ctx = await setup()
+    const [result] = await crawl(ctx, {
+      url: `${base}/list?page={page}`,
+      item_selector: '.list li',
+      fields: FIELDS,
+      max_pages: 3,
+    })
+    assert.match(result.content, /robots 拒绝/)
+    assert.match(result.content, /没有抓到数据/)
+  } finally {
+    server.close()
+  }
+})
+
+test('url 缺少 {page} 时给出明确提示', async () => {
+  const ctx = await setup()
+  const [result] = await crawl(ctx, {
+    url: 'https://example.test/list',
+    item_selector: 'li',
+  })
+  assert.match(result.content, /必须包含 \{page\}/)
+})
+
+test('页码步长为 2 时跳过奇数页', async () => {
+  const { server, base } = await startServer()
+  try {
+    const ctx = await setup()
+    const [result] = await crawl(ctx, {
+      url: `${base}/list?page={page}`,
+      item_selector: '.list li',
+      fields: FIELDS,
+      page: { start: 1, step: 2 },
+      max_pages: 2,
+      format: 'json',
+    })
+    const rows = JSON.parse(result.content)
+    assert.equal(rows[0]._source_url.includes('page=1'), true)
+    assert.equal(rows[2]._source_url.includes('page=3'), true)
+  } finally {
+    server.close()
+  }
+})

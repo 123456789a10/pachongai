@@ -47,6 +47,9 @@ importers:
       '@coridis/tool-html':
         specifier: workspace:*
         version: link:packages/html/tool-html
+      '@coridis/tool-paginate':
+        specifier: workspace:*
+        version: link:packages/crawl/tool-paginate
       '@coridis/tool-web':
         specifier: workspace:*
         version: link:packages/web/tool-web
@@ -128,6 +131,9 @@ importers:
       '@coridis/tool-html':
         specifier: workspace:*
         version: link:../../packages/html/tool-html
+      '@coridis/tool-paginate':
+        specifier: workspace:*
+        version: link:../../packages/crawl/tool-paginate
       '@coridis/tool-web':
         specifier: workspace:*
         version: link:../../packages/web/tool-web
@@ -219,6 +225,28 @@ importers:
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
 
   packages/core/tools:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
+  packages/crawl/tool-paginate:
+    dependencies:
+      '@coridis/html':
+        specifier: workspace:*
+        version: link:../../html/html
+      '@coridis/robots':
+        specifier: workspace:*
+        version: link:../../web/robots
+      '@coridis/tools':
+        specifier: workspace:*
+        version: link:../../core/tools
+      '@coridis/web':
+        specifier: workspace:*
+        version: link:../../web/web
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ^4.0.5

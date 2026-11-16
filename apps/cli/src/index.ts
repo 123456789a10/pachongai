@@ -16,6 +16,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { completePath, describeAttachments, extractAttachments } from './attachment.js'
+import { loadEnv } from './env.js'
 
 export interface CliOptions {
   /** `chat` 进交互，`prompt` 单次执行后退出。 */
@@ -180,6 +181,7 @@ export function printUsage(): void {
 
 /** 加载组合、启动插件树并等待退出。 */
 export async function main(argv: readonly string[]): Promise<void> {
+  loadEnv()
   const options = parseArgs(argv)
   if (options.help) {
     printUsage()

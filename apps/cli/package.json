@@ -26,6 +26,8 @@
     "@coridis/html-cheerio": "workspace:*",
     "@coridis/llm": "workspace:*",
     "@coridis/llm-deepseek": "workspace:*",
+    "@coridis/llm-doubao": "workspace:*",
+    "@coridis/llm-openai-compatible": "workspace:*",
     "@coridis/robots": "workspace:*",
     "@coridis/session": "workspace:*",
     "@coridis/system-prompt": "workspace:*",

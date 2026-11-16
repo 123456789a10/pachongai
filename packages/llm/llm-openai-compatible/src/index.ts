@@ -1,0 +1,177 @@
+/**
+ * OpenAI 兼容协议的适配器基类（供 provider 包复用）。
+ *
+ * DeepSeek、火山方舟（豆包）等服务都实现了 `/chat/completions` 的 SSE 流式协议，
+ * 差异只有 base URL、凭据变量名与默认模型。把协议实现放在这里，provider 包只剩
+ * 一段声明，避免同一套 SSE 逻辑被复制多份后各自漂移。
+ *
+ * 本包只提供实现，不注册服务；注册仍由各 provider 包调用 `ctx.llm.registerAdapter`。
+ *
+ * @module @coridis/llm-openai-compatible
+ */
+
+import type { LlmAdapter, LlmMessage, LlmRequest, LlmStreamChunk, LlmToolCall } from '@coridis/llm'
+
+export interface OpenAiCompatibleOptions {
+  /** provider 名，同时用于错误前缀与注册键。 */
+  provider: string
+  /** 读取 API key 的环境变量名。 */
+  apiKeyEnv: string
+  /** 读取 base URL 的环境变量名。 */
+  baseUrlEnv?: string
+  /** 未配置环境变量时使用的地址，不含结尾斜杠。 */
+  defaultBaseUrl: string
+  /** 未指定模型时使用的 id。 */
+  defaultModel: string
+  /** 单次请求的输出上限。 */
+  maxTokens?: number
+}
+
+interface WireMessage {
+  role: string
+  content: string | null
+  tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[]
+  tool_call_id?: string
+}
+
+/** 把内部消息投影为各家通用线上格式。 */
+export function toWireMessage(message: LlmMessage): WireMessage {
+  const base: WireMessage = { role: message.role, content: message.content }
+  if (message.toolCalls?.length) {
+    base.tool_calls = message.toolCalls.map((call) => ({
+      id: call.id,
+      type: 'function',
+      function: { name: call.name, arguments: JSON.stringify(call.arguments ?? {}) },
+    }))
+    if (!base.content) base.content = null
+  }
+  if (message.toolCallId) base.tool_call_id = message.toolCallId
+  return base
+}
+
+/** 按 OpenAI 兼容协议发起一次流式请求。 */
+export class OpenAiCompatibleAdapter implements LlmAdapter {
+  readonly provider: string
+
+  private readonly options: OpenAiCompatibleOptions
+
+  constructor(options: OpenAiCompatibleOptions) {
+    this.options = options
+    this.provider = options.provider
+  }
+
+  private get apiKey(): string | undefined {
+    const key = process.env[this.options.apiKeyEnv]
+    return key?.trim() || undefined
+  }
+
+  private get baseUrl(): string {
+    const envName = this.options.baseUrlEnv
+    const fromEnv = envName ? process.env[envName]?.trim() : undefined
+    return (fromEnv || this.options.defaultBaseUrl).replace(/\/+$/, '')
+  }
+
+  available(): boolean {
+    return Boolean(this.apiKey)
+  }
+
+  async *stream(request: LlmRequest, signal: AbortSignal): AsyncIterable<LlmStreamChunk> {
+    const apiKey = this.apiKey
+    if (!apiKey) {
+      yield { type: 'finish', reason: 'error' }
+      throw new Error(`coridis/${this.provider}: 未配置 ${this.options.apiKeyEnv}`)
+    }
+
+    const response = await fetch(`${this.baseUrl}/chat/completions`, {
+      method: 'POST',
+      signal,
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: request.model || this.options.defaultModel,
+        messages: request.messages.map(toWireMessage),
+        tools: request.tools?.length ? request.tools : undefined,
+        max_tokens: request.maxTokens ?? this.options.maxTokens,
+        stream: true,
+        stream_options: { include_usage: true },
+      }),
+    })
+
+    if (!response.ok || !response.body) {
+      const detail = await response.text().catch(() => '')
+      throw new Error(`coridis/${this.provider}: HTTP ${response.status} ${detail.slice(0, 200)}`)
+    }
+
+    // tool_calls 的 id / name / arguments 是分片到达的，按 index 累积后一次性发出
+    const calls = new Map<number, { id: string; name: string; args: string }>()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let reason: 'stop' | 'tool-calls' | 'length' | 'error' = 'stop'
+
+    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+      buffer += decoder.decode(chunk, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+      for (const raw of lines) {
+        const line = raw.trim()
+        if (!line.startsWith('data:')) continue
+        const payload = line.slice(5).trim()
+        if (payload === '[DONE]') continue
+        let parsed: Record<string, unknown>
+        try {
+          parsed = JSON.parse(payload)
+        } catch {
+          continue
+        }
+        const choices = parsed['choices'] as
+          | { delta?: Record<string, unknown>; finish_reason?: string }[]
+          | undefined
+        const choice = choices?.[0]
+        const delta = (choice?.delta ?? {}) as Record<string, unknown>
+
+        if (typeof delta['content'] === 'string' && delta['content'].length > 0) {
+          yield { type: 'text-delta', text: delta['content'] }
+        }
+
+        const fragments = delta['tool_calls'] as
+          | { index?: number; id?: string; function?: { name?: string; arguments?: string } }[]
+          | undefined
+        for (const fragment of fragments ?? []) {
+          const index = Number(fragment.index ?? 0)
+          const slot = calls.get(index) ?? { id: '', name: '', args: '' }
+          if (fragment.id) slot.id = fragment.id
+          if (fragment.function?.name) slot.name = fragment.function.name
+          if (fragment.function?.arguments) slot.args += fragment.function.arguments
+          calls.set(index, slot)
+        }
+
+        if (choice?.finish_reason === 'tool_calls') reason = 'tool-calls'
+        else if (choice?.finish_reason === 'length') reason = 'length'
+
+        const usage = parsed['usage'] as { prompt_tokens?: number; completion_tokens?: number } | undefined
+        if (usage) {
+          yield {
+            type: 'usage',
+            inputTokens: Number(usage.prompt_tokens ?? 0),
+            outputTokens: Number(usage.completion_tokens ?? 0),
+          }
+        }
+      }
+    }
+
+    for (const [index, slot] of [...calls.entries()].sort((a, b) => a[0] - b[0])) {
+      let args: unknown = {}
+      try {
+        args = slot.args ? JSON.parse(slot.args) : {}
+      } catch {
+        args = { raw: slot.args }
+      }
+      const call: LlmToolCall = { id: slot.id || `call_${index}`, name: slot.name, arguments: args }
+      yield { type: 'tool-call', call }
+    }
+
+    yield { type: 'finish', reason: calls.size > 0 ? 'tool-calls' : reason }
+  }
+}

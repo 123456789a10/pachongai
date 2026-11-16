@@ -32,6 +32,12 @@ importers:
       '@coridis/llm-deepseek':
         specifier: workspace:*
         version: link:packages/llm/llm-deepseek
+      '@coridis/llm-doubao':
+        specifier: workspace:*
+        version: link:packages/llm/llm-doubao
+      '@coridis/llm-openai-compatible':
+        specifier: workspace:*
+        version: link:packages/llm/llm-openai-compatible
       '@coridis/robots':
         specifier: workspace:*
         version: link:packages/web/robots
@@ -119,6 +125,12 @@ importers:
       '@coridis/llm-deepseek':
         specifier: workspace:*
         version: link:../../packages/llm/llm-deepseek
+      '@coridis/llm-doubao':
+        specifier: workspace:*
+        version: link:../../packages/llm/llm-doubao
+      '@coridis/llm-openai-compatible':
+        specifier: workspace:*
+        version: link:../../packages/llm/llm-openai-compatible
       '@coridis/robots':
         specifier: workspace:*
         version: link:../../packages/web/robots
@@ -369,12 +381,35 @@ importers:
 
   packages/llm/llm-deepseek:
     dependencies:
-      '@coridis/llm':
+      '@coridis/llm-openai-compatible':
         specifier: workspace:*
-        version: link:../llm
+        version: link:../llm-openai-compatible
       '@deepseek-ai/schemastery':
         specifier: ^3.18.5
         version: 3.18.5
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
+  packages/llm/llm-doubao:
+    dependencies:
+      '@coridis/llm-openai-compatible':
+        specifier: workspace:*
+        version: link:../llm-openai-compatible
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
+  packages/llm/llm-openai-compatible:
+    dependencies:
+      '@coridis/llm':
+        specifier: workspace:*
+        version: link:../llm
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ^4.0.5

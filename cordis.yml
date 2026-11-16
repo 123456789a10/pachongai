@@ -43,6 +43,13 @@
     baseUrlEnv: DEEPSEEK_BASE_URL
     defaultModel: deepseek-chat
 
+- id: llm-doubao
+  name: '@coridis/llm-doubao'
+  config:
+    apiKeyEnv: ARK_API_KEY
+    baseUrlEnv: ARK_BASE_URL
+    defaultModel: doubao-seed-2-1-pro-260915
+
 # ---- 文件系统 -------------------------------------------------------------
 
 - id: fs-local

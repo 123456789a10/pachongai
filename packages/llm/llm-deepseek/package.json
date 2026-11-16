@@ -29,7 +29,7 @@
     "@deepseek-ai/cordis": "^4.0.5"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "^3.18.5",
-    "@coridis/llm": "workspace:*"
+    "@coridis/llm-openai-compatible": "workspace:*",
+    "@deepseek-ai/schemastery": "^3.18.5"
   }
 }

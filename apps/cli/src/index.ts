@@ -15,6 +15,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
+import { completePath, describeAttachments, extractAttachments } from './attachment.js'
 
 export interface CliOptions {
   readonly profile: string
@@ -151,8 +152,10 @@ export async function main(argv: readonly string[]): Promise<void> {
   const ctx = new Context()
   for (const row of rows) {
     const mod = (await import(row.name)) as { default?: unknown; apply?: unknown }
-    const plugin = (mod.default ?? mod.apply ?? mod) as Parameters<Context['plugin']>[0]
-    ctx.plugin(plugin, row.config ?? {})
+    // 函数式插件必须整模块传入：cordis 要从模块上读 name / inject，
+    // 只取 apply 会丢掉依赖声明，导致不等依赖就绪就执行。
+    const plugin = (mod.default ?? mod) as Parameters<Context['plugin']>[0]
+    await ctx.plugin(plugin, row.config ?? {})
   }
 
   const session = ctx.sessions.create()
@@ -174,7 +177,9 @@ export async function main(argv: readonly string[]): Promise<void> {
 
   const reply = async (text: string): Promise<string> => {
     interrupted = false
-    await ctx.agentLoop.submit(session.id, text)
+    const { files, note } = extractAttachments(text, process.cwd())
+    if (files.length > 0) console.log(`[附件] ${describeAttachments(files)}`)
+    await ctx.agentLoop.submit(session.id, note ? `${note}\n\n${text}` : text)
     const last = [...session.events].reverse().find((event) => event.type === 'assistant/message')
     return ((last?.data as { text?: string } | undefined)?.text ?? '').trim() || '(没有回复)'
   }
@@ -184,8 +189,13 @@ export async function main(argv: readonly string[]): Promise<void> {
     return
   }
 
-  const rl = createInterface({ input: process.stdin, output: process.stdout })
-  console.log(`coridis 已就绪，会话 ${session.id}。输入 exit 退出。`)
+  const rl = createInterface({
+    input: process.stdin,
+    output: process.stdout,
+    completer: (line: string) => completePath(line, process.cwd()),
+  })
+  console.log(`coridis 已就绪，会话 ${session.id}。`)
+  console.log('输入 exit 退出；文件可直接拖入，或用 @ 补全路径。')
   for (;;) {
     const line = (await rl.question('> ')).trim()
     if (!line || line === 'exit' || line === 'quit') break

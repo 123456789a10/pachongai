@@ -95,9 +95,6 @@
 
 # ---- HTML 解析 -------------------------------------------------------------
 
-- id: html
-  name: '@coridis/html'
-
 - id: html-cheerio
   name: '@coridis/html-cheerio'
 

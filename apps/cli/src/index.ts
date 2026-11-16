@@ -18,9 +18,13 @@ import { createInterface } from 'node:readline/promises'
 import { completePath, describeAttachments, extractAttachments } from './attachment.js'
 
 export interface CliOptions {
+  /** `chat` 进交互，`prompt` 单次执行后退出。 */
+  readonly command: 'chat' | 'prompt'
   readonly profile: string
   readonly patches: readonly string[]
   readonly dumpConfig: boolean
+  readonly help: boolean
+  /** prompt 待执行的任务，或 chat 的首轮消息。 */
   readonly message?: string
 }
 
@@ -101,11 +105,14 @@ export function parseArgs(argv: readonly string[]): CliOptions {
   let profile = 'base'
   const patches: string[] = []
   let dumpConfig = false
+  let help = false
   let message: string | undefined
+  const positional: string[] = []
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
     if (arg === '--dump-config') dumpConfig = true
+    else if (arg === '--help' || arg === '-h') help = true
     else if (arg === '--profile') profile = argv[++i] ?? profile
     else if (arg.startsWith('--profile=')) profile = arg.slice('--profile='.length)
     else if (arg === '--patch') {
@@ -114,10 +121,24 @@ export function parseArgs(argv: readonly string[]): CliOptions {
     } else if (arg.startsWith('--patch=')) patches.push(arg.slice('--patch='.length))
     else if (arg === '--message') message = argv[++i]
     else if (arg.startsWith('--message=')) message = arg.slice('--message='.length)
-    else if (!arg.startsWith('-') && message === undefined) message = arg
+    else if (!arg.startsWith('-')) positional.push(arg)
   }
 
-  return { profile, patches, dumpConfig, message }
+  let command: 'chat' | 'prompt' = 'chat'
+  if (positional[0] === 'prompt') {
+    command = 'prompt'
+    const rest = positional.slice(1).join(' ').trim()
+    if (rest) message = rest
+  } else if (positional[0] === 'chat') {
+    const rest = positional.slice(1).join(' ').trim()
+    if (rest) message = rest
+  } else if (positional.length > 0) {
+    // 兼容旧用法：`dsh "一句话"` 等价于 `dsh prompt "一句话"`
+    command = 'prompt'
+    message ??= positional.join(' ')
+  }
+
+  return { command, profile, patches, dumpConfig, help, message }
 }
 
 /** 按 bundle → profile → 用户 patch 的顺序叠加组合行。 */
@@ -139,9 +160,37 @@ export async function compose(profile: string, patches: readonly string[]): Prom
   return rows
 }
 
+/** 打印用法。 */
+export function printUsage(): void {
+  console.log(`dsh —— 插件式采集 agent
+
+用法：
+  dsh                        进入交互式聊天
+  dsh prompt "任务描述"       单次执行，打印结果后退出
+  dsh --dump-config          打印合并后的插件装配
+  dsh --help                 显示本帮助
+
+选项：
+  --profile <名字>            使用指定 profile（默认 base）
+  --patch <文件>              追加一个覆盖层，可重复
+
+交互模式：
+  文件可直接拖入终端，或用 @ 补全路径；Ctrl-C 取消当前任务。`)
+}
+
 /** 加载组合、启动插件树并等待退出。 */
 export async function main(argv: readonly string[]): Promise<void> {
   const options = parseArgs(argv)
+  if (options.help) {
+    printUsage()
+    return
+  }
+  if (options.command === 'prompt' && !options.message) {
+    console.error('缺少任务内容。用法：dsh prompt "你要做的事"')
+    process.exitCode = 2
+    return
+  }
+
   const rows = await compose(options.profile, options.patches)
 
   if (options.dumpConfig) {
@@ -159,7 +208,7 @@ export async function main(argv: readonly string[]): Promise<void> {
   }
 
   const session = ctx.sessions.create()
-  const message = options.message ?? argv.filter((arg) => !arg.startsWith('-')).at(-1)
+  const message = options.message
 
   // Ctrl-C 先取消当前 turn，再按一次才退出（PRD FR-062：人工终止）
   let interrupted = false
@@ -184,9 +233,16 @@ export async function main(argv: readonly string[]): Promise<void> {
     return ((last?.data as { text?: string } | undefined)?.text ?? '').trim() || '(没有回复)'
   }
 
+  // 单次执行：跑完即退，供脚本与 CI 使用
+  if (options.command === 'prompt') {
+    const result = await reply(message ?? '').catch((error: Error) => `[失败] ${error.message}`)
+    console.log(result)
+    return
+  }
+
+  // 交互模式下带了首轮消息：先答一条，再进循环
   if (message) {
     console.log(await reply(message).catch((error: Error) => `[失败] ${error.message}`))
-    return
   }
 
   const rl = createInterface({
@@ -194,7 +250,7 @@ export async function main(argv: readonly string[]): Promise<void> {
     output: process.stdout,
     completer: (line: string) => completePath(line, process.cwd()),
   })
-  console.log(`coridis 已就绪，会话 ${session.id}。`)
+  console.log(`dsh 已就绪，会话 ${session.id}。`)
   console.log('输入 exit 退出；文件可直接拖入，或用 @ 补全路径。')
   for (;;) {
     const line = (await rl.question('> ')).trim()

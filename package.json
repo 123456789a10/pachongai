@@ -19,7 +19,8 @@
     "typecheck:tests": "tsc -p tests/tsconfig.json",
     "test:turn": "node --test tests/turn.spec.ts",
     "test:live": "node --env-file=.env --test tests/live.spec.ts",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "dsh": "tsx apps/cli/src/bin.ts"
   },
   "devDependencies": {
     "@coridis/agent": "workspace:*",

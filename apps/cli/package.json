@@ -6,6 +6,7 @@
   "type": "module",
   "license": "MIT",
   "bin": {
+    "dsh": "./lib/bin.js",
     "coridis": "./lib/bin.js"
   },
   "main": "lib/index.js",

@@ -31,10 +31,10 @@ importers:
         version: link:packages/llm/llm
       '@coridis/llm-deepseek':
         specifier: workspace:*
-        version: link:packages/llm/llm-deepseek
+        version: link:packages/providers/llm-deepseek
       '@coridis/llm-doubao':
         specifier: workspace:*
-        version: link:packages/llm/llm-doubao
+        version: link:packages/providers/llm-doubao
       '@coridis/llm-openai-compatible':
         specifier: workspace:*
         version: link:packages/llm/llm-openai-compatible
@@ -124,10 +124,10 @@ importers:
         version: link:../../packages/llm/llm
       '@coridis/llm-deepseek':
         specifier: workspace:*
-        version: link:../../packages/llm/llm-deepseek
+        version: link:../../packages/providers/llm-deepseek
       '@coridis/llm-doubao':
         specifier: workspace:*
-        version: link:../../packages/llm/llm-doubao
+        version: link:../../packages/providers/llm-doubao
       '@coridis/llm-openai-compatible':
         specifier: workspace:*
         version: link:../../packages/llm/llm-openai-compatible
@@ -379,37 +379,37 @@ importers:
         specifier: ^4.0.5
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
 
-  packages/llm/llm-deepseek:
-    dependencies:
-      '@coridis/llm-openai-compatible':
-        specifier: workspace:*
-        version: link:../llm-openai-compatible
-      '@deepseek-ai/schemastery':
-        specifier: ^3.18.5
-        version: 3.18.5
-    devDependencies:
-      '@deepseek-ai/cordis':
-        specifier: ^4.0.5
-        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
-
-  packages/llm/llm-doubao:
-    dependencies:
-      '@coridis/llm-openai-compatible':
-        specifier: workspace:*
-        version: link:../llm-openai-compatible
-      '@deepseek-ai/schemastery':
-        specifier: ^3.18.5
-        version: 3.18.5
-    devDependencies:
-      '@deepseek-ai/cordis':
-        specifier: ^4.0.5
-        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
-
   packages/llm/llm-openai-compatible:
     dependencies:
       '@coridis/llm':
         specifier: workspace:*
         version: link:../llm
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
+  packages/providers/llm-deepseek:
+    dependencies:
+      '@coridis/llm-openai-compatible':
+        specifier: workspace:*
+        version: link:../../llm/llm-openai-compatible
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
+  packages/providers/llm-doubao:
+    dependencies:
+      '@coridis/llm-openai-compatible':
+        specifier: workspace:*
+        version: link:../../llm/llm-openai-compatible
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ^4.0.5

@@ -64,8 +64,8 @@ class LoopAgent implements Agent {
   constructor(
     private readonly loop: AgentLoop,
     readonly session: import('@coridis/session').Session,
-    readonly provider: string,
-    readonly model: string,
+    public provider: string,
+    public model: string,
   ) {}
 
   get status(): AgentStatus {
@@ -87,6 +87,12 @@ class LoopAgent implements Agent {
 
   cancel(): void {
     this.controller?.abort()
+  }
+
+  /** 切换后续请求使用的 provider 与模型。 */
+  setModel(provider: string, model: string): void {
+    this.provider = provider
+    this.model = model
   }
 
   nextInput(): string | undefined {

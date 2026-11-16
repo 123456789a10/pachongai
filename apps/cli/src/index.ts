@@ -10,6 +10,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@coridis/session'
 import type {} from '@coridis/agent-loop'
+import type {} from '@coridis/llm'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
@@ -17,7 +18,17 @@ import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { completePath, describeAttachments, extractAttachments } from './attachment.js'
 import { loadEnv } from './env.js'
-import { attachmentNote, dim, failureMark, promptMark, renderBanner, replyMark } from './theme.js'
+import {
+  attachmentNote,
+  dim,
+  failureMark,
+  frameBottom,
+  frameTop,
+  hint,
+  promptMark,
+  renderBanner,
+  replyMark,
+} from './theme.js'
 
 export interface CliOptions {
   /** `chat` 进交互，`prompt` 单次执行后退出。 */
@@ -180,6 +191,16 @@ export function printUsage(): void {
   文件可直接拖入终端，或用 @ 补全路径；Ctrl-C 取消当前任务。`)
 }
 
+/** 解析 `/model <provider> <model>`；不完整时返回 undefined。 */
+export function parseModelCommand(input: string): { provider: string; model: string } | undefined {
+  const parts = input.trim().split(/\s+/)
+  if (parts[0] !== '/model') return undefined
+  const provider = parts[1]
+  const model = parts[2]
+  if (!provider || !model) return undefined
+  return { provider, model }
+}
+
 /** 加载组合、启动插件树并等待退出。 */
 export async function main(argv: readonly string[]): Promise<void> {
   loadEnv()
@@ -257,15 +278,47 @@ export async function main(argv: readonly string[]): Promise<void> {
   console.log(`  ${dim(`会话 ${session.id.slice(0, 8)} · exit 退出`)}`)
   console.log('')
   for (;;) {
-    let line: string
-    try {
-      line = (await rl.question(promptMark())).trim()
-    } catch {
-      // stdin 已关闭（管道读完或按了 Ctrl-D）：当作正常退出
-      console.log('')
-      break
+    console.log(frameTop())
+    // question 在 stdin 已经关闭时不会返回；与 close 事件竞争，读完了就退出
+    const input = await Promise.race([
+      rl.question(promptMark()).catch(() => null),
+      new Promise<null>((resolve) => rl.once('close', () => resolve(null))),
+    ])
+    console.log(frameBottom())
+    if (input === null) break
+    const line = input.trim()
+
+    if (!line) continue
+    if (line === 'exit' || line === 'quit' || line === '/exit' || line === '/quit') break
+
+    if (line.startsWith('/')) {
+      const model = parseModelCommand(line)
+      if (line.split(/\s+/)[0] === '/help') {
+        console.log(hint('命令：/model 查看或切换模型 · /exit 退出 · Ctrl+C 取消当前任务'))
+        continue
+      }
+      if (line.split(/\s+/)[0] === '/model') {
+        const providers = ctx.llm.listAdapters()
+        if (!model) {
+          const agent = ctx.agents.findBySession(session.id)
+          console.log(hint(`可用 provider：${providers.join('、') || '(无)'}`))
+          if (agent) console.log(hint(`当前：${agent.provider} / ${agent.model}`))
+          console.log(hint('切换：/model <provider> <model>'))
+          continue
+        }
+        if (!providers.includes(model.provider)) {
+          console.log(failureMark(`没有 provider ${model.provider}，可用：${providers.join('、')}`))
+          continue
+        }
+        const existing = ctx.agents.findBySession(session.id)
+        if (existing) existing.setModel(model.provider, model.model)
+        else await ctx.agents.create({ sessionId: session.id, provider: model.provider, model: model.model })
+        console.log(hint(`已切换到 ${model.provider} / ${model.model}`))
+        continue
+      }
+      console.log(hint('未知命令，输入 /help 查看'))
+      continue
     }
-    if (!line || line === 'exit' || line === 'quit') break
     const answer = await reply(line).catch((error: Error) => failureMark(error.message))
     console.log(`${replyMark()} ${answer}`)
     console.log('')

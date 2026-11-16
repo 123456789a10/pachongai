@@ -36,6 +36,12 @@ export interface Agent {
   send(text: string): Promise<void>
   /** 取消当前 step 与 turn。 */
   cancel(): void
+  /** 当前使用的 provider 名。 */
+  readonly provider: string
+  /** 当前使用的模型 id。 */
+  readonly model: string
+  /** 切换本会话的 provider 与模型，下一次请求生效。 */
+  setModel(provider: string, model: string): void
 }
 
 /** 创建 Agent 所需的静态选择。 */

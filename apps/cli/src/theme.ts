@@ -25,30 +25,47 @@ export const dim = paint('38;5;245')
 export const faint = paint('38;5;242')
 export const bold = paint('1')
 
-/** 鱼的每一行单独着色：身体青绿、眼睛浅、嘴更浅。 */
-const FISH = [
-  `   ${teal('╲')}`,
-  `    ${teal('╲')} ${teal('▄▄▄▄▄▄▄▄▄▄▄')}`,
-  `     ${teal('╲██████')}${tealLight('·')}${teal('█████')}${tealLight('▸')}`,
-  `    ${teal('╱')} ${teal('▀▀▀▀▀▀▀▀▀▀▀')}`,
-  `   ${teal('╱')}`,
-].join('\n')
+/**
+ * 一条鱼。
+ *
+ * 用纯 ASCII 与 `°` 拼成：`<` 是尾鳍、`°` 是眼睛、`)` 是身体、`><` 是嘴。
+ * 不用 `█` 实心方块——那样在终端里会糊成一块绿色长方形。
+ */
+const FISH = `${teal('<')}${tealLight('°')}${teal(')))')}${tealLight('><')}`
 
 /** 启动横幅。 */
-export function renderBanner(width = 56): string {
-  const line = faint('─'.repeat(Math.max(20, Math.min(width, 72))))
+export function renderBanner(width = 52): string {
+  const rule = faint('─'.repeat(Math.max(20, Math.min(width, 72))))
   return [
-    FISH,
-    ` ${bold('dsh')} ${faint('v0.1')}  ${dim('插件式采集 agent')}`,
-    ` ${blue('/help')} ${faint('帮助 · Ctrl+C 取消 · 文件可直接拖入，或用 @ 补全')}`,
-    line,
+    '',
+    `   ${FISH}   ${bold('dsh')} ${faint('v0.1')}`,
+    `   ${dim('插件式采集 agent · 采集前先看 robots')}`,
+    '',
+    ` ${blue('/help')} ${faint('命令 · /model 切换模型 · Ctrl+C 取消 · 文件可拖入')}`,
+    rule,
     '',
   ].join('\n')
 }
 
-/** 交互提示符。 */
+/** 宽度：终端列数，上限 60，留出边距。 */
+export function frameWidth(): number {
+  const columns = process.stdout.columns ?? 60
+  return Math.max(24, Math.min(columns - 4, 60))
+}
+
+/** 输入框上边框。 */
+export function frameTop(): string {
+  return faint(`╭${'─'.repeat(frameWidth())}╮`)
+}
+
+/** 输入框下边框。 */
+export function frameBottom(): string {
+  return faint(`╰${'─'.repeat(frameWidth())}╯`)
+}
+
+/** 交互提示符（位于边框内）。 */
 export function promptMark(): string {
-  return `${blue('›')} `
+  return `${faint('│')} ${blue('›')} `
 }
 
 /** 助手回复前缀。 */
@@ -64,4 +81,9 @@ export function attachmentNote(text: string): string {
 /** 失败提示。 */
 export function failureMark(message: string): string {
   return `${red('✗')} ${message}`
+}
+
+/** 斜杠命令的提示行。 */
+export function hint(text: string): string {
+  return faint(`  ${text}`)
 }

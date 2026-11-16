@@ -1,0 +1,11 @@
+#!/bin/sh
+# dsh 启动器。
+#
+# 用 tsx 直接跑 TypeScript 源码，改完代码无需重新构建；
+# 不切换工作目录，附件里的相对路径按用户当前所在目录解析。
+set -e
+
+SELF=$(readlink -f "$0")
+ROOT=$(cd "$(dirname "$SELF")/.." && pwd)
+
+exec "$ROOT/node_modules/.bin/tsx" "$ROOT/apps/cli/src/bin.ts" "$@"

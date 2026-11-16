@@ -23,6 +23,12 @@ declare module '@deepseek-ai/cordis' {
     'tools/execute'(call: ToolCall, next: () => Promise<ToolResult>): Promise<ToolResult>
     /** 结果已归一后的观察点。@mode parallel */
     'tools/post-execute'(call: ToolCall, result: ToolResult): void | Promise<void>
+    /** 单次调用开始。@mode emit */
+    'tools/start'(call: ToolCall): void
+    /** 单次调用结束，携带耗时与是否失败。@mode emit */
+    'tools/end'(call: ToolCall, result: ToolResult, durationMs: number): void
+    /** 长任务的进度播报，供界面显示分页/行数。@mode emit */
+    'task/progress'(progress: { done: number; total: number; rows?: number; label?: string }): void
   }
 }
 
@@ -169,7 +175,8 @@ export default class ToolRegistry extends Service {
   }
 
   private async runOne(call: ToolCall, signal: AbortSignal): Promise<ToolResult> {
-    await this.ctx.parallel('tools/pre-execute', call)
+    const startedAt = Date.now()
+    this.ctx.emit('tools/start', call)
 
     const fallback = async (): Promise<ToolResult> => {
       const definition = this.get(call.name)
@@ -184,8 +191,16 @@ export default class ToolRegistry extends Service {
       }
     }
 
-    const result = await this.ctx.waterfall('tools/execute', call, fallback)
-    await this.ctx.parallel('tools/post-execute', call, result)
-    return result
+    try {
+      await this.ctx.parallel('tools/pre-execute', call)
+      const result = await this.ctx.waterfall('tools/execute', call, fallback)
+      await this.ctx.parallel('tools/post-execute', call, result)
+      this.ctx.emit('tools/end', call, result, Date.now() - startedAt)
+      return result
+    } catch (error) {
+      const failed: ToolResult = { callId: call.id, content: (error as Error).message, isError: true }
+      this.ctx.emit('tools/end', call, failed, Date.now() - startedAt)
+      throw error
+    }
   }
 }

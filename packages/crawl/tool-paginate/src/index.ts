@@ -226,6 +226,12 @@ export function apply(ctx: Context, config: Config): void {
               })
             }
             log.push(`第 ${index + 1} 页 ${result.total} 项`)
+            ctx.emit('task/progress', {
+              done: index + 1,
+              total: limit,
+              rows: rows.length,
+              label: 'pages',
+            })
 
             if (rows.length >= rowCap) {
               stopped = `达到行数上限 ${rowCap}，停止`

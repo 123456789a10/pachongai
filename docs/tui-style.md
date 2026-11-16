@@ -218,15 +218,18 @@
 
 | 区域 | 依赖的事件 | 现状 |
 |---|---|---|
-| 顶栏状态徽章 | `agent/status` | ✅ 已发（值只有 idle/running/failed） |
-| 分页条进度 | 任务进度，需新增 | ❌ 缺 |
-| 时间轴每一步 | `tools/pre-execute` / `tools/post-execute` | 🟡 钩子点存在，但**没有 emit** |
-| 流式正文 | 逐字的 `text-delta` | ❌ agent-loop 只累积，不外发 |
-| 侧栏统计 | 汇总上述 | ❌ 缺 |
+| 顶栏状态徽章 | `agent/status` | ✅ 已发（仅 idle / running / failed） |
+| 分页条进度 | `task/progress` | ✅ 由 `crawl_pages` 每页播报 |
+| 时间轴每一步 | `tools/start` / `tools/end` | ✅ 含耗时与失败标记 |
+| 流式正文 | `agent/delta` | ✅ 逐片发出 |
+| 侧栏统计 | 汇总上述 | ✅ 可由 `tools/end` 与 `task/progress` 算出 |
 | 计划卡片 | `plan_crawl` 的返回 | ✅ 已有（JSON） |
 
-**实现前提**：先补三个钩子（流式帧、工具事件、进度），否则界面只能"整段刷出"，图上的逐行效果做不出来。
+**三个钩子已补齐**，`tests/events.spec.ts` 用四条断言锁定行为：工具成功/失败都发
+`tools/end`、`agent/delta` 逐片转发、每翻一页播报一次 `task/progress`。
 
+**仍缺的一项**：`agent/status` 只有三态，没有「正在调用工具」这个独立状态。
+时间轴上每一步的状态由 `tools/start` / `tools/end` 驱动即可，不必扩展 status 枚举。
 ---
 
 ## 9. 降级

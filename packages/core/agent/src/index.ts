@@ -20,6 +20,8 @@ declare module '@deepseek-ai/cordis' {
     'agent/created'(agent: Agent): void
     /** Agent 的可见状态发生变化。@mode emit */
     'agent/status'(agent: Agent, status: AgentStatus): void
+    /** 模型输出的文本增量，逐片发出，供界面流式显示。@mode emit */
+    'agent/delta'(agent: Agent, text: string): void
   }
 }
 

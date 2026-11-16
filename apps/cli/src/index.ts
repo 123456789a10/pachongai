@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { completePath, describeAttachments, extractAttachments } from './attachment.js'
 import { loadEnv } from './env.js'
+import { attachmentNote, dim, failureMark, promptMark, renderBanner, replyMark } from './theme.js'
 
 export interface CliOptions {
   /** `chat` 进交互，`prompt` 单次执行后退出。 */
@@ -229,7 +230,7 @@ export async function main(argv: readonly string[]): Promise<void> {
   const reply = async (text: string): Promise<string> => {
     interrupted = false
     const { files, note } = extractAttachments(text, process.cwd())
-    if (files.length > 0) console.log(`[附件] ${describeAttachments(files)}`)
+    if (files.length > 0) console.log(attachmentNote(describeAttachments(files)))
     await ctx.agentLoop.submit(session.id, note ? `${note}\n\n${text}` : text)
     const last = [...session.events].reverse().find((event) => event.type === 'assistant/message')
     return ((last?.data as { text?: string } | undefined)?.text ?? '').trim() || '(没有回复)'
@@ -252,12 +253,22 @@ export async function main(argv: readonly string[]): Promise<void> {
     output: process.stdout,
     completer: (line: string) => completePath(line, process.cwd()),
   })
-  console.log(`dsh 已就绪，会话 ${session.id}。`)
-  console.log('输入 exit 退出；文件可直接拖入，或用 @ 补全路径。')
+  console.log(renderBanner())
+  console.log(`  ${dim(`会话 ${session.id.slice(0, 8)} · exit 退出`)}`)
+  console.log('')
   for (;;) {
-    const line = (await rl.question('> ')).trim()
+    let line: string
+    try {
+      line = (await rl.question(promptMark())).trim()
+    } catch {
+      // stdin 已关闭（管道读完或按了 Ctrl-D）：当作正常退出
+      console.log('')
+      break
+    }
     if (!line || line === 'exit' || line === 'quit') break
-    console.log(await reply(line).catch((error: Error) => `[失败] ${error.message}`))
+    const answer = await reply(line).catch((error: Error) => failureMark(error.message))
+    console.log(`${replyMark()} ${answer}`)
+    console.log('')
   }
   rl.close()
 }

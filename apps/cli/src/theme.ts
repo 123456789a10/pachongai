@@ -1,8 +1,11 @@
 /**
  * 终端着色与横幅（零依赖）。
  *
- * 只在真正的 TTY 下上色：输出被重定向到文件或管道时自动退化为纯文本，
- * 免得把转义序列写进日志。`NO_COLOR` 与 `FORCE_COLOR` 都按惯例支持。
+ * 只在真正的 TTY 下上色：输出被重定向到文件或管道时自动退化为纯文本。
+ * `NO_COLOR` 与 `FORCE_COLOR` 都按惯例支持。
+ *
+ * 宽度只测量一次。原因是 `process.stdout.columns` 在运行中可能变化
+ * （终端 resize、readline 临时改动），两次测量会画出长短不一的边框。
  *
  * @module @coridis/cli/theme
  */
@@ -25,32 +28,39 @@ export const dim = paint('38;5;245')
 export const faint = paint('38;5;242')
 export const bold = paint('1')
 
+let cachedWidth: number | undefined
+
+/** 内容宽度：启动时测量一次并固定，保证同一次会话里所有边框等宽。 */
+export function frameWidth(): number {
+  if (cachedWidth === undefined) {
+    const columns = process.stdout.columns ?? 60
+    cachedWidth = Math.max(24, Math.min(columns - 4, 60))
+  }
+  return cachedWidth
+}
+
 /**
  * 一条鱼。
  *
- * 用纯 ASCII 与 `°` 拼成：`<` 是尾鳍、`°` 是眼睛、`)` 是身体、`><` 是嘴。
- * 不用 `█` 实心方块——那样在终端里会糊成一块绿色长方形。
+ * 全部用 ASCII：`<` 尾鳍、`o` 眼睛、`)` 身体、`><` 嘴。
+ * 不用 `°` 与 `█`——它们在中文终端里常被渲染成双宽或糊成色块。
  */
-const FISH = `${teal('<')}${tealLight('°')}${teal(')))')}${tealLight('><')}`
+function fish(): string {
+  return `${teal('<')}${tealLight('o')}${teal(')))')}${tealLight('><')}`
+}
 
 /** 启动横幅。 */
-export function renderBanner(width = 52): string {
-  const rule = faint('─'.repeat(Math.max(20, Math.min(width, 72))))
+export function renderBanner(): string {
+  const rule = faint('─'.repeat(frameWidth()))
   return [
     '',
-    `   ${FISH}   ${bold('dsh')} ${faint('v0.1')}`,
-    `   ${dim('插件式采集 agent · 采集前先看 robots')}`,
+    `  ${fish()}  ${bold('dsh')} ${faint('0.1')}   ${dim('插件式采集 agent')}`,
+    `  ${dim('采集前先看 robots，不做反爬对抗')}`,
     '',
-    ` ${blue('/help')} ${faint('命令 · /model 切换模型 · Ctrl+C 取消 · 文件可拖入')}`,
+    `  ${blue('/help')} ${faint('命令')} · ${blue('/model')} ${faint('切换模型')} · ${faint('Ctrl+C 取消')} · ${faint('文件可拖入')}`,
     rule,
     '',
   ].join('\n')
-}
-
-/** 宽度：终端列数，上限 60，留出边距。 */
-export function frameWidth(): number {
-  const columns = process.stdout.columns ?? 60
-  return Math.max(24, Math.min(columns - 4, 60))
 }
 
 /** 输入框上边框。 */

@@ -284,6 +284,7 @@ export async function main(argv: readonly string[]): Promise<void> {
       rl.question(promptMark()).catch(() => null),
       new Promise<null>((resolve) => rl.once('close', () => resolve(null))),
     ])
+    process.stdout.write('\r')
     console.log(frameBottom())
     if (input === null) break
     const line = input.trim()

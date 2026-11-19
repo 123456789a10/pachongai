@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import WebRuntime from '@coridis/web'
-import * as deepseek from '@coridis/web-deepseek-api'
+import * as deepseek from '@coridis/web-search'
 
 const ctx = new Context()
 await ctx.plugin(WebRuntime, {})

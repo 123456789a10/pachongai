@@ -5,7 +5,7 @@
  * 响应 `results[]` 带 title / url / snippet / summary / content / date。
  * 凭据只从环境变量读取；没有凭据时 provider 保持注册但 `available()` 为 false。
  *
- * @module @coridis/web-deepseek-api
+ * @module @coridis/web-search
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -15,7 +15,7 @@ import { DEFAULT_BASE_URL } from './transport.js'
 
 export { DeepSeekSearchApiProvider, DEEPSEEK_SEARCH_API_PROVIDER_ID } from './provider.js'
 
-export const name = 'web-deepseek-api'
+export const name = 'web-search'
 
 export const inject = ['web']
 
@@ -55,5 +55,5 @@ export function apply(ctx: Context, config: Config): void {
     needContent: config.needContent ?? false,
     localization: config.localization,
   })
-  ctx.effect(() => ctx.web.registerSearchProvider(provider), 'web-deepseek-api:register')
+  ctx.effect(() => ctx.web.registerSearchProvider(provider), 'web-search:register')
 }

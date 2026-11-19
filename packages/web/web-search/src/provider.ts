@@ -1,6 +1,6 @@
 /**
  * DeepSeek Search API 的 provider：一次搜索对应一次直连 HTTP 请求。
- * @module @coridis/web-deepseek-api/provider
+ * @module @coridis/web-search/provider
  */
 
 import { WebError } from '@coridis/web'

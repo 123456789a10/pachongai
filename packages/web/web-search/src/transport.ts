@@ -1,6 +1,6 @@
 /**
  * DeepSeek Search API 的 HTTP 传输：鉴权、超时与错误归一。
- * @module @coridis/web-deepseek-api/transport
+ * @module @coridis/web-search/transport
  */
 
 import { WebError } from '@coridis/web'

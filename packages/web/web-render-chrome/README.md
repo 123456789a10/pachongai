@@ -2,9 +2,9 @@
 
 基于本机 Chrome 的渲染抓取后端，注册到 `ctx.web`，provider id 为 `chrome`。
 
-## 与 `web-fetch-http` 的分工
+## 与 `web-fetch` 的分工
 
-| | `web-fetch-http` | `web-render-chrome` |
+| | `web-fetch` | `web-render-chrome` |
 |---|---|---|
 | 拿到的内容 | 服务端返回的 HTML | 渲染后的 DOM |
 | JS 渲染页面 | 空壳 | 有内容 |
@@ -37,7 +37,7 @@
 - 遇到人机校验页时原样返回，由上游判定失败，不要在这里重试。
 - 默认**串行**执行：Chrome 单实例内存开销大，并发会直接压垮小内存机器。
 - `--dump-dom` 不暴露 HTTP 状态码，返回值固定为 `200`，`contentType` 标记为
-  `text/html; rendered`。需要真实状态码时用 `web-fetch-http`。
+  `text/html; rendered`。需要真实状态码时用 `web-fetch`。
 
 ## 按请求切换
 

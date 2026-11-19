@@ -1,4 +1,4 @@
-# @coridis/web-deepseek-api
+# @coridis/web-search
 
 DeepSeek Search API 后端，注册到 `ctx.web`。
 

@@ -106,8 +106,8 @@ Search 账号级限额 100 QPS；按成功请求计费，无结果不计费。
 
 ```text
 web（Definition）
-  ├─ search providers   web-deepseek-api  web-<vendor>-api  web-search-<vendor>
-  └─ fetch providers    web-fetch-http    web-render-chrome
+  ├─ search providers   web-search  web-search-<vendor>
+  └─ fetch providers    web-fetch    web-render-chrome
 tool-web（Consumer）     web_search       web_fetch
 ```
 
@@ -125,31 +125,32 @@ tool-web（Consumer）     web_search       web_fetch
 ```text
 packages/web/
 ├── web/                       # Definition：ctx.web、搜索与抓取契约
-├── web-deepseek-api/          # Provider：DeepSeek Search API（本次改造）
+├── web-search/                # Provider：搜索默认后端（DeepSeek Search API）
 │   ├── src/index.ts           # 插件入口：读环境变量、注册 provider
 │   ├── src/provider.ts        # DeepSeekSearchApiProvider
 │   ├── src/transport.ts       # 请求、鉴权、错误归一
 │   ├── README.md
 │   └── tsconfig.json
-├── web-search-deepseek/       # 预留：服务端联网工具型搜索
-├── web-fetch-http/            # Provider：匿名 HTTP(S) 抓取
+├── web-fetch/                 # Provider：抓取默认后端（匿名 HTTP(S)）
 ├── web-render-chrome/         # Provider：无头 Chrome 渲染抓取
 └── tool-web/                  # Consumer：web_search / web_fetch
 ```
 
 命名规则：
 
-| 类型 | 包名 | provider `id` | 例子 |
-|---|---|---|---|
-| 直连搜索 API | `web-<vendor>-api` | `<vendor>-search-api` | `web-deepseek-api` / `deepseek-search-api` |
-| 服务端联网工具 | `web-search-<vendor>` | `<vendor>-official` | `web-search-deepseek` / `deepseek-official` |
+| 类型 | 包名 | provider `id` |
+|---|---|---|
+| 搜索默认后端 | `web-search` | `<vendor>-search-api`，当前为 `deepseek-search-api` |
+| 追加搜索后端 | `web-search-<vendor>` | `<vendor>-search-api` |
+| 抓取默认后端 | `web-fetch` | `http` |
+| 渲染抓取后端 | `web-render-chrome` | `chrome` |
 
-把现有 `web-search-deepseek` 改名为 `web-deepseek-api`，既与官方仓库一致，也把
-`web-search-deepseek` 这个名字留给未来的服务端搜索 provider。
+服务端联网工具（模型回合内搜索）是另一类能力，另建独立包，不与 `web-search` 共用名字；
+provider id 用 `<vendor>-official`。
 
 新增一个同类后端的步骤固定为：
 
-1. 新建 `packages/web/web-<vendor>-api/`；
+1. 新建 `packages/web/web-search-<vendor>/`；
 2. `inject = ['web']`，在 `apply` 里 `ctx.effect(() => ctx.web.registerSearchProvider(provider))`；
 3. 实现 `WebSearchProvider`：`id`、`available()`、`search()`；
 4. 在 `cordis.yml` 增加一行；需要固定时给 `web` 配 `searchProvider`；
@@ -296,11 +297,11 @@ if (!response.ok) {
     fetchProvider: 'http'
     searchProvider: 'deepseek-search-api'
 
-- id: web-deepseek-api
-  name: '@coridis/web-deepseek-api'
+- id: web-search
+  name: '@coridis/web-search'
 ```
 
-`web-deepseek-api` 的配置：
+`web-search` 的配置：
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
@@ -329,7 +330,7 @@ provider 测试用假的 `fetch` 注入，不访问网络；工具测试注册�
 ## 11. 迁移顺序
 
 1. 扩展 `@coridis/web` 的搜索类型与错误码；
-2. 新建 `web-deepseek-api`，迁移现有实现并补齐字段映射；
+2. 新建 `web-search`，迁移现有实现并补齐字段映射；
 3. 改写 `tool-web` 的 `web_search`：`queries`、合并、截断、格式化；
 4. 更新 `cordis.yml`、根 README、[架构文档](./architecture.md)；
 5. 补测试并删除旧包 `web-search-deepseek`；
@@ -340,7 +341,7 @@ provider 测试用假的 `fetch` 注入，不访问网络；工具测试注册�
 
 ## 12. 已确认的取舍
 
-1. 包名按第 5 节改名：`web-search-deepseek` → `web-deepseek-api`，provider id 为
+1. 包名按第 5 节改名：`web-search-deepseek` → `web-search`，provider id 为
    `deepseek-search-api`；旧名字留给未来的服务端搜索。
 2. `web_search` 接受 `queries: string[]`，一次 1～10 条，与官方一致。
 3. `need_content` 与 `ori_question` 保留在契约里，默认不向模型暴露；正文由 `web_fetch` 承担。
@@ -350,6 +351,6 @@ provider 测试用假的 `fetch` 注入，不访问网络；工具测试注册�
 已实现的范围：
 
 - `@coridis/web` 扩展搜索请求、来源与结果类型，新增两个 provider 错误码；
-- 新增 [`@coridis/web-deepseek-api`](../packages/web/web-deepseek-api/)，拆为入口、provider 与 transport 三个文件；
+- 新增 [`@coridis/web-search`](../packages/web/web-search/)，拆为入口、provider 与 transport 三个文件；
 - `web_search` 改为多检索词、URL 去重合并、统一截断与官方风格输出；
 - 装配、README 与实验报告同步到新包名。

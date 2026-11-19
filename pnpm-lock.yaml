@@ -71,12 +71,12 @@ importers:
       '@coridis/web':
         specifier: workspace:*
         version: link:packages/web/web
-      '@coridis/web-deepseek-api':
+      '@coridis/web-search':
         specifier: workspace:*
-        version: link:packages/web/web-deepseek-api
-      '@coridis/web-fetch-http':
+        version: link:packages/web/web-search
+      '@coridis/web-fetch':
         specifier: workspace:*
-        version: link:packages/web/web-fetch-http
+        version: link:packages/web/web-fetch
       '@coridis/web-render-chrome':
         specifier: workspace:*
         version: link:packages/web/web-render-chrome
@@ -167,12 +167,12 @@ importers:
       '@coridis/web':
         specifier: workspace:*
         version: link:../../packages/web/web
-      '@coridis/web-deepseek-api':
+      '@coridis/web-search':
         specifier: workspace:*
-        version: link:../../packages/web/web-deepseek-api
-      '@coridis/web-fetch-http':
+        version: link:../../packages/web/web-search
+      '@coridis/web-fetch':
         specifier: workspace:*
-        version: link:../../packages/web/web-fetch-http
+        version: link:../../packages/web/web-fetch
       '@coridis/web-render-chrome':
         specifier: workspace:*
         version: link:../../packages/web/web-render-chrome
@@ -473,7 +473,7 @@ importers:
         specifier: ^4.0.5
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
 
-  packages/web/web-deepseek-api:
+  packages/web/web-search:
     dependencies:
       '@coridis/web':
         specifier: workspace:*
@@ -486,7 +486,7 @@ importers:
         specifier: ^4.0.5
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
 
-  packages/web/web-fetch-http:
+  packages/web/web-fetch:
     dependencies:
       '@coridis/web':
         specifier: workspace:*

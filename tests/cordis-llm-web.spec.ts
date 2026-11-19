@@ -18,7 +18,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import LlmRuntime, { type LlmAdapter, type LlmRequest } from '@coridis/llm'
 import WebRuntime, { type WebSearchProvider } from '@coridis/web'
 import * as deepseek from '@coridis/llm-deepseek'
-import * as webSearchDeepseek from '@coridis/web-deepseek-api'
+import * as webSearchDeepseek from '@coridis/web-search'
 
 const MODEL = process.env.DEEPSEEK_MODEL ?? 'deepseek-chat'
 

@@ -1,8 +1,8 @@
 {
-  "name": "@coridis/web-fetch-http",
+  "name": "@coridis/web-search",
   "version": "0.1.0",
   "private": true,
-  "description": "匿名 HTTP(S) 抓取后端，注册到 ctx.web。",
+  "description": "DeepSeek Search API 后端，注册到 ctx.web。",
   "type": "module",
   "license": "MIT",
   "main": "lib/index.js",

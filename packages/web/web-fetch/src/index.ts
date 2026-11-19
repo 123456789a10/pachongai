@@ -3,14 +3,14 @@
  *
  * 只跟随同源重定向，限制响应体大小与解码长度；不伪装浏览器 UA。
  *
- * @module @coridis/web-fetch-http
+ * @module @coridis/web-fetch
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { WebFetchProvider, WebFetchRequest, WebFetchResult } from '@coridis/web'
 
-export const name = 'web-fetch-http'
+export const name = 'web-fetch'
 
 export const inject = ['web']
 
@@ -105,5 +105,5 @@ export class HttpFetchProvider implements WebFetchProvider {
 /** 注册 HTTP 抓取 provider。 */
 export function apply(ctx: Context, config: Config): void {
   const provider = new HttpFetchProvider(config)
-  ctx.effect(() => ctx.web.registerFetchProvider(provider), 'web-fetch-http:register')
+  ctx.effect(() => ctx.web.registerFetchProvider(provider), 'web-fetch:register')
 }

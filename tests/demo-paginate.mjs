@@ -5,7 +5,7 @@ import LocalFs from '@coridis/fs-local'
 import Web from '@coridis/web'
 import Html from '@coridis/html-cheerio'
 import Robots from '@coridis/robots'
-import * as HttpPkg from '@coridis/web-fetch-http'
+import * as HttpPkg from '@coridis/web-fetch'
 import * as Paginate from '@coridis/tool-paginate'
 import * as ToolExport from '@coridis/tool-export'
 

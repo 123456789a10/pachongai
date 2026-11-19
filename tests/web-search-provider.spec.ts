@@ -4,7 +4,7 @@ import { WebError } from '@coridis/web'
 import {
   DeepSeekSearchApiProvider,
   DEEPSEEK_SEARCH_API_PROVIDER_ID,
-} from '@coridis/web-deepseek-api'
+} from '@coridis/web-search'
 
 const signal = new AbortController().signal
 const realFetch = globalThis.fetch

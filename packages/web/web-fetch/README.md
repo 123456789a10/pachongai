@@ -1,4 +1,4 @@
-# @coridis/web-fetch-http
+# @coridis/web-fetch
 
 匿名 HTTP(S) 抓取后端，注册到 ctx.web。
 

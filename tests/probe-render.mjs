@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import Web from '@coridis/web'
-import * as HttpPkg from '@coridis/web-fetch-http'
+import * as HttpPkg from '@coridis/web-fetch'
 import * as ChromePkg from '@coridis/web-render-chrome'
 
 const TARGET = 'https://data.stats.gov.cn/dg/website/page.html#/pc/national/home'

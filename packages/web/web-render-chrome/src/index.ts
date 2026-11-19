@@ -1,7 +1,7 @@
 /**
  * 基于本机 Chrome 的渲染抓取后端（注册到 `ctx.web`）。
  *
- * 与 `web-fetch-http` 的区别：后者只拿服务端返回的 HTML，依赖 JavaScript 的页面
+ * 与 `web-fetch` 的区别：后者只拿服务端返回的 HTML，依赖 JavaScript 的页面
  * 会得到空壳；本 provider 用无头 Chrome 渲染后导出 DOM，因此能拿到懒加载、
  * 分页、标签页内的内容。
  *

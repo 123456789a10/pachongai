@@ -95,15 +95,18 @@ export class WebError extends Error {
 }
 
 export interface Config {
-  /** 固定使用的搜索 provider id；缺省时自动选择唯一可用者。 */
+  /** 优先使用的搜索 provider id；缺省时自动选择唯一可用者。 */
   searchProvider?: string
   /** 固定使用的抓取 provider id；缺省时自动选择唯一可用者。 */
   fetchProvider?: string
+  /** 搜索失败后是否改用其他可用后端；默认开启。 */
+  searchFallback?: boolean
 }
 
 export const Config: z<Config> = z.object({
   searchProvider: z.string(),
   fetchProvider: z.string(),
+  searchFallback: z.boolean().default(true),
 })
 
 /** Web 能力服务。 */
@@ -136,11 +139,60 @@ export default class WebRuntime extends Service {
   }
 
   async search(request: WebSearchRequest, signal: AbortSignal): Promise<WebSearchResult> {
-    const provider = this.pick('search', request.provider ?? this.config.searchProvider, this.searches)
-    const result = await provider.search(request, signal)
+    const candidates = this.searchCandidates(request.provider ?? this.config.searchProvider)
+    const errors: unknown[] = []
 
-    // 上限由接缝统一执行：provider 可以按自己的 API 做优化，但漏掉时结果仍然有界。
-    const limit = request.maxResults
+    for (const provider of candidates) {
+      try {
+        const result = await provider.search(request, signal)
+        return this.bound(result, request.maxResults)
+      } catch (error) {
+        // 调用方取消时不换后端：换一个继续跑只会延长一次已被放弃的请求。
+        if (signal.aborted) throw error
+        errors.push(error)
+        if (this.config.searchFallback === false) throw error
+      }
+    }
+
+    if (errors.length === 1) throw errors[0]
+    throw new AggregateError(
+      errors,
+      `所有可用的搜索后端都失败：${candidates.map((provider) => provider.id).join(', ')}`,
+    )
+  }
+
+  /** 首选后端在前，其余可用后端作为失败切换候选。 */
+  private searchCandidates(configured: string | undefined): readonly WebSearchProvider[] {
+    if (configured) {
+      const primary = this.searches.get(configured)
+      if (!primary) {
+        throw new WebError(`配置的 search provider 不存在：${configured}`, 'WEB_PROVIDER_CONFIGURED_MISSING')
+      }
+      if (!primary.available()) {
+        throw new WebError(`配置的 search provider 不可用：${configured}`, 'WEB_PROVIDER_CONFIGURED_UNAVAILABLE')
+      }
+      if (this.config.searchFallback === false) return [primary]
+      return [
+        primary,
+        ...[...this.searches.values()].filter(
+          (provider) => provider !== primary && provider.available(),
+        ),
+      ]
+    }
+
+    const usable = [...this.searches.values()].filter((provider) => provider.available())
+    if (usable.length === 1) return usable
+    if (usable.length === 0) {
+      throw new WebError('没有可用的 search provider', 'WEB_PROVIDER_UNAVAILABLE')
+    }
+    throw new WebError(
+      `存在多个可用的 search provider（${usable.map((provider) => provider.id).join(', ')}），请显式配置`,
+      'WEB_PROVIDER_AMBIGUOUS',
+    )
+  }
+
+  /** 上限由接缝统一执行：provider 可以按自己的 API 做优化，但漏掉时结果仍然有界。 */
+  private bound(result: WebSearchResult, limit: number | undefined): WebSearchResult {
     if (limit === undefined || result.sources.length <= limit) return result
     return { ...result, sources: result.sources.slice(0, limit), truncated: true }
   }

@@ -28,6 +28,16 @@ function stub(
   }
 }
 
+function failing(id: string): WebSearchProvider {
+  return {
+    id,
+    available: () => true,
+    async search() {
+      throw new Error(`${id} down`)
+    },
+  }
+}
+
 async function setup(config: Record<string, unknown> = {}): Promise<Context> {
   const ctx = new Context()
   await ctx.plugin(Web, config)
@@ -131,6 +141,65 @@ test('maxResults 由接缝统一截断，provider 多返回也安全', async () 
   const result = await ctx.web.search({ query: 'q', maxResults: 2 }, signal)
   assert.equal(result.sources.length, 2)
   assert.equal(result.truncated, true)
+})
+
+test('主后端失败后自动切换到备用后端', async () => {
+  const ctx = await setup({ searchProvider: 'a' })
+  ctx.web.registerSearchProvider(failing('a'))
+  ctx.web.registerSearchProvider(stub('b'))
+
+  const result = await ctx.web.search({ query: 'q' }, signal)
+  assert.equal(result.sources[0]!.title, 'b-1')
+})
+
+test('关闭 searchFallback 后不尝试备用后端', async () => {
+  const ctx = await setup({ searchProvider: 'a', searchFallback: false })
+  let bCalls = 0
+  ctx.web.registerSearchProvider(failing('a'))
+  ctx.web.registerSearchProvider({
+    ...stub('b'),
+    async search() {
+      bCalls += 1
+      return { sources: [source('b', 1)], truncated: false }
+    },
+  })
+
+  await assert.rejects(() => ctx.web.search({ query: 'q' }, signal), /a down/)
+  assert.equal(bCalls, 0)
+})
+
+test('所有候选都失败时抛 AggregateError 并列出后端', async () => {
+  const ctx = await setup({ searchProvider: 'a' })
+  ctx.web.registerSearchProvider(failing('a'))
+  ctx.web.registerSearchProvider(failing('b'))
+
+  await assert.rejects(
+    () => ctx.web.search({ query: 'q' }, signal),
+    (error: unknown) => {
+      assert.ok(error instanceof AggregateError)
+      assert.match(error.message, /a, b/)
+      assert.equal(error.errors.length, 2)
+      return true
+    },
+  )
+})
+
+test('调用方取消时不切换后端', async () => {
+  const ctx = await setup({ searchProvider: 'a' })
+  const controller = new AbortController()
+  let bCalls = 0
+  ctx.web.registerSearchProvider(failing('a'))
+  ctx.web.registerSearchProvider({
+    ...stub('b'),
+    async search() {
+      bCalls += 1
+      return { sources: [source('b', 1)], truncated: false }
+    },
+  })
+
+  controller.abort()
+  await assert.rejects(() => ctx.web.search({ query: 'q' }, controller.signal))
+  assert.equal(bCalls, 0)
 })
 
 test('web_search 工具随配置切换搜索引擎', async () => {

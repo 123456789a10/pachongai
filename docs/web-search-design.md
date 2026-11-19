@@ -120,6 +120,12 @@ tool-web（Consumer）     web_search       web_fetch
 
 因此「支持多种同类搜索」不需要新机制，只需要新的 provider 包。
 
+### 失败切换
+
+`search()` 按「首选后端 → 其余可用后端」的顺序尝试。任一后端抛错时继续下一个；
+全部失败抛 `AggregateError`。调用方取消时不切换；`searchFallback: false` 可关闭切换。
+工具层不需要感知这个过程。
+
 ## 5. 目录结构与命名约定
 
 ```text
@@ -325,7 +331,7 @@ if (!response.ok) {
 | `tests/web-search-provider.spec.ts` | 请求体字段、响应映射、空结果、错误状态、abort |
 | `tests/web-search-tool.spec.ts` | 多查询校验、去重、合并、截断与格式 |
 | `tests/web-provider.spec.ts` | 抓取 provider 的选择、配置缺失与歧义 |
-| `tests/web-search-multi.spec.ts` | 多搜索后端：歧义、配置优先、请求级覆盖、dispose、重复 id、接缝截断、工具切换 |
+| `tests/web-search-multi.spec.ts` | 多搜索后端：歧义、配置优先、请求级覆盖、dispose、重复 id、接缝截断、失败切换、取消不切换、工具切换 |
 | `tests/search-probe.mjs` | 真实 Key 的联调脚本，保持辅助脚本命名 |
 
 provider 测试用假的 `fetch` 注入，不访问网络；工具测试注册一个内存 provider，

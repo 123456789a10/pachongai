@@ -14,7 +14,7 @@
 - **模型可见 ⇔ 已记录**：模型请求必须能从追加式会话日志重建。
 - **组合而非补丁核心**：通过 `cordis.yml` 的行与 patch 层扩展，没有需要修改的特权内核。
 
-> **当前状态**：核心内核、网页采集链路与交互界面已落地。22 个插件、7 个工具，
+> **当前状态**：核心内核、网页采集链路与交互界面已落地。23 个插件、7 个工具，
 > 覆盖抓取（静态 / 渲染）、robots 合规、结构化抽取、分页采集、需求解析与 CSV 导出。
 
 ## 用法
@@ -82,9 +82,11 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
     │   ├── web-search-deepseek/  # DeepSeek 搜索
     │   ├── robots/               # ctx.robots：RFC 9309 判定
     │   └── tool-web/             # web_search / web_fetch
-    └── crawl/
-        ├── tool-paginate/        # crawl_pages：分页串联与汇总
-        └── crawl-planner/        # plan_crawl：需求解析与采集计划
+    ├── crawl/
+    │   ├── tool-paginate/        # crawl_pages：分页串联与汇总
+    │   └── crawl-planner/        # plan_crawl：需求解析与采集计划
+    └── obs/
+        └── event-bridge/         # 观测桥：从 llm/stream 与 tools/* 推导界面事件
 ```
 
 ## 包职责
@@ -93,9 +95,10 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 |---|---|---|---|
 | `@coridis/session` | Definition | `sessions` | 不可变事件日志、模型历史投影 |
 | `@coridis/system-prompt` | Definition | `systemPrompt` | 有序提示词段、工具 schema 组装 |
-| `@coridis/tools` | Definition | `tools` | `defineTool`、注册表、执行管线、`tools/start`·`tools/end`·`task/progress` |
+| `@coridis/tools` | Definition | `tools` | `defineTool`、注册表、执行管线与 `tools/*` 钩子 |
 | `@coridis/agent` | Definition | `agents` | Agent 接口（含 `setModel`）、注册表、`agent/*` 事件 |
-| `@coridis/agent-loop` | Driver | `agentLoop` | 认领输入 → 请求 → 工具 → 落事件 → 发布 `agent/delta` |
+| `@coridis/agent-loop` | Driver | `agentLoop` | 认领输入 → 请求 → 工具 → 落 turn/step 事件 |
+| `@coridis/obs-event-bridge` | Observer | 注入 `tools` | 从 `llm/stream` 与工具钩子推导界面事件，不改内核 |
 | `@coridis/llm` | Definition | `llm` | 适配器注册、`isAvailable`、`llm/stream` 瀑布 |
 | `@coridis/llm-openai-compatible` | Base | — | SSE 流式协议实现，供 provider 复用 |
 | `@coridis/llm-deepseek` | Provider | 注入 `llm` | DeepSeek 适配器 |
@@ -121,7 +124,7 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 
 ## 装配
 
-`cordis.yml` 是启动器读取的默认组合，22 行插件。同 id 整行替换，新 id 追加：
+`cordis.yml` 是启动器读取的默认组合，23 个插件。同 id 整行替换，新 id 追加：
 
 ```bash
 pnpm install && pnpm build
@@ -137,12 +140,15 @@ dsh --patch my.patch.yml   # 叠加覆盖层，可重复
 
 | 事件 | 触发时机 |
 |---|---|
-| `agent/delta` | 模型每吐出一片文本 |
 | `agent/status` | Agent 状态变化（idle / running / failed） |
-| `tools/start` · `tools/end` | 单次工具调用前后，`end` 带耗时与失败标记 |
+| `llm/delta` | 模型每吐出一片文本（观测桥从 `llm/stream` 转发） |
+| `obs/tool-start` · `obs/tool-end` | 单次工具调用前后，`end` 带耗时（观测桥从工具钩子推导） |
 | `task/progress` | 长任务播报进度（分页采集每页一次） |
 | `tools/pre-execute` · `tools/execute` · `tools/post-execute` | 工具管线的拦截与包裹点 |
 | `llm/stream` | 包裹一次模型调用 |
+
+内核只发持久事件与管线钩子；界面需要的流式与工具流水由 `@coridis/obs-event-bridge`
+在旁边推导，不往内核加分支。
 
 ## 测试
 

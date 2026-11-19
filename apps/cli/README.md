@@ -1,9 +1,19 @@
 # @coridis/cli
 
-coridis 的唯一启动入口。计划职责：
+coridis 的唯一启动入口。
 
-1. 解析 `--profile`、`--patch`、`--dump-config`。
-2. 用 `@deepseek-ai/cordis-plugin-loader` 读取并叠加 `cordis.yml` / bundle patch。
-3. 启动插件树，把终端输入送入 `ctx.agents`。
+## 职责
 
-当前为骨架，`main()` 尚未实现。
+1. 解析命令行：`chat` / `prompt`、`--profile`、`--patch`、`--dump-config`、`--help`。
+2. 叠加装配行：内置行解析器读取 `cordis.yml` 与 patch 文件，同 `id` 覆盖、新 `id` 追加。
+3. 逐行 `await ctx.plugin()` 启动插件树，把终端输入送入 `ctx.agentLoop`。
+4. 渲染终端界面：启动横幅、输入提示符、`/model` 模型清单与附件提示。
+
+## 运行时
+
+- `.env` 在启动时加载：当前目录 → 仓库根，已存在的环境变量优先。
+- 交互模式支持拖入文件、`@` 路径补全；`Ctrl+C` 先取消当前 turn，再按一次退出。
+- `prompt` 模式跑完一次即退出，供脚本使用。
+- 装配里的 bundle 层（`packages/bundle/base/cordis.patch.yml`）当前不存在，读取时跳过。
+
+构建与启动见仓库根 [README](../../README.md)。

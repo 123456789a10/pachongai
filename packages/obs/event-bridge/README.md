@@ -28,5 +28,5 @@
 
 - 只观察，不改变数据流：`tapText` 原样透传每个 chunk
 - 不缓存内容，不在内存里留副本
-- 工具抛错导致 `post-execute` 未触发时，对应的 `obs/tool-end` 不会发出——
-  宁可少一条事件，也不猜耗时
+- 工具自身的异常由注册表归一为 `isError` 结果，`obs/tool-end` 照常发出；
+  只有管线钩子中断导致 `post-execute` 未触发时，才会少一条 end

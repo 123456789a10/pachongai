@@ -27,7 +27,7 @@ declare module '@deepseek-ai/cordis' {
 
 export const name = 'event-bridge'
 
-export const inject = ['tools', 'llm']
+export const inject = ['tools']
 
 /** 透传流，同时把每个文本增量发出去。 */
 async function* tapText(
@@ -49,8 +49,9 @@ export function apply(ctx: Context): void {
       ctx.emit('obs/tool-start', call)
     })
     const stopPost = ctx.on('tools/post-execute', (call, result) => {
-      const began = startedAt.get(call.id) ?? Date.now()
+      const began = startedAt.get(call.id)
       startedAt.delete(call.id)
+      if (began === undefined) return
       ctx.emit('obs/tool-end', call, result, Date.now() - began)
     })
     return () => {

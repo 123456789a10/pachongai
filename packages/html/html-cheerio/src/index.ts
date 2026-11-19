@@ -7,7 +7,6 @@
  * @module @coridis/html-cheerio
  */
 
-import { type Context } from '@deepseek-ai/cordis'
 import { load } from 'cheerio'
 import {
   HtmlParser,

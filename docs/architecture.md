@@ -48,13 +48,13 @@ context 贡献服务、类型化事件与可回退的副作用。没有需要打
  systemPrompt           fs    (local)                tool-web     tool-html
  tools                  web   (http / chrome / search) tool-paginate
  agents                 html  (cheerio)              crawl-planner
- agentLoop              robots (RFC 9309)
+ agentLoop              robots (RFC 9309)            event-bridge（观测）
      ▲
      └────── 读取上面五类服务
 ```
 
 `agent-loop` 是唯一同时依赖多个服务的驱动；它不实现工具、模型或文件 I/O，
-只负责时序、状态与事件提交。
+只负责时序、状态与事件提交。`event-bridge` 不提供任何服务，只订阅事件。
 
 ## 3. Turn / Step 流程
 
@@ -67,12 +67,12 @@ turn/start
   组装提示词段 + 本轮工具 schema
   step/start
   llm/stream（瀑布）
-    每收到一片 text-delta：累积，同时 emit agent/delta
+    每收到一片 text-delta：累积
+    event-bridge 在外层转发 llm/delta
   提交 assistant/message（完整文本与 toolCalls）
   若本步有 toolCalls：
-    对每条：emit tools/start
-             tools/pre-execute → tools/execute → tools/post-execute
-             emit tools/end（含耗时与是否失败）
+    对每条：tools/pre-execute → tools/execute → tools/post-execute
+             event-bridge 成对推导 obs/tool-start 与 obs/tool-end
              提交 tool/result
     回到 step/start
   step/end
@@ -87,11 +87,12 @@ turn 以失败结束。
 | 域 | 事件 | 用途 |
 |---|---|---|
 | Session 事件 | `turn/start`、`user/message`、`step/start`、`assistant/message`、`tool/result`、`step/end`、`turn/end` | 持久事实，写入日志，可重放 |
-| Agent 事件 | `agent/created`、`agent/status`、`agent/delta` | 观察进行中的工作，供界面显示 |
-| Capability 事件 | `tools/change`、`tools/start`、`tools/end`、`tools/pre-execute`、`tools/execute`、`tools/post-execute`、`task/progress`、`llm/stream`、`llm/adapters-updated` | 给接缝附加策略与适配器 |
+| Agent 事件 | `agent/created`、`agent/status` | 观察进行中的工作，供界面显示 |
+| Capability 事件 | `tools/change`、`tools/pre-execute`、`tools/execute`、`tools/post-execute`、`task/progress`、`llm/stream`、`llm/adapters-updated` | 给接缝附加策略与适配器 |
+| 观测事件 | `llm/delta`、`obs/tool-start`、`obs/tool-end` | 由 `event-bridge` 从 Capability 事件推导，只供界面显示，不落日志 |
 
-界面只依赖 Agent 与 Capability 两类事件即可绘制状态、工具流水与进度，
-不需要读内部实现。
+界面只依赖 Agent、Capability 与观测三类事件即可绘制状态、工具流水与进度，
+不需要读内部实现。观测事件是派生视图，内核不为其增加分支。
 
 分发方式属于事件契约的一部分：
 
@@ -109,12 +110,13 @@ turn 以失败结束。
 4. 包间引用使用包名（`@coridis/...`）；包内相对引用带显式后缀，
    NodeNext 下源文件写 `.js`（编译后一致）。
 5. Provider 可以共用基类包（如 `llm-openai-compatible`），基类不注册服务。
+6. 观测插件只订阅事件，不提供服务，也不修改内核。
 
 ## 6. 组合
 
 一次启动由有序层叠加得到：
 
-1. `cordis.yml`（默认装配，22 行）；
+1. `cordis.yml`（默认装配，23 个插件）；
 2. profile 文件（存在时覆盖同 id、追加新 id）；
 3. `--patch` 指定的覆盖层，可重复。
 

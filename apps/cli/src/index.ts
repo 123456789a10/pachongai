@@ -18,7 +18,17 @@ import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { completePath, describeAttachments, extractAttachments } from './attachment.js'
 import { loadEnv } from './env.js'
-import { attachmentNote, dim, failureMark, hint, promptMark, renderBanner, replyMark } from './theme.js'
+import {
+  attachmentNote,
+  band,
+  clearLine,
+  failureMark,
+  hint,
+  promptMark,
+  renderBanner,
+  replyMark,
+  turnEnd,
+} from './theme.js'
 
 export interface CliOptions {
   /** `chat` 进交互，`prompt` 单次执行后退出。 */
@@ -304,9 +314,8 @@ export async function main(argv: readonly string[]): Promise<void> {
     output: process.stdout,
     completer: (line: string) => completePath(line, process.cwd()),
   })
-  console.log(renderBanner())
-  console.log(`  ${dim(`会话 ${session.id.slice(0, 8)} · exit 退出`)}`)
-  console.log('')
+  const provider = ctx.llm.defaultProvider
+  console.log(renderBanner(`${provider} · 就绪 · 会话 ${session.id.slice(0, 8)}`))
   for (;;) {
     // question 在 stdin 已经关闭时不会返回；与 close 事件竞争，读完了就退出
     const input = await Promise.race([
@@ -318,6 +327,13 @@ export async function main(argv: readonly string[]): Promise<void> {
 
     if (!line) continue
     if (line === 'exit' || line === 'quit' || line === '/exit' || line === '/quit') break
+
+    // 把 readline 回显的纯文本换成满宽反白色块；斜杠命令保持轻量，不画块
+    if (!line.startsWith('/')) {
+      process.stdout.write(clearLine())
+      console.log(band(line))
+      console.log('')
+    }
 
     if (line.startsWith('/')) {
       const providers = ctx.llm.listAdapters()
@@ -364,6 +380,8 @@ export async function main(argv: readonly string[]): Promise<void> {
     }
     const answer = await reply(line).catch((error: Error) => failureMark(error.message))
     console.log(`${replyMark()} ${answer}`)
+    console.log('')
+    console.log(`  ${turnEnd()}`)
     console.log('')
   }
   rl.close()

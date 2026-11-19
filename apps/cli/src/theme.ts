@@ -1,11 +1,8 @@
 /**
- * 终端着色与横幅（零依赖）。
+ * 终端着色、宽度计算与横幅（零依赖）。
  *
- * 只在真正的 TTY 下上色；重定向到文件或管道时退化为纯文本。
- * `NO_COLOR` / `FORCE_COLOR` 按惯例支持。
- *
- * 不画输入框。终端里画完整方框需要在输入过程中移动光标，
- * 只要终端 resize 或输入换行就会错位；一条分隔线加一个提示符更稳。
+ * 用「反显」（SGR 7）画色块，而不是写死背景色：反显会随终端主题翻转，
+ * 深色终端上是浅底深字，浅色终端上是深底浅字，两边都不会糊。
  *
  * @module @coridis/cli/theme
  */
@@ -18,24 +15,72 @@ function paint(code: string) {
 }
 
 export const teal = paint('38;5;36')
-export const tealLight = paint('38;5;79')
 export const blue = paint('38;5;33')
 export const green = paint('38;5;71')
 export const red = paint('38;5;167')
 export const dim = paint('38;5;245')
 export const faint = paint('38;5;242')
 export const bold = paint('1')
+/** 反显：切换前景/背景，随终端主题自适应。 */
+export const reverse = paint('7')
 
 let cachedWidth: number | undefined
 
-/** 内容宽度：启动时测量一次并固定，保证同一会话里所有横线等长。 */
+/** 内容宽度：启动时测量一次并固定。 */
 export function frameWidth(): number {
   if (cachedWidth === undefined) {
     // columns 在部分终端（script、某些 SSH 客户端）会报 0，必须用 || 兜底
     const columns = process.stdout.columns || 60
-    cachedWidth = Math.max(24, Math.min(columns - 4, 60))
+    cachedWidth = Math.max(24, Math.min(columns - 2, 72))
   }
   return cachedWidth
+}
+
+/** 单个码点的显示宽度：CJK 与全角标点占两列。 */
+function charWidth(code: number): number {
+  if (
+    (code >= 0x1100 && code <= 0x115f) ||
+    (code >= 0x2e80 && code <= 0xa4cf) ||
+    (code >= 0xac00 && code <= 0xd7a3) ||
+    (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0xfe30 && code <= 0xfe6f) ||
+    (code >= 0xff00 && code <= 0xff60) ||
+    (code >= 0xffe0 && code <= 0xffe6)
+  ) {
+    return 2
+  }
+  return 1
+}
+
+/** 字符串在终端里占几列。 */
+export function displayWidth(text: string): number {
+  let total = 0
+  for (const char of text) total += charWidth(char.codePointAt(0) ?? 0)
+  return total
+}
+
+/** 补空格到指定列宽；超宽则按列截断（不会把汉字切一半）。 */
+export function padToWidth(text: string, width: number): string {
+  let out = ''
+  let used = 0
+  for (const char of text) {
+    const w = charWidth(char.codePointAt(0) ?? 0)
+    if (used + w > width) return `${out}…`
+    out += char
+    used += w
+  }
+  return out + ' '.repeat(Math.max(0, width - used))
+}
+
+/**
+ * 满宽反白色块，用于用户消息。
+ *
+ * 反显只覆盖真正打印出来的字符，所以必须补齐到整宽，否则色块是断的。
+ */
+export function band(text: string): string {
+  const width = frameWidth()
+  const inner = padToWidth(`› ${text}`, width - 1)
+  return reverse(` ${inner}`)
 }
 
 /** 一条横线。 */
@@ -43,26 +88,30 @@ export function rule(): string {
   return faint('─'.repeat(frameWidth()))
 }
 
-/** 启动横幅：只讲它是什么，不讲它不做什么。 */
-export function renderBanner(): string {
+/** 启动横幅。 */
+export function renderBanner(status: string): string {
   return [
     '',
-    `  ${teal('▌')} ${bold('dsh')} ${faint('0.1')}   ${dim('插件式采集 agent')}`,
-    '',
-    `  ${blue('/help')} ${faint('命令')}   ${blue('/model')} ${faint('切换模型')}   ${faint('Ctrl+C 取消')}   ${faint('文件可拖入')}`,
+    `  ${bold('dsh')} ${faint('0.1')}   ${dim('插件式采集 agent')}`,
+    `  ${faint(status)}`,
     `  ${rule()}`,
     '',
   ].join('\n')
 }
 
-/** 交互提示符。 */
+/** 输入提示符：一个反显的小方块，表示「在这里输入」。 */
 export function promptMark(): string {
-  return `${teal('›')} `
+  return `${reverse(' › ')} `
 }
 
 /** 助手回复前缀。 */
 export function replyMark(): string {
   return teal('●')
+}
+
+/** 一轮结束的标记。 */
+export function turnEnd(): string {
+  return faint('本轮完成')
 }
 
 /** 附件提示。 */
@@ -78,4 +127,9 @@ export function failureMark(message: string): string {
 /** 提示行。 */
 export function hint(text: string): string {
   return faint(`  ${text}`)
+}
+
+/** 清空当前行并把光标移回行首，用于把回显的输入换成色块。 */
+export function clearLine(): string {
+  return ENABLED ? '\r\u001b[2K' : ''
 }

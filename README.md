@@ -120,7 +120,7 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 | `@coridis/crawl-planner` | Consumer | 注入 `tools` | `plan_crawl` |
 
 依赖规则：**Consumer 只依赖 Definition，永远不 import 具体 Provider。** 替换 provider
-不需要改动任何工具代码。
+不需要改动任何工具代码。搜索后端的选择与接入方案见 [Web 搜索插件设计](docs/web-search-design.md)。
 
 ## 装配
 

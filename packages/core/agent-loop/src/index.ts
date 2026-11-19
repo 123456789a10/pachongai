@@ -187,10 +187,7 @@ export default class AgentLoop extends Service {
             signal,
           )
           for await (const chunk of stream) {
-            if (chunk.type === 'text-delta') {
-              text += chunk.text
-              this.ctx.emit('agent/delta', loop, chunk.text)
-            }
+            if (chunk.type === 'text-delta') text += chunk.text
             else if (chunk.type === 'tool-call') calls.push(chunk.call)
           }
 

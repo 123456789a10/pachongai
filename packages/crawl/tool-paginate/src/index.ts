@@ -17,6 +17,13 @@ import type {} from '@coridis/web'
 import type {} from '@coridis/html'
 import type {} from '@coridis/robots'
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /** 长任务进度，供界面显示分页与行数。@mode emit */
+    'task/progress'(progress: { done: number; total: number; rows?: number; label?: string }): void
+  }
+}
+
 export const name = 'tool-paginate'
 
 export const inject = ['tools', 'web', 'html', 'robots']

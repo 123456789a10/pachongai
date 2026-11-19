@@ -13,10 +13,12 @@ import Html from '@coridis/html-cheerio'
 import Robots from '@coridis/robots'
 import * as HttpPkg from '@coridis/web-fetch-http'
 import * as Paginate from '@coridis/tool-paginate'
+import * as Bridge from '@coridis/obs-event-bridge'
 
-test('工具执行会发出 start 与 end，并带上耗时', async () => {
+test('观测桥从工具钩子推导 start / end 与耗时', async () => {
   const ctx = new Context()
   await ctx.plugin(Tools)
+  await ctx.plugin(Bridge)
   ctx.tools.register({
     name: 'echo',
     description: '回声',
@@ -24,9 +26,9 @@ test('工具执行会发出 start 与 end，并带上耗时', async () => {
     execute: async (args) => args,
   })
 
-  const seen = []
-  ctx.on('tools/start', (call) => seen.push(`start:${call.name}`))
-  ctx.on('tools/end', (call, result, durationMs) => {
+  const seen: string[] = []
+  ctx.on('obs/tool-start', (call) => seen.push(`start:${call.name}`))
+  ctx.on('obs/tool-end', (call, result, durationMs) => {
     seen.push(`end:${call.name}:${result.isError ? 'error' : 'ok'}:${typeof durationMs}`)
   })
 
@@ -34,9 +36,10 @@ test('工具执行会发出 start 与 end，并带上耗时', async () => {
   assert.deepEqual(seen, ['start:echo', 'end:echo:ok:number'])
 })
 
-test('工具抛错时 end 仍会发出，且标记为失败', async () => {
+test('工具失败时 end 仍会发出并标记', async () => {
   const ctx = new Context()
   await ctx.plugin(Tools)
+  await ctx.plugin(Bridge)
   ctx.tools.register({
     name: 'boom',
     description: '必失败',
@@ -46,13 +49,13 @@ test('工具抛错时 end 仍会发出，且标记为失败', async () => {
     },
   })
 
-  const ends = []
-  ctx.on('tools/end', (call, result) => ends.push({ name: call.name, isError: result.isError }))
+  const ends: { name: string; isError?: boolean }[] = []
+  ctx.on('obs/tool-end', (call, result) => ends.push({ name: call.name, isError: result.isError }))
   await ctx.tools.execute([{ id: 'c1', name: 'boom', arguments: {} }])
   assert.deepEqual(ends, [{ name: 'boom', isError: true }])
 })
 
-test('agent-loop 逐片转发文本增量', async () => {
+test('观测桥从 llm/stream 转发逐片增量，且不改变原流', async () => {
   const ctx = new Context()
   await ctx.plugin(Session)
   await ctx.plugin(Tools)
@@ -68,17 +71,20 @@ test('agent-loop 逐片转发文本增量', async () => {
         yield { type: 'finish', reason: 'stop' }
       })(),
   })
+  await ctx.plugin(Bridge)
   await ctx.plugin(AgentLoop, { maxSteps: 3, defaultModel: 'm' })
 
-  const deltas = []
-  ctx.on('agent/delta', (_agent, text) => deltas.push(text))
+  const deltas: string[] = []
+  ctx.on('llm/delta', (text) => deltas.push(text))
 
   const session = ctx.sessions.create()
   await ctx.agentLoop.submit(session.id, '你好')
+
   assert.deepEqual(deltas, ['你', '好'])
 
-  const types = session.events.map((event) => event.type)
-  assert.ok(types.includes('assistant/message'), '增量之外仍应落一条完整消息')
+  const assistant = session.events.find((event) => event.type === 'assistant/message')
+  assert.ok(assistant, '增量之外仍应落一条完整消息')
+  assert.equal((assistant.data as { text: string }).text, '你好')
 })
 
 test('分页采集每翻一页播报一次进度', async () => {
@@ -104,7 +110,7 @@ test('分页采集每翻一页播报一次进度', async () => {
     await ctx.plugin(Robots, { userAgent: 'coridis-bot/0.1' })
     Paginate.apply(ctx, {})
 
-    const progress = []
+    const progress: string[] = []
     ctx.on('task/progress', (p) => progress.push(`${p.done}/${p.total}:${p.rows}`))
 
     await ctx.tools.execute([

@@ -27,6 +27,9 @@
 
 - id: agent-loop
   name: '@coridis/agent-loop'
+
+- id: event-bridge
+  name: '@coridis/obs-event-bridge'
   config:
     maxParallelToolCalls: 4
     defaultModel: deepseek-chat

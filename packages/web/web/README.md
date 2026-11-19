@@ -1,9 +1,59 @@
 # @coridis/web
 
-搜索/抓取能力接缝（ctx.web）：provider 注册、选择与统一错误策略。
+搜索与抓取能力接缝（`ctx.web`）：provider 注册、选择与统一错误策略。
 
 - 角色：Service Definition
-- 状态：**骨架**，尚无具体实现。
+- 契约：`WebSearchProvider`、`WebFetchProvider`
+
+## 选择规则
+
+1. 调用方指定 `provider` 时用它，否则用配置里的 `searchProvider` / `fetchProvider`；
+2. 配置的后端不存在或 `available()` 为 false 时直接报错，不静默回退；
+3. 未配置时，唯一可用的后端胜出；
+4. 未配置且有多个可用时返回 `WEB_PROVIDER_AMBIGUOUS`，要求显式选择。
+
+因此可以同时注册多个同类后端，由部署配置决定默认值；切换后端不需要改工具或内核。
+
+## 搜索契约
+
+```ts
+export interface WebSearchRequest {
+  readonly query: string
+  readonly maxResults?: number
+  readonly originalQuestion?: string
+  readonly localization?: string
+  readonly includeContent?: boolean
+  readonly provider?: string
+}
+
+export interface WebSearchSource {
+  readonly url: string
+  readonly title?: string
+  readonly snippet?: string
+  readonly summary?: string
+  readonly content?: string
+  readonly publishedAt?: string
+}
+
+export interface WebSearchResult {
+  readonly content?: string
+  readonly sources: readonly WebSearchSource[]
+  readonly truncated: boolean
+}
+```
+
+`maxResults` 由接缝统一执行：provider 可以按自己的 API 提前截断，漏掉时接缝会补上并置
+`truncated = true`。
+
+## 新增一个搜索后端
+
+1. 新建 `packages/web/web-search-<vendor>/`；
+2. `inject = ['web']`，实现 `WebSearchProvider`（`id`、`available()`、`search()`）；
+3. 在 `apply` 里 `ctx.effect(() => ctx.web.registerSearchProvider(provider))`；
+4. 在 `cordis.yml` 增加一行；同时可用多个后端时给 `web` 配 `searchProvider`；
+5. 在 `tests/` 增加 provider 单测。
+
+现有实现见 [web-search](../web-search/README.md)。
 
 ## 约定
 

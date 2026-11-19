@@ -137,7 +137,12 @@ export default class WebRuntime extends Service {
 
   async search(request: WebSearchRequest, signal: AbortSignal): Promise<WebSearchResult> {
     const provider = this.pick('search', request.provider ?? this.config.searchProvider, this.searches)
-    return provider.search(request, signal)
+    const result = await provider.search(request, signal)
+
+    // 上限由接缝统一执行：provider 可以按自己的 API 做优化，但漏掉时结果仍然有界。
+    const limit = request.maxResults
+    if (limit === undefined || result.sources.length <= limit) return result
+    return { ...result, sources: result.sources.slice(0, limit), truncated: true }
   }
 
   async fetch(request: WebFetchRequest, signal: AbortSignal): Promise<WebFetchResult> {

@@ -272,6 +272,9 @@ if (!response.ok) {
 4. 合并后截断到 `searchMaxResults`，任一次被截断则 `truncated = true`；
 5. 格式化输出。
 
+单次请求的 `maxResults` 同时由 `ctx.web` 接缝兜底执行：新接入的 provider 即使漏截，
+返回结果也不会超过上限。
+
 ### 输出
 
 ```text
@@ -321,7 +324,8 @@ if (!response.ok) {
 |---|---|
 | `tests/web-search-provider.spec.ts` | 请求体字段、响应映射、空结果、错误状态、abort |
 | `tests/web-search-tool.spec.ts` | 多查询校验、去重、合并、截断与格式 |
-| `tests/web-provider.spec.ts` | 已有：provider 选择、配置缺失、歧义 |
+| `tests/web-provider.spec.ts` | 抓取 provider 的选择、配置缺失与歧义 |
+| `tests/web-search-multi.spec.ts` | 多搜索后端：歧义、配置优先、请求级覆盖、dispose、重复 id、接缝截断、工具切换 |
 | `tests/search-probe.mjs` | 真实 Key 的联调脚本，保持辅助脚本命名 |
 
 provider 测试用假的 `fetch` 注入，不访问网络；工具测试注册一个内存 provider，

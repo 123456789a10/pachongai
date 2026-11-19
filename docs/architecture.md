@@ -111,16 +111,18 @@ turn 以失败结束。
    NodeNext 下源文件写 `.js`（编译后一致）。
 5. Provider 可以共用基类包（如 `llm-openai-compatible`），基类不注册服务。
 6. 观测插件只订阅事件，不提供服务，也不修改内核。
+7. 模型可见工具由 `packages/bundle/base/presets/` 的 preset 层装配，不写进核心包。
 
 ## 6. 组合
 
 一次启动由有序层叠加得到：
 
-1. `cordis.yml`（默认装配，23 个插件）；
-2. profile 文件（存在时覆盖同 id、追加新 id）；
-3. `--patch` 指定的覆盖层，可重复。
+1. `packages/bundle/base/cordis.patch.yml`（存在时）；
+2. `packages/bundle/base/presets/<preset>.patch.yml`（默认 `standard`，只列模型可见工具）；
+3. `cordis.yml`（profile 层：内核服务、provider 与观测插件）；
+4. `--patch` 指定的覆盖层，可重复。
 
-同 `id` 整行替换，新 `id` 追加。bundle 形态尚未实现。
+同 `id` 整行替换，新 `id` 追加。工具属于 agent preset，不写进内核，也不直接写进 profile。
 
 加载顺序有一处必须注意：**逐行 `await ctx.plugin(...)`**。不等待时插件尚未激活，
 紧接着发消息会找不到 provider。

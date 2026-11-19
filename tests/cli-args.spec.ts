@@ -39,6 +39,12 @@ test('--profile 的值不会被当成消息（回归）', () => {
   assert.equal(options.profile, 'dev')
 })
 
+test('--preset 选择工具清单且不污染消息', () => {
+  const options = parseArgs(['--preset', 'minimal', 'prompt', '做事'])
+  assert.equal(options.preset, 'minimal')
+  assert.equal(options.message, '做事')
+})
+
 test('--patch 可重复且不污染消息', () => {
   const options = parseArgs(['--patch', 'a.yml', '--patch=b.yml', 'prompt', '做事'])
   assert.deepEqual(options.patches, ['a.yml', 'b.yml'])

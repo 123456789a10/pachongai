@@ -1,0 +1,24 @@
+# Agent preset standard：默认 agent 的工具清单。
+#
+# 本文件是 bundle 的 preset 层，由 CLI 在 profile 之前叠加；同 id 整行替换。
+# 工具名与参数保持 DeepSeek Harness 官方形态，替换工具集时复制本文件改 id。
+#
+# 行序不代表加载顺序：激活由服务可用性驱动，分组只为阅读。
+
+- id: tool-fs
+  name: '@coridis/tool-fs'
+
+- id: tool-export
+  name: '@coridis/tool-export'
+
+- id: tool-paginate
+  name: '@coridis/tool-paginate'
+
+- id: crawl-planner
+  name: '@coridis/crawl-planner'
+
+- id: tool-web
+  name: '@coridis/tool-web'
+
+- id: tool-html
+  name: '@coridis/tool-html'

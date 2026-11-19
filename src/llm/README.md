@@ -1,6 +1,6 @@
 # llm 参考源码
 
-来源：[deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 `packages/llm/llm/src`，上游提交 `fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159`（2026-11-04），共 11 个文件。许可证：MIT，见 [../LICENSE](../LICENSE)。
+来源：[deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 `packages/llm/llm/src`，上游提交 `fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159`（2026-11-04），共 11 个文件。许可证：MIT，见 [../core/LICENSE](../core/LICENSE)。`llm` 在官方仓库属于 `packages/llm`，不在 `packages/core`，因此本副本与 `src/core` 平级。
 
 本模块定义 provider 中立的模型消息与流式词汇，并提供 `ctx.llm` 适配器注册表。具体 provider（如 `llm-deepseek`）实现 `LlmAdapter`，不在本目录内。已删除 `attribution.ts`（请求 User-Agent）与 `assistant-stream.ts`（流式 replay 记录），二者与爬虫核心无关。
 

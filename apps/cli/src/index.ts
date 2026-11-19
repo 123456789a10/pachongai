@@ -1,8 +1,8 @@
 /**
  * coridis CLI 入口。
  *
- * 组合顺序：bundle 的 patch 行 → profile（根 cordis.yml）→ 用户 `--patch` 覆盖层，
- * 同 id 整行替换，新 id 追加。`--dump-config` 打印合并后的结果。
+ * 组合顺序：bundle 的 patch 行 → agent preset（工具清单）→ profile（根 cordis.yml）
+ * → 用户 `--patch` 覆盖层，同 id 整行替换，新 id 追加。`--dump-config` 打印合并后的结果。
  *
  * @module @coridis/cli
  */
@@ -34,6 +34,8 @@ export interface CliOptions {
   /** `chat` 进交互，`prompt` 单次执行后退出。 */
   readonly command: 'chat' | 'prompt'
   readonly profile: string
+  /** `packages/bundle/base/presets/<preset>.patch.yml` 的名字。 */
+  readonly preset: string
   readonly patches: readonly string[]
   readonly dumpConfig: boolean
   readonly help: boolean
@@ -116,6 +118,7 @@ export function mergeRows(base: readonly PluginRow[], overlay: readonly PluginRo
 /** 解析命令行参数。 */
 export function parseArgs(argv: readonly string[]): CliOptions {
   let profile = 'base'
+  let preset = 'standard'
   const patches: string[] = []
   let dumpConfig = false
   let help = false
@@ -128,6 +131,8 @@ export function parseArgs(argv: readonly string[]): CliOptions {
     else if (arg === '--help' || arg === '-h') help = true
     else if (arg === '--profile') profile = argv[++i] ?? profile
     else if (arg.startsWith('--profile=')) profile = arg.slice('--profile='.length)
+    else if (arg === '--preset') preset = argv[++i] ?? preset
+    else if (arg.startsWith('--preset=')) preset = arg.slice('--preset='.length)
     else if (arg === '--patch') {
       const value = argv[++i]
       if (value) patches.push(value)
@@ -151,17 +156,26 @@ export function parseArgs(argv: readonly string[]): CliOptions {
     message ??= positional.join(' ')
   }
 
-  return { command, profile, patches, dumpConfig, help, message }
+  return { command, profile, preset, patches, dumpConfig, help, message }
 }
 
-/** 按 bundle → profile → 用户 patch 的顺序叠加组合行。 */
-export async function compose(profile: string, patches: readonly string[]): Promise<PluginRow[]> {
+/** 按 bundle → preset → profile → 用户 patch 的顺序叠加组合行。 */
+export async function compose(
+  profile: string,
+  patches: readonly string[],
+  preset = 'standard',
+): Promise<PluginRow[]> {
   const bundlePath = resolve(PROJECT_ROOT, 'packages/bundle/base/cordis.patch.yml')
+  const presetPath = resolve(PROJECT_ROOT, `packages/bundle/base/presets/${preset}.patch.yml`)
   const profilePath = resolve(PROJECT_ROOT, 'cordis.yml')
 
+  if (!existsSync(presetPath)) throw new Error(`找不到 preset：${presetPath}`)
+
   let rows: PluginRow[] = []
-  if (existsSync(bundlePath)) {
-    rows = mergeRows(rows, parseRows(await readFile(bundlePath, 'utf8')))
+  for (const layer of [bundlePath, presetPath]) {
+    if (existsSync(layer)) {
+      rows = mergeRows(rows, parseRows(await readFile(layer, 'utf8')))
+    }
   }
   if (existsSync(profilePath)) {
     rows = mergeRows(rows, parseRows(await readFile(profilePath, 'utf8')))
@@ -185,6 +199,7 @@ export function printUsage(): void {
 
 选项：
   --profile <名字>            使用指定 profile（默认 base）
+  --preset <名字>             使用指定 agent preset 的工具清单（默认 standard）
   --patch <文件>              追加一个覆盖层，可重复
 
 交互模式：
@@ -255,10 +270,15 @@ export async function main(argv: readonly string[]): Promise<void> {
     return
   }
 
-  const rows = await compose(options.profile, options.patches)
+  const rows = await compose(options.profile, options.patches, options.preset)
 
   if (options.dumpConfig) {
-    console.log(JSON.stringify({ profile: options.profile, patches: options.patches, plugins: rows }, null, 2))
+    console.log(JSON.stringify({
+      profile: options.profile,
+      preset: options.preset,
+      patches: options.patches,
+      plugins: rows,
+    }, null, 2))
     return
   }
 

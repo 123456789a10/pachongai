@@ -54,6 +54,9 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 ├── apps/
 │   └── cli/                      # @coridis/cli：唯一启动入口
 └── packages/
+    ├── bundle/
+    │   └── base/
+    │       └── presets/standard.patch.yml  # agent 工具清单（preset 层）
     ├── core/
     │   ├── session/              # ctx.sessions：追加式事件日志
     │   ├── system-prompt/        # ctx.systemPrompt：提示词 + 工具 schema 组装
@@ -79,7 +82,7 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
     │   ├── web/                  # ctx.web：搜索 / 抓取接缝
     │   ├── web-fetch-http/       # 匿名 HTTP(S) 抓取
     │   ├── web-render-chrome/    # 无头 Chrome 渲染抓取
-    │   ├── web-deepseek-api/    # DeepSeek Search API
+    │   ├── web-deepseek-api/     # DeepSeek Search API
     │   ├── robots/               # ctx.robots：RFC 9309 判定
     │   └── tool-web/             # web_search / web_fetch
     ├── crawl/
@@ -124,12 +127,19 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 
 ## 装配
 
-`cordis.yml` 是启动器读取的默认组合，23 个插件。同 id 整行替换，新 id 追加：
+启动器按 **bundle → preset → profile → patch** 的顺序叠加组合行，同 id 整行替换，
+新 id 追加：
+
+1. `packages/bundle/base/cordis.patch.yml`（存在时）；
+2. `packages/bundle/base/presets/<preset>.patch.yml`，默认 `standard`，只列模型可见工具；
+3. `cordis.yml`，只放内核服务、provider 与观测插件；
+4. `--patch` 指定的覆盖层，可重复。
 
 ```bash
 pnpm install && pnpm build
-dsh --dump-config          # 查看合并结果
-dsh --patch my.patch.yml   # 叠加覆盖层，可重复
+dsh --dump-config            # 查看合并结果
+dsh --preset standard        # 选择 agent 工具清单
+dsh --patch my.patch.yml     # 叠加覆盖层，可重复
 ```
 
 需要 Node.js >= 22 与 pnpm。

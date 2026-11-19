@@ -1,4 +1,7 @@
-# coridis 默认装配。
+# coridis 默认装配（profile 层）。
+#
+# 内核服务、provider 与观测插件在这里；模型可见工具由 bundle preset 提供，
+# 见 packages/bundle/base/presets/standard.patch.yml。
 #
 # 行序不代表加载顺序：激活由服务可用性驱动，分组只为阅读。
 #
@@ -58,20 +61,6 @@
 - id: fs-local
   name: '@coridis/fs-local'
 
-- id: tool-fs
-  name: '@coridis/tool-fs'
-
-- id: tool-export
-  name: '@coridis/tool-export'
-
-# ---- 采集 -----------------------------------------------------------------
-
-- id: tool-paginate
-  name: '@coridis/tool-paginate'
-
-- id: crawl-planner
-  name: '@coridis/crawl-planner'
-
 # ---- Web ------------------------------------------------------------------
 
 - id: web
@@ -94,13 +83,7 @@
 - id: web-deepseek-api
   name: '@coridis/web-deepseek-api'
 
-- id: tool-web
-  name: '@coridis/tool-web'
-
 # ---- HTML 解析 -------------------------------------------------------------
 
 - id: html-cheerio
   name: '@coridis/html-cheerio'
-
-- id: tool-html
-  name: '@coridis/tool-html'

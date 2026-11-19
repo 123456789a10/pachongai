@@ -40,6 +40,8 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 | 操作 | 说明 |
 |---|---|
 | `/model` | 列出可选模型并编号，`/model 2` 切换 |
+| `/history` | 列出本会话的对话；`/history 2` 展开第 2 轮 |
+| `/trace` | 展开最近一轮的工具轨迹；`/trace 2` 或 `/trace all` |
 | `/help` | 命令说明 |
 | 拖入文件 | 终端会把路径粘进来，程序识别为附件 |
 | `@` + Tab | 路径补全 |

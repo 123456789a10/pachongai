@@ -1,0 +1,150 @@
+/**
+ * 一轮对话的工具轨迹：录制、折叠摘要与展开明细。
+ *
+ * 数据来自观测桥的 `obs/tool-start` / `obs/tool-end`，不读内核实现。
+ *
+ * @module @coridis/cli/trace
+ */
+
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@coridis/obs-event-bridge'
+import { bold, dim, faint, green, red, teal } from './theme.js'
+
+export interface ToolTrace {
+  readonly id: string
+  readonly name: string
+  readonly args: unknown
+  result?: string
+  isError?: boolean
+  durationMs?: number
+}
+
+export interface TurnTrace {
+  readonly steps: number
+  readonly tools: readonly ToolTrace[]
+  readonly startedAt: number
+  readonly endedAt: number
+}
+
+export interface TurnRecord {
+  readonly user: string
+  readonly answer: string
+  readonly trace: TurnTrace
+}
+
+export interface TraceHooks {
+  onStart?: (tool: ToolTrace) => void
+  onEnd?: (tool: ToolTrace) => void
+}
+
+export interface TraceRecorder {
+  reset(): void
+  snapshot(steps: number, startedAt: number): TurnTrace
+}
+
+/** 订阅观测桥事件，按轮收集工具调用。 */
+export function createTraceRecorder(ctx: Context, hooks: TraceHooks = {}): TraceRecorder {
+  const pending = new Map<string, ToolTrace>()
+  let tools: ToolTrace[] = []
+
+  ctx.on('obs/tool-start', (call) => {
+    const tool: ToolTrace = { id: call.id, name: call.name, args: call.arguments }
+    pending.set(call.id, tool)
+    tools.push(tool)
+    hooks.onStart?.(tool)
+  })
+
+  ctx.on('obs/tool-end', (call, result, durationMs) => {
+    const tool = pending.get(call.id)
+    if (!tool) return
+    pending.delete(call.id)
+    tool.result = result.content
+    tool.isError = result.isError
+    tool.durationMs = durationMs
+    hooks.onEnd?.(tool)
+  })
+
+  return {
+    reset() {
+      tools = []
+      pending.clear()
+    },
+    snapshot(steps, startedAt) {
+      return { steps, tools: [...tools], startedAt, endedAt: Date.now() }
+    },
+  }
+}
+
+/** 压平并截断一个值，用于单行展示。 */
+export function compactJson(value: unknown, max = 72): string {
+  let text: string
+  try {
+    text = typeof value === 'string' ? value : JSON.stringify(value) ?? String(value)
+  } catch {
+    text = String(value)
+  }
+  const flat = text.replace(/\s+/gu, ' ').trim()
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`
+}
+
+function firstLine(text: string, max: number): string {
+  const flat = text.replace(/\s+/gu, ' ').trim()
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`
+}
+
+/** 工具开始执行的实时行。 */
+export function formatToolStart(tool: ToolTrace): string {
+  return `  ${teal('●')} ${bold(tool.name)} ${dim(compactJson(tool.args))}`
+}
+
+/** 工具结束的实时行。 */
+export function formatToolEnd(tool: ToolTrace): string {
+  const mark = tool.isError ? red('✗') : green('✓')
+  const seconds = tool.durationMs === undefined ? '' : ` ${(tool.durationMs / 1000).toFixed(1)}s`
+  const result = tool.result ? ` · ${firstLine(tool.result, 80)}` : ''
+  return `  ${mark} ${bold(tool.name)}${faint(seconds)}${dim(result)}`
+}
+
+/** 折叠摘要：步数、工具数与耗时。 */
+export function traceSummary(trace: TurnTrace): string {
+  const seconds = ((trace.endedAt - trace.startedAt) / 1000).toFixed(1)
+  return `${trace.steps} 步 · ${trace.tools.length} 个工具 · ${seconds}s`
+}
+
+/** 展开一轮的工具明细。 */
+export function formatTraceDetails(trace: TurnTrace, index?: number): string {
+  const title = index === undefined ? '工具轨迹' : `第 ${index} 轮 · 工具轨迹`
+  const lines = [`${bold(title)} ${faint(`· ${traceSummary(trace)}`)}`]
+  if (trace.tools.length === 0) {
+    lines.push('  （本轮没有调用工具）')
+    return lines.join('\n')
+  }
+
+  trace.tools.forEach((tool, position) => {
+    const mark = tool.isError ? red('✗') : green('✓')
+    const seconds = tool.durationMs === undefined ? '' : ` · ${(tool.durationMs / 1000).toFixed(1)}s`
+    lines.push(`  ${position + 1}. ${mark} ${bold(tool.name)}${faint(seconds)}`)
+    lines.push(`     ${faint('参数')} ${dim(compactJson(tool.args, 120))}`)
+    if (tool.result) lines.push(`     ${faint('结果')} ${dim(firstLine(tool.result, 160))}`)
+  })
+  return lines.join('\n')
+}
+
+/** 历史列表：编号、用户输入与折叠摘要。 */
+export function formatHistoryList(turns: readonly TurnRecord[]): string {
+  if (turns.length === 0) return '还没有对话历史。'
+  return turns
+    .map((turn, index) =>
+      `  ${index + 1}. ${firstLine(turn.user, 36)}  ${faint(`· ${traceSummary(turn.trace)}`)}`)
+    .join('\n')
+}
+
+/** 展开一轮的用户输入、回答与工具明细。 */
+export function formatTurnRecord(turn: TurnRecord, index: number): string {
+  return [
+    `${bold(`第 ${index} 轮`)} ${faint(`· ${traceSummary(turn.trace)}`)}`,
+    `${teal('›')} ${turn.user}`,
+    `${green('●')} ${turn.answer}`,
+    formatTraceDetails(turn.trace),
+  ].join('\n\n')
+}

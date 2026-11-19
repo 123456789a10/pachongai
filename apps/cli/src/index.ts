@@ -21,14 +21,24 @@ import { loadEnv } from './env.js'
 import {
   attachmentNote,
   band,
+  box,
   clearLine,
   failureMark,
   hint,
   promptMark,
   renderBanner,
-  replyMark,
-  turnEnd,
 } from './theme.js'
+import {
+  createTraceRecorder,
+  formatHistoryList,
+  formatToolEnd,
+  formatToolStart,
+  formatTraceDetails,
+  formatTurnRecord,
+  traceSummary,
+  type TurnRecord,
+  type TurnTrace,
+} from './trace.js'
 
 export interface CliOptions {
   /** `chat` 进交互，`prompt` 单次执行后退出。 */
@@ -188,6 +198,7 @@ export function printUsage(): void {
   --patch <文件>              追加一个覆盖层，可重复
 
 交互模式：
+  /help 命令 · /model 切换 · /history 历史 · /trace 工具轨迹
   文件可直接拖入终端，或用 @ 补全路径；Ctrl-C 取消当前任务。`)
 }
 
@@ -273,6 +284,7 @@ export async function main(argv: readonly string[]): Promise<void> {
 
   const session = ctx.sessions.create()
   const message = options.message
+  const turns: TurnRecord[] = []
 
   // Ctrl-C 先取消当前 turn，再按一次才退出（PRD FR-062：人工终止）
   let interrupted = false
@@ -288,25 +300,51 @@ export async function main(argv: readonly string[]): Promise<void> {
     process.exit(130)
   })
 
-  const reply = async (text: string): Promise<string> => {
+  // prompt 模式不打印实时轨迹，保持 stdout 可被脚本消费。
+  let liveTrace = false
+  const recorder = createTraceRecorder(ctx, {
+    onStart(tool) {
+      if (liveTrace) console.log(formatToolStart(tool))
+    },
+    onEnd(tool) {
+      if (liveTrace) console.log(formatToolEnd(tool))
+    },
+  })
+
+  const reply = async (text: string): Promise<{ answer: string; trace: TurnTrace }> => {
     interrupted = false
     const { files, note } = extractAttachments(text, process.cwd())
     if (files.length > 0) console.log(attachmentNote(describeAttachments(files)))
+
+    const before = session.events.length
+    const startedAt = Date.now()
+    recorder.reset()
     await ctx.agentLoop.submit(session.id, note ? `${note}\n\n${text}` : text)
+
+    const steps = session.events.slice(before).filter((event) => event.type === 'step/start').length
+    const trace = recorder.snapshot(steps, startedAt)
     const last = [...session.events].reverse().find((event) => event.type === 'assistant/message')
-    return ((last?.data as { text?: string } | undefined)?.text ?? '').trim() || '(没有回复)'
+    const answer = ((last?.data as { text?: string } | undefined)?.text ?? '').trim() || '(没有回复)'
+    turns.push({ user: text, answer, trace })
+    return { answer, trace }
+  }
+
+  const showReply = (answer: string, trace: TurnTrace): void => {
+    console.log(box('回复', [answer]))
+    console.log(hint(`trace · ${traceSummary(trace)} · /trace 展开`))
+    console.log('')
   }
 
   // 单次执行：跑完即退，供脚本与 CI 使用
   if (options.command === 'prompt') {
-    const result = await reply(message ?? '').catch((error: Error) => `[失败] ${error.message}`)
-    console.log(result)
+    try {
+      const { answer } = await reply(message ?? '')
+      console.log(answer)
+    } catch (error) {
+      console.log(`[失败] ${(error as Error).message}`)
+      process.exitCode = 1
+    }
     return
-  }
-
-  // 交互模式下带了首轮消息：先答一条，再进循环
-  if (message) {
-    console.log(await reply(message).catch((error: Error) => `[失败] ${error.message}`))
   }
 
   const rl = createInterface({
@@ -316,6 +354,17 @@ export async function main(argv: readonly string[]): Promise<void> {
   })
   const provider = ctx.llm.defaultProvider
   console.log(renderBanner(`${provider} · 就绪 · 会话 ${session.id.slice(0, 8)}`))
+  liveTrace = true
+
+  // 交互模式下带了首轮消息：先答一条，再进循环
+  if (message) {
+    try {
+      const { answer, trace } = await reply(message)
+      showReply(answer, trace)
+    } catch (error) {
+      console.log(failureMark((error as Error).message))
+    }
+  }
   for (;;) {
     // question 在 stdin 已经关闭时不会返回；与 close 事件竞争，读完了就退出
     const input = await Promise.race([
@@ -336,17 +385,62 @@ export async function main(argv: readonly string[]): Promise<void> {
     }
 
     if (line.startsWith('/')) {
+      const [command, argument] = line.split(/\s+/)
       const providers = ctx.llm.listAdapters()
       const entries = catalogEntries(providers)
       const current = ctx.agents.findBySession(session.id)
-      const chosen = parseModelSelection(line, entries)
 
-      if (line.split(/\s+/)[0] === '/help') {
-        console.log(hint('命令：/model 列出模型并按编号切换 · /exit 退出 · Ctrl+C 取消'))
+      if (command === '/help') {
+        console.log([
+          hint('命令：'),
+          hint('  /model [编号]        列出模型，或按编号切换'),
+          hint('  /history [轮次]      列出历史对话，或展开某一轮'),
+          hint('  /trace [轮次|all]    展开工具轨迹'),
+          hint('  /exit                退出'),
+          hint('其余输入直接作为任务；Ctrl+C 取消当前任务。'),
+        ].join('\n'))
         continue
       }
 
-      if (line.split(/\s+/)[0] === '/model') {
+      if (command === '/history') {
+        if (argument === undefined) {
+          console.log(formatHistoryList(turns))
+          continue
+        }
+        const index = Number(argument)
+        const turn = turns[index - 1]
+        if (!turn) {
+          console.log(failureMark(`没有第 ${argument} 轮对话`))
+          continue
+        }
+        console.log(formatTurnRecord(turn, index))
+        continue
+      }
+
+      if (command === '/trace') {
+        if (turns.length === 0) {
+          console.log(hint('还没有可展开的轨迹。'))
+          continue
+        }
+        if (argument === 'all') {
+          turns.forEach((turn, index) => {
+            console.log(formatTraceDetails(turn.trace, index + 1))
+            console.log('')
+          })
+          continue
+        }
+        const index = argument === undefined ? turns.length : Number(argument)
+        const turn = turns[index - 1]
+        if (!turn) {
+          console.log(failureMark(`没有第 ${argument} 轮对话`))
+          continue
+        }
+        console.log(formatTraceDetails(turn.trace, index))
+        continue
+      }
+
+      if (command === '/model') {
+        const chosen = parseModelSelection(line, entries)
         if (!chosen) {
           entries.forEach((entry, index) => {
             const isCurrent = current?.provider === entry.provider && current.model === entry.model
@@ -378,11 +472,12 @@ export async function main(argv: readonly string[]): Promise<void> {
       console.log(hint('未知命令，输入 /help 查看'))
       continue
     }
-    const answer = await reply(line).catch((error: Error) => failureMark(error.message))
-    console.log(`${replyMark()} ${answer}`)
-    console.log('')
-    console.log(`  ${turnEnd()}`)
-    console.log('')
+    try {
+      const { answer, trace } = await reply(line)
+      showReply(answer, trace)
+    } catch (error) {
+      console.log(failureMark((error as Error).message))
+    }
   }
   rl.close()
 }

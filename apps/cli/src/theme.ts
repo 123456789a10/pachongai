@@ -92,9 +92,12 @@ export function rule(): string {
 export function renderBanner(status: string): string {
   return [
     '',
-    `  ${bold('dsh')} ${faint('0.1')}   ${dim('插件式采集 agent')}`,
-    `  ${faint(status)}`,
-    `  ${rule()}`,
+    box('dsh 0.1', [
+      '插件式采集 agent',
+      status,
+      '/help 命令 · /model 切换 · /history 历史',
+      '/trace 工具轨迹 · Ctrl+C 取消 · 文件可拖入',
+    ]),
     '',
   ].join('\n')
 }
@@ -132,4 +135,72 @@ export function hint(text: string): string {
 /** 清空当前行并把光标移回行首，用于把回显的输入换成色块。 */
 export function clearLine(): string {
   return ENABLED ? '\r\u001b[2K' : ''
+}
+
+const ANSI = /\u001b\[[0-9;]*m/gu
+
+/** 去掉 ANSI 转义，只用于测量可见宽度。 */
+export function stripAnsi(text: string): string {
+  return text.replace(ANSI, '')
+}
+
+/** 按显示宽度换行；优先在空格处断开，避免英文单词被拦腰截断。 */
+export function wrapText(text: string, width: number): string[] {
+  const lines: string[] = []
+  for (const paragraph of text.split('\n')) {
+    if (paragraph.length === 0) {
+      lines.push('')
+      continue
+    }
+
+    let current = ''
+    let used = 0
+    let lastSpace = -1
+    for (const char of paragraph) {
+      const size = charWidth(char.codePointAt(0) ?? 0)
+      if (used + size > width) {
+        if (lastSpace > 0) {
+          lines.push(current.slice(0, lastSpace))
+          current = current.slice(lastSpace + 1)
+          used = displayWidth(current)
+        } else {
+          lines.push(current)
+          current = ''
+          used = 0
+        }
+        lastSpace = -1
+      }
+      current += char
+      used += size
+      if (char === ' ') lastSpace = current.length - 1
+    }
+    lines.push(current)
+  }
+  return lines
+}
+
+/** 补空格到指定显示宽度；超出时截断并加省略号。 */
+function padVisible(text: string, width: number): string {
+  const visible = displayWidth(stripAnsi(text))
+  if (visible <= width) return text + ' '.repeat(width - visible)
+  return `${padToWidth(stripAnsi(text), width - 1)}`
+}
+
+/**
+ * 静态输出边框。只包内容，不包输入行，因此不需要光标定位。
+ * @param title - 左上角标题。
+ * @param lines - 正文行；过长时按显示宽度自动换行。
+ */
+export function box(title: string, lines: readonly string[]): string {
+  const width = frameWidth()
+  const inner = width - 4
+  const label = ` ${title} `
+  const fill = Math.max(0, width - 3 - displayWidth(stripAnsi(label)))
+  const top = `${faint('╭─')}${bold(label)}${faint('─'.repeat(fill))}${faint('╮')}`
+
+  const body = lines.flatMap((line) =>
+    wrapText(line, inner).map((part) => `${faint('│')} ${padVisible(part, inner)} ${faint('│')}`),
+  )
+  const bottom = faint(`╰${'─'.repeat(Math.max(0, width - 2))}╯`)
+  return [top, ...body, bottom].join('\n')
 }

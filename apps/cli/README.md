@@ -7,7 +7,8 @@ coridis 的唯一启动入口。
 1. 解析命令行：`chat` / `prompt`、`--profile`、`--patch`、`--dump-config`、`--help`。
 2. 叠加装配行：内置行解析器读取 `cordis.yml` 与 patch 文件，同 `id` 覆盖、新 `id` 追加。
 3. 逐行 `await ctx.plugin()` 启动插件树，把终端输入送入 `ctx.agentLoop`。
-4. 渲染终端界面：启动横幅、输入提示符、`/model` 模型清单与附件提示。
+4. 渲染终端界面：带边框的横幅与回复、工具实时轨迹、`/model` 模型清单、
+   `/history` 历史对话与 `/trace` 工具明细。
 
 ## 运行时
 

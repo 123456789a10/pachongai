@@ -1,0 +1,62 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { Context } from '@deepseek-ai/cordis'
+import type {} from '@coridis/obs-event-bridge'
+import {
+  compactJson,
+  createTraceRecorder,
+  formatHistoryList,
+  formatToolEnd,
+  formatToolStart,
+  formatTraceDetails,
+  formatTurnRecord,
+  traceSummary,
+} from '../apps/cli/src/trace.ts'
+
+const call = { id: 'c1', name: 'web_search', arguments: { queries: ['新闻'] } }
+const result = { callId: 'c1', content: '3 条结果', isError: false }
+
+test('录制工具开始与结束，并生成折叠摘要', () => {
+  const ctx = new Context()
+  const seen: string[] = []
+  const recorder = createTraceRecorder(ctx, {
+    onStart: (tool) => seen.push(`start:${tool.name}`),
+    onEnd: (tool) => seen.push(`end:${tool.name}:${tool.durationMs}`),
+  })
+
+  recorder.reset()
+  ctx.emit('obs/tool-start', call)
+  ctx.emit('obs/tool-end', call, result, 1200)
+  const trace = recorder.snapshot(2, Date.now() - 3000)
+  const tool = trace.tools[0]!
+
+  assert.deepEqual(seen, ['start:web_search', 'end:web_search:1200'])
+  assert.equal(trace.tools.length, 1)
+  assert.equal(tool.result, '3 条结果')
+  assert.equal(tool.durationMs, 1200)
+  assert.match(traceSummary(trace), /2 步 · 1 个工具/)
+  assert.match(formatToolStart(tool), /web_search/)
+  assert.match(formatToolEnd(tool), /✓/)
+  assert.match(formatTraceDetails(trace, 1), /第 1 轮/)
+})
+
+test('历史列表与展开记录', () => {
+  const trace = {
+    steps: 1,
+    tools: [{ id: 'c1', name: 'web_search', args: { queries: ['新闻'] } }],
+    startedAt: Date.now() - 2000,
+    endedAt: Date.now(),
+  }
+  const turn = { user: '抓一下新闻', answer: '已抓取 3 条', trace }
+
+  assert.match(formatHistoryList([]), /还没有对话历史/)
+  assert.match(formatHistoryList([turn]), /1\. 抓一下新闻/)
+  assert.match(formatTurnRecord(turn, 1), /第 1 轮/)
+  assert.match(formatTurnRecord(turn, 1), /已抓取 3 条/)
+})
+
+test('compactJson 压平空白并截断', () => {
+  assert.equal(compactJson({ a: 1 }), '{"a":1}')
+  assert.equal(compactJson('a\n  b'), 'a b')
+  assert.ok(compactJson('x'.repeat(80), 10).endsWith('…'))
+})

@@ -1,0 +1,22 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { box, displayWidth, frameWidth, stripAnsi, wrapText } from '../apps/cli/src/theme.ts'
+
+test('显示宽度按 CJK 计算', () => {
+  assert.equal(displayWidth('abc'), 3)
+  assert.equal(displayWidth('中文'), 4)
+})
+
+test('wrapText 按显示宽度折行，并优先在空格处断开', () => {
+  assert.deepEqual(wrapText('abcdef', 3), ['abc', 'def'])
+  assert.deepEqual(wrapText('ab cd', 3), ['ab', 'cd'])
+  assert.deepEqual(wrapText('中文中文', 4), ['中文', '中文'])
+  assert.deepEqual(wrapText('第一行\n第二行', 8), ['第一行', '第二行'])
+})
+
+test('box 的每一行可见宽度一致', () => {
+  const width = frameWidth()
+  const lines = box('标题', ['中文内容', 'second line']).split('\n')
+  assert.equal(lines.length, 4)
+  for (const line of lines) assert.equal(displayWidth(stripAnsi(line)), width)
+})

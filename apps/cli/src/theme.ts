@@ -57,7 +57,7 @@ export function renderBanner(): string {
 
 /** 交互提示符。 */
 export function promptMark(): string {
-  return `${teal('❯')} `
+  return `${teal('›')} `
 }
 
 /** 助手回复前缀。 */

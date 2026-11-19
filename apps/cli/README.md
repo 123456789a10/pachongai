@@ -4,9 +4,8 @@ coridis 的唯一启动入口。
 
 ## 职责
 
-1. 解析命令行：`chat` / `prompt`、`--profile`、`--preset`、`--patch`、`--dump-config`、`--help`。
-2. 叠加装配行：bundle → preset → profile → patch，同 `id` 覆盖、新 `id` 追加。
-   preset 来自 `packages/bundle/base/presets/<preset>.patch.yml`，默认 `standard`。
+1. 解析命令行：`chat` / `prompt`、`--profile`、`--patch`、`--dump-config`、`--help`。
+2. 叠加装配行：内置行解析器读取 `cordis.yml` 与 patch 文件，同 `id` 覆盖、新 `id` 追加。
 3. 逐行 `await ctx.plugin()` 启动插件树，把终端输入送入 `ctx.agentLoop`。
 4. 渲染终端界面：启动横幅、输入提示符、`/model` 模型清单与附件提示。
 

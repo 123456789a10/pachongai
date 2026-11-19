@@ -18,20 +18,37 @@ declare module '@deepseek-ai/cordis' {
 
 export interface WebSearchRequest {
   readonly query: string
+  /** 结果条数上限；provider 按自身能力映射，例如 DeepSeek 的 `count`。 */
   readonly maxResults?: number
+  /** 触发搜索的用户原始问题，映射到 DeepSeek 的 `ori_question`。 */
+  readonly originalQuestion?: string
+  /** 本地化偏好的 IP 地址，映射到 DeepSeek 的 `localization`。 */
+  readonly localization?: string
+  /** 是否请求网页正文，映射到 DeepSeek 的 `need_content`。 */
+  readonly includeContent?: boolean
   /** 指定本次使用的搜索后端，覆盖全局配置。 */
   readonly provider?: string
 }
 
 export interface WebSearchSource {
-  readonly title: string
   readonly url: string
+  readonly title?: string
+  /** 展示用短摘要。 */
+  readonly snippet?: string
+  /** 模型阅读用长摘要，消费方负责截断。 */
   readonly summary?: string
+  /** 仅在 `includeContent` 为 true 时由 provider 填充。 */
+  readonly content?: string
+  /** provider 给出的发布时间，RFC 3339 字符串。 */
+  readonly publishedAt?: string
 }
 
 export interface WebSearchResult {
+  /** provider 生成的答案或总结；DeepSeek Search API 不返回。 */
+  readonly content?: string
   readonly sources: readonly WebSearchSource[]
-  readonly truncated?: boolean
+  /** 截断到 `maxResults` 时为 true。 */
+  readonly truncated: boolean
 }
 
 export interface WebFetchRequest {
@@ -67,6 +84,8 @@ export type WebErrorCode =
   | 'WEB_PROVIDER_AMBIGUOUS'
   | 'WEB_PROVIDER_UNAVAILABLE'
   | 'WEB_DUPLICATE_PROVIDER'
+  | 'WEB_PROVIDER_ERROR'
+  | 'WEB_PROVIDER_INVALID_RESPONSE'
 
 export class WebError extends Error {
   constructor(message: string, readonly code: WebErrorCode) {

@@ -3,7 +3,7 @@
 本文讨论如何把 `web_search` 从「通用的网页检索」升级为「对接 DeepSeek Search API，
 并可继续接入同类搜索后端」。文档先给结论，再给接口事实、差距、目录结构与迁移步骤。
 
-状态：设计提案，尚未实现。
+状态：已实现（2026-11-19）。实现范围与取舍见文末第 12 节。
 
 ## 1. 目标与非目标
 
@@ -83,7 +83,7 @@ Search 账号级限额 100 QPS；按成功请求计费，无结果不计费。
 
 ## 3. 现状与差距
 
-当前 [`web-search-deepseek`](../packages/web/web-search-deepseek/src/index.ts) 已经请求
+改造前的 `web-search-deepseek` 已经请求
 同一个端点，但契约与工具形态落后于官方：
 
 | 项 | 现状 | 目标 |
@@ -338,10 +338,18 @@ provider 测试用假的 `fetch` 注入，不访问网络；工具测试注册�
 这是破坏性变更：旧会话里 `{ query }` 形式的工具调用不会匹配新 schema。实验阶段可以接受；
 若需要平滑迁移，可在一个版本内同时接受 `query` 与 `queries`。
 
-## 12. 待定问题
+## 12. 已确认的取舍
 
-1. 包名是否按第 5 节改名？改名的收益是与官方一致，并把 `web-search-deepseek` 留给服务端搜索。
-2. `queries` 一次调用最多几条？建议 10，与官方一致。
-3. 是否把 `need_content` 暴露给模型？建议不暴露，正文成本高且可由 `web_fetch` 单独完成。
-4. 是否需要 `ori_question`？工具层目前拿不到用户原始问题；建议先保留契约字段，由调用方按需填充。
-5. 是否接入 Fetch API 作为 `web-fetch-deepseek`？本次不做，但第 5 节的命名可以容纳。
+1. 包名按第 5 节改名：`web-search-deepseek` → `web-deepseek-api`，provider id 为
+   `deepseek-search-api`；旧名字留给未来的服务端搜索。
+2. `web_search` 接受 `queries: string[]`，一次 1～10 条，与官方一致。
+3. `need_content` 与 `ori_question` 保留在契约里，默认不向模型暴露；正文由 `web_fetch` 承担。
+4. 不在本次接入 Fetch API；第 5 节的命名可以容纳后续的 `web-fetch-deepseek`。
+5. 不实现客户端重试与限速，错误消息里只标注是否可重试。
+
+已实现的范围：
+
+- `@coridis/web` 扩展搜索请求、来源与结果类型，新增两个 provider 错误码；
+- 新增 [`@coridis/web-deepseek-api`](../packages/web/web-deepseek-api/)，拆为入口、provider 与 transport 三个文件；
+- `web_search` 改为多检索词、URL 去重合并、统一截断与官方风格输出；
+- 装配、README 与实验报告同步到新包名。

@@ -18,7 +18,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import LlmRuntime, { type LlmAdapter, type LlmRequest } from '@coridis/llm'
 import WebRuntime, { type WebSearchProvider } from '@coridis/web'
 import * as deepseek from '@coridis/llm-deepseek'
-import * as webSearchDeepseek from '@coridis/web-search-deepseek'
+import * as webSearchDeepseek from '@coridis/web-deepseek-api'
 
 const MODEL = process.env.DEEPSEEK_MODEL ?? 'deepseek-chat'
 
@@ -39,7 +39,7 @@ class ResearchService extends Service {
     const signal = AbortSignal.timeout(timeoutMs)
     const search = await this.ctx.web.search({ query, maxResults: 2 }, signal)
     const sources = search.sources
-      .map((source, index) => `${index + 1}. ${source.title} ${source.url}`)
+      .map((source, index) => `${index + 1}. ${source.title ?? source.url} ${source.url}`)
       .join('\n')
 
     const request: LlmRequest = {
@@ -79,6 +79,7 @@ test('Cordis 装配：web_search -> llm 请求（离线）', async () => {
           { title: 'Cordis 文档', url: 'https://cordis.example/docs', summary: '插件框架' },
           { title: 'DeepSeek Harness', url: 'https://github.com/deepseek-ai/deepseek-harness' },
         ],
+        truncated: false,
       }
     },
   }
@@ -127,7 +128,7 @@ test(
   { skip: enabled ? false : '未配置 DEEPSEEK_API_KEY', timeout: 120_000 },
   async () => {
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: 'deepseek' })
+    await ctx.plugin(WebRuntime, { searchProvider: 'deepseek-search-api' })
     await ctx.plugin(LlmRuntime, { defaultProvider: 'deepseek' })
     await ctx.plugin(webSearchDeepseek as never, {} as never)
     await ctx.plugin(deepseek as never, {} as never)

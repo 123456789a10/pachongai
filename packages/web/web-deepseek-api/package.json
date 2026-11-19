@@ -1,8 +1,8 @@
 {
-  "name": "@coridis/web-search-deepseek",
+  "name": "@coridis/web-deepseek-api",
   "version": "0.1.0",
   "private": true,
-  "description": "基于 DeepSeek Search 的搜索后端，注册到 ctx.web。",
+  "description": "DeepSeek Search API 后端，注册到 ctx.web。",
   "type": "module",
   "license": "MIT",
   "main": "lib/index.js",

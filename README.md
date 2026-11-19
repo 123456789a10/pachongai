@@ -79,7 +79,7 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
     │   ├── web/                  # ctx.web：搜索 / 抓取接缝
     │   ├── web-fetch-http/       # 匿名 HTTP(S) 抓取
     │   ├── web-render-chrome/    # 无头 Chrome 渲染抓取
-    │   ├── web-search-deepseek/  # DeepSeek 搜索
+    │   ├── web-deepseek-api/    # DeepSeek Search API
     │   ├── robots/               # ctx.robots：RFC 9309 判定
     │   └── tool-web/             # web_search / web_fetch
     ├── crawl/
@@ -113,7 +113,7 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 | `@coridis/web` | Definition | `web` | 搜索 / 抓取 provider 注册与选择 |
 | `@coridis/web-fetch-http` | Provider | 注入 `web` | 匿名 HTTP(S) 抓取 |
 | `@coridis/web-render-chrome` | Provider | 注入 `web` | 无头 Chrome 渲染抓取 |
-| `@coridis/web-search-deepseek` | Provider | 注入 `web` | DeepSeek 搜索 |
+| `@coridis/web-deepseek-api` | Provider | 注入 `web` | DeepSeek Search API |
 | `@coridis/robots` | Service | `robots` | RFC 9309 获取、缓存与判定 |
 | `@coridis/tool-web` | Consumer | 注入 `tools`、`web`、`robots` | `web_search`、`web_fetch` |
 | `@coridis/tool-paginate` | Consumer | 注入 `tools`、`web`、`html`、`robots` | `crawl_pages` |

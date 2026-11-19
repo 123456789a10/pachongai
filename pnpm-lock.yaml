@@ -71,15 +71,15 @@ importers:
       '@coridis/web':
         specifier: workspace:*
         version: link:packages/web/web
+      '@coridis/web-deepseek-api':
+        specifier: workspace:*
+        version: link:packages/web/web-deepseek-api
       '@coridis/web-fetch-http':
         specifier: workspace:*
         version: link:packages/web/web-fetch-http
       '@coridis/web-render-chrome':
         specifier: workspace:*
         version: link:packages/web/web-render-chrome
-      '@coridis/web-search-deepseek':
-        specifier: workspace:*
-        version: link:packages/web/web-search-deepseek
       '@deepseek-ai/cordis':
         specifier: ^4.0.5
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
@@ -167,15 +167,15 @@ importers:
       '@coridis/web':
         specifier: workspace:*
         version: link:../../packages/web/web
+      '@coridis/web-deepseek-api':
+        specifier: workspace:*
+        version: link:../../packages/web/web-deepseek-api
       '@coridis/web-fetch-http':
         specifier: workspace:*
         version: link:../../packages/web/web-fetch-http
       '@coridis/web-render-chrome':
         specifier: workspace:*
         version: link:../../packages/web/web-render-chrome
-      '@coridis/web-search-deepseek':
-        specifier: workspace:*
-        version: link:../../packages/web/web-search-deepseek
       '@deepseek-ai/cordis':
         specifier: ^4.0.5
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
@@ -473,6 +473,19 @@ importers:
         specifier: ^4.0.5
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
 
+  packages/web/web-deepseek-api:
+    dependencies:
+      '@coridis/web':
+        specifier: workspace:*
+        version: link:../web
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
   packages/web/web-fetch-http:
     dependencies:
       '@coridis/web':
@@ -487,19 +500,6 @@ importers:
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
 
   packages/web/web-render-chrome:
-    dependencies:
-      '@coridis/web':
-        specifier: workspace:*
-        version: link:../web
-      '@deepseek-ai/schemastery':
-        specifier: ^3.18.5
-        version: 3.18.5
-    devDependencies:
-      '@deepseek-ai/cordis':
-        specifier: ^4.0.5
-        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
-
-  packages/web/web-search-deepseek:
     dependencies:
       '@coridis/web':
         specifier: workspace:*

@@ -10,7 +10,7 @@ function stub(id) {
     id,
     available: () => true,
     fetch: async (request) => ({ url: request.url, status: 200, text: `from-${id}` }),
-    search: async () => ({ sources: [{ title: id, url: `https://${id}.test` }] }),
+    search: async () => ({ sources: [{ title: id, url: `https://${id}.test` }], truncated: false }),
   }
 }
 

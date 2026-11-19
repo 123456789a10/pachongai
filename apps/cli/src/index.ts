@@ -181,6 +181,46 @@ export function printUsage(): void {
   文件可直接拖入终端，或用 @ 补全路径；Ctrl-C 取消当前任务。`)
 }
 
+/** 常见模型 id。方舟的 id 带日期后缀，会随版本迭代，用 `/model` 选比记 id 可靠。 */
+export const MODEL_CATALOG: Record<string, readonly string[]> = {
+  deepseek: ['deepseek-chat', 'deepseek-reasoner'],
+  doubao: ['doubao-seed-2-1-pro-260915', 'doubao-seed-2-1-turbo-260628'],
+}
+
+/** 把 provider 与模型拍平成可编号选择的列表。 */
+export function catalogEntries(providers: readonly string[]): { provider: string; model: string }[] {
+  const entries: { provider: string; model: string }[] = []
+  for (const provider of providers) {
+    for (const model of MODEL_CATALOG[provider] ?? []) entries.push({ provider, model })
+  }
+  return entries
+}
+
+/**
+ * 解析 `/model` 的三种写法：
+ * - `/model <编号>` 按清单切换
+ * - `/model <provider> <model>` 直接指定
+ * - `/model` 返回 undefined，由调用方打印清单
+ */
+export function parseModelSelection(
+  input: string,
+  entries: readonly { provider: string; model: string }[],
+): { provider: string; model: string } | undefined {
+  const parts = input.trim().split(/\s+/)
+  if (parts[0] !== '/model') return undefined
+  if (parts.length === 1) return undefined
+
+  if (parts.length === 2 && /^\d+$/.test(parts[1] ?? '')) {
+    const picked = entries[Number(parts[1]) - 1]
+    return picked
+  }
+
+  const provider = parts[1]
+  const model = parts[2]
+  if (!provider || !model) return undefined
+  return { provider, model }
+}
+
 /** 解析 `/model <provider> <model>`；不完整时返回 undefined。 */
 export function parseModelCommand(input: string): { provider: string; model: string } | undefined {
   const parts = input.trim().split(/\s+/)
@@ -280,30 +320,45 @@ export async function main(argv: readonly string[]): Promise<void> {
     if (line === 'exit' || line === 'quit' || line === '/exit' || line === '/quit') break
 
     if (line.startsWith('/')) {
-      const model = parseModelCommand(line)
+      const providers = ctx.llm.listAdapters()
+      const entries = catalogEntries(providers)
+      const current = ctx.agents.findBySession(session.id)
+      const chosen = parseModelSelection(line, entries)
+
       if (line.split(/\s+/)[0] === '/help') {
-        console.log(hint('命令：/model 查看或切换模型 · /exit 退出 · Ctrl+C 取消当前任务'))
+        console.log(hint('命令：/model 列出模型并按编号切换 · /exit 退出 · Ctrl+C 取消'))
         continue
       }
+
       if (line.split(/\s+/)[0] === '/model') {
-        const providers = ctx.llm.listAdapters()
-        if (!model) {
-          const agent = ctx.agents.findBySession(session.id)
-          console.log(hint(`可用 provider：${providers.join('、') || '(无)'}`))
-          if (agent) console.log(hint(`当前：${agent.provider} / ${agent.model}`))
-          console.log(hint('切换：/model <provider> <model>'))
+        if (!chosen) {
+          entries.forEach((entry, index) => {
+            const isCurrent = current?.provider === entry.provider && current.model === entry.model
+            const usable = ctx.llm.isAvailable(entry.provider)
+            const marks = [isCurrent ? '当前' : '', usable ? '' : '缺凭据'].filter(Boolean).join(' · ')
+            console.log(hint(`${index + 1}. ${entry.provider} / ${entry.model}${marks ? `   ${marks}` : ''}`))
+          })
+          console.log(hint('用 /model <编号> 切换，也可 /model <provider> <model> 直接指定'))
           continue
         }
-        if (!providers.includes(model.provider)) {
-          console.log(failureMark(`没有 provider ${model.provider}，可用：${providers.join('、')}`))
+
+        if (!providers.includes(chosen.provider)) {
+          console.log(failureMark(`没有 provider ${chosen.provider}，可用：${providers.join('、')}`))
           continue
         }
-        const existing = ctx.agents.findBySession(session.id)
-        if (existing) existing.setModel(model.provider, model.model)
-        else await ctx.agents.create({ sessionId: session.id, provider: model.provider, model: model.model })
-        console.log(hint(`已切换到 ${model.provider} / ${model.model}`))
+        if (current) current.setModel(chosen.provider, chosen.model)
+        else await ctx.agents.create({ sessionId: session.id, provider: chosen.provider, model: chosen.model })
+
+        if (ctx.llm.isAvailable(chosen.provider)) {
+          console.log(hint(`已切换到 ${chosen.provider} / ${chosen.model}`))
+        } else {
+          console.log(
+            hint(`已切换到 ${chosen.provider} / ${chosen.model}，但该 provider 缺少凭据，调用会失败`),
+          )
+        }
         continue
       }
+
       console.log(hint('未知命令，输入 /help 查看'))
       continue
     }

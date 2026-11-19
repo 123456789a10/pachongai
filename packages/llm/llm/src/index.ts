@@ -64,6 +64,8 @@ export type LlmStreamChunk =
 /** provider 适配器契约。实现者不得自行重试或吞掉取消。 */
 export interface LlmAdapter {
   readonly provider: string
+  /** 凭据齐备时才算可用；缺省视为可用。 */
+  available?(): boolean
   stream(request: LlmRequest, signal: AbortSignal): AsyncIterable<LlmStreamChunk>
 }
 
@@ -116,5 +118,12 @@ export default class LlmRuntime extends Service {
   /** 当前已注册的 provider id；供测试与诊断使用。 */
   listAdapters(): readonly string[] {
     return [...this.adapters.keys()]
+  }
+
+  /** 该 provider 是否已配置凭据，可以真正发起调用。 */
+  isAvailable(provider: string): boolean {
+    const adapter = this.adapters.get(provider)
+    if (!adapter) return false
+    return adapter.available ? adapter.available() : true
   }
 }

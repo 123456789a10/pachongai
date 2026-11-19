@@ -20,7 +20,6 @@ import { completePath, describeAttachments, extractAttachments } from './attachm
 import { loadEnv } from './env.js'
 import {
   attachmentNote,
-  band,
   box,
   clearLine,
   failureMark,
@@ -33,9 +32,10 @@ import {
   formatHistoryList,
   formatToolEnd,
   formatToolStart,
-  formatTraceDetails,
+  formatTraceBody,
+  formatTraceHint,
+  formatTraceOpen,
   formatTurnRecord,
-  traceSummary,
   type TurnRecord,
   type TurnTrace,
 } from './trace.js'
@@ -303,6 +303,9 @@ export async function main(argv: readonly string[]): Promise<void> {
   // prompt 模式不打印实时轨迹，保持 stdout 可被脚本消费。
   let liveTrace = false
   const recorder = createTraceRecorder(ctx, {
+    onOpen() {
+      if (liveTrace) console.log(formatTraceOpen())
+    },
     onStart(tool) {
       if (liveTrace) console.log(formatToolStart(tool))
     },
@@ -331,7 +334,7 @@ export async function main(argv: readonly string[]): Promise<void> {
 
   const showReply = (answer: string, trace: TurnTrace): void => {
     console.log(box('回复', [answer]))
-    console.log(hint(`trace · ${traceSummary(trace)} · /trace 展开`))
+    console.log(formatTraceHint(trace))
     console.log('')
   }
 
@@ -380,7 +383,7 @@ export async function main(argv: readonly string[]): Promise<void> {
     // 把 readline 回显的纯文本换成满宽反白色块；斜杠命令保持轻量，不画块
     if (!line.startsWith('/')) {
       process.stdout.write(clearLine())
-      console.log(band(line))
+      console.log(box('你', [line]))
       console.log('')
     }
 
@@ -404,7 +407,7 @@ export async function main(argv: readonly string[]): Promise<void> {
 
       if (command === '/history') {
         if (argument === undefined) {
-          console.log(formatHistoryList(turns))
+          console.log(box('历史对话', [formatHistoryList(turns)]))
           continue
         }
         const index = Number(argument)
@@ -413,7 +416,7 @@ export async function main(argv: readonly string[]): Promise<void> {
           console.log(failureMark(`没有第 ${argument} 轮对话`))
           continue
         }
-        console.log(formatTurnRecord(turn, index))
+        console.log(box('对话', [formatTurnRecord(turn, index)]))
         continue
       }
 
@@ -424,7 +427,7 @@ export async function main(argv: readonly string[]): Promise<void> {
         }
         if (argument === 'all') {
           turns.forEach((turn, index) => {
-            console.log(formatTraceDetails(turn.trace, index + 1))
+            console.log(box(`第 ${index + 1} 轮 · 工具轨迹`, formatTraceBody(turn.trace)))
             console.log('')
           })
           continue
@@ -435,7 +438,7 @@ export async function main(argv: readonly string[]): Promise<void> {
           console.log(failureMark(`没有第 ${argument} 轮对话`))
           continue
         }
-        console.log(formatTraceDetails(turn.trace, index))
+        console.log(box(`第 ${index} 轮 · 工具轨迹`, formatTraceBody(turn.trace)))
         continue
       }
 

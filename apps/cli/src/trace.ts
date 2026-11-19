@@ -33,6 +33,8 @@ export interface TurnRecord {
 }
 
 export interface TraceHooks {
+  /** 本轮第一次工具调用前触发，用于打印轨迹顶部边框。 */
+  onOpen?: () => void
   onStart?: (tool: ToolTrace) => void
   onEnd?: (tool: ToolTrace) => void
 }
@@ -48,6 +50,7 @@ export function createTraceRecorder(ctx: Context, hooks: TraceHooks = {}): Trace
   let tools: ToolTrace[] = []
 
   ctx.on('obs/tool-start', (call) => {
+    if (tools.length === 0) hooks.onOpen?.()
     const tool: ToolTrace = { id: call.id, name: call.name, args: call.arguments }
     pending.set(call.id, tool)
     tools.push(tool)
@@ -92,9 +95,14 @@ function firstLine(text: string, max: number): string {
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`
 }
 
+/** 一轮工具轨迹的顶部边框。 */
+export function formatTraceOpen(): string {
+  return `  ${faint('╭─')} ${faint('工具')}`
+}
+
 /** 工具开始执行的实时行。 */
 export function formatToolStart(tool: ToolTrace): string {
-  return `  ${teal('●')} ${bold(tool.name)} ${dim(compactJson(tool.args))}`
+  return `  ${faint('│')} ${teal('●')} ${bold(tool.name)} ${dim(compactJson(tool.args))}`
 }
 
 /** 工具结束的实时行。 */
@@ -102,7 +110,12 @@ export function formatToolEnd(tool: ToolTrace): string {
   const mark = tool.isError ? red('✗') : green('✓')
   const seconds = tool.durationMs === undefined ? '' : ` ${(tool.durationMs / 1000).toFixed(1)}s`
   const result = tool.result ? ` · ${firstLine(tool.result, 80)}` : ''
-  return `  ${mark} ${bold(tool.name)}${faint(seconds)}${dim(result)}`
+  return `  ${faint('│')} ${mark} ${bold(tool.name)}${faint(seconds)}${dim(result)}`
+}
+
+/** 折叠摘要行，闭合工具轨迹的竖线。 */
+export function formatTraceHint(trace: TurnTrace): string {
+  return `  ${faint('╰─')} ${faint(`trace · ${traceSummary(trace)} · /trace 展开`)}`
 }
 
 /** 折叠摘要：步数、工具数与耗时。 */
@@ -111,15 +124,11 @@ export function traceSummary(trace: TurnTrace): string {
   return `${trace.steps} 步 · ${trace.tools.length} 个工具 · ${seconds}s`
 }
 
-/** 展开一轮的工具明细。 */
-export function formatTraceDetails(trace: TurnTrace, index?: number): string {
-  const title = index === undefined ? '工具轨迹' : `第 ${index} 轮 · 工具轨迹`
-  const lines = [`${bold(title)} ${faint(`· ${traceSummary(trace)}`)}`]
-  if (trace.tools.length === 0) {
-    lines.push('  （本轮没有调用工具）')
-    return lines.join('\n')
-  }
+/** 展开一轮的工具明细，不含标题，供边框复用。 */
+export function formatTraceBody(trace: TurnTrace): string[] {
+  if (trace.tools.length === 0) return ['（本轮没有调用工具）']
 
+  const lines: string[] = []
   trace.tools.forEach((tool, position) => {
     const mark = tool.isError ? red('✗') : green('✓')
     const seconds = tool.durationMs === undefined ? '' : ` · ${(tool.durationMs / 1000).toFixed(1)}s`
@@ -127,7 +136,16 @@ export function formatTraceDetails(trace: TurnTrace, index?: number): string {
     lines.push(`     ${faint('参数')} ${dim(compactJson(tool.args, 120))}`)
     if (tool.result) lines.push(`     ${faint('结果')} ${dim(firstLine(tool.result, 160))}`)
   })
-  return lines.join('\n')
+  return lines
+}
+
+/** 展开一轮的工具明细。 */
+export function formatTraceDetails(trace: TurnTrace, index?: number): string {
+  const title = index === undefined ? '工具轨迹' : `第 ${index} 轮 · 工具轨迹`
+  return [
+    `${bold(title)} ${faint(`· ${traceSummary(trace)}`)}`,
+    ...formatTraceBody(trace),
+  ].join('\n')
 }
 
 /** 历史列表：编号、用户输入与折叠摘要。 */

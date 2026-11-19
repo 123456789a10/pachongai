@@ -20,6 +20,7 @@ test('录制工具开始与结束，并生成折叠摘要', () => {
   const ctx = new Context()
   const seen: string[] = []
   const recorder = createTraceRecorder(ctx, {
+    onOpen: () => seen.push('open'),
     onStart: (tool) => seen.push(`start:${tool.name}`),
     onEnd: (tool) => seen.push(`end:${tool.name}:${tool.durationMs}`),
   })
@@ -30,7 +31,7 @@ test('录制工具开始与结束，并生成折叠摘要', () => {
   const trace = recorder.snapshot(2, Date.now() - 3000)
   const tool = trace.tools[0]!
 
-  assert.deepEqual(seen, ['start:web_search', 'end:web_search:1200'])
+  assert.deepEqual(seen, ['open', 'start:web_search', 'end:web_search:1200'])
   assert.equal(trace.tools.length, 1)
   assert.equal(tool.result, '3 条结果')
   assert.equal(tool.durationMs, 1200)

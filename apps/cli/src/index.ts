@@ -18,17 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { completePath, describeAttachments, extractAttachments } from './attachment.js'
 import { loadEnv } from './env.js'
-import {
-  attachmentNote,
-  dim,
-  failureMark,
-  frameBottom,
-  frameTop,
-  hint,
-  promptMark,
-  renderBanner,
-  replyMark,
-} from './theme.js'
+import { attachmentNote, dim, failureMark, hint, promptMark, renderBanner, replyMark } from './theme.js'
 
 export interface CliOptions {
   /** `chat` 进交互，`prompt` 单次执行后退出。 */
@@ -278,14 +268,11 @@ export async function main(argv: readonly string[]): Promise<void> {
   console.log(`  ${dim(`会话 ${session.id.slice(0, 8)} · exit 退出`)}`)
   console.log('')
   for (;;) {
-    console.log(frameTop())
     // question 在 stdin 已经关闭时不会返回；与 close 事件竞争，读完了就退出
     const input = await Promise.race([
       rl.question(promptMark()).catch(() => null),
       new Promise<null>((resolve) => rl.once('close', () => resolve(null))),
     ])
-    process.stdout.write('\r')
-    console.log(frameBottom())
     if (input === null) break
     const line = input.trim()
 

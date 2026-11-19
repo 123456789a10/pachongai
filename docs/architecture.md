@@ -34,21 +34,23 @@ context 贡献服务、类型化事件与可回退的副作用。没有需要打
 ## 2. 运行时对象图
 
 ```text
-                       ┌──────────────────┐
-                       │   @coridis/cli   │
-                       └────────┬─────────┘
-                                │ 读取 cordis.yml
-                       ┌────────▼─────────┐
-                       │  Cordis Loader   │
-                       └────────┬─────────┘
-        ┌───────────────────────┼────────────────────────┐
-        │                       │                        │
-   core services          capability seams          consumers
-   sessions               llm  (adapters)           tool-fs
-   systemPrompt           fs   (providers)          tool-web
-   tools                  web  (providers)          tool-executor-native
-   agents                 
-   agentLoop  ◄──────────── 读取上面四类服务
+                    ┌──────────────────┐
+                    │   @coridis/cli   │
+                    └────────┬─────────┘
+                             │ 读取 cordis.yml
+                    ┌────────▼─────────┐
+                    │  Cordis Loader   │
+                    └────────┬─────────┘
+     ┌───────────────────────┼────────────────────────────┐
+     │                       │                            │
+ core services          capability seams             consumers
+ sessions               llm   (deepseek / doubao)    tool-fs      tool-export
+ systemPrompt           fs    (local)                tool-web     tool-html
+ tools                  web   (http / chrome / search) tool-paginate
+ agents                 html  (cheerio)              crawl-planner
+ agentLoop              robots (RFC 9309)
+     ▲
+     └────── 读取上面五类服务
 ```
 
 `agent-loop` 是唯一同时依赖多个服务的驱动；它不实现工具、模型或文件 I/O，
@@ -61,31 +63,35 @@ context 贡献服务、类型化事件与可回退的副作用。没有需要打
 
 ```text
 turn/start
-  认领下一条输入与一条排队消息
-  快照模型选择；组装提示词段 + 本步准入的工具 schema
-  -> agent/pre-step
-     拒绝，或首个 enter 被改写为空 -> 无 step 地关闭 turn
-     step/start
-     agent/request -> prepareCall
-     提交 user/message；写 request/header 与 request/context
-     从日志冻结模型历史
-     llm/stream（瀑布）-> 累积 chunk 后提交 assistant/message 或 assistant/attempt
-     tool/call* -> tools/pre-execute -> tools/execute -> tools/post-execute -> tool/result*
-     step/end
-     还有工具欠一次请求，或新输入到达 -> 下一个 step
-  -> agent/turn-stopping
+  认领下一条输入
+  组装提示词段 + 本轮工具 schema
+  step/start
+  llm/stream（瀑布）
+    每收到一片 text-delta：累积，同时 emit agent/delta
+  提交 assistant/message（完整文本与 toolCalls）
+  若本步有 toolCalls：
+    对每条：emit tools/start
+             tools/pre-execute → tools/execute → tools/post-execute
+             emit tools/end（含耗时与是否失败）
+             提交 tool/result
+    回到 step/start
+  step/end
 turn/end
 ```
 
-骨架阶段不要求一次实现全部拦截点，但事件名称与域必须稳定，避免后续迁移。
+`cancel()` 会 abort 当前的 AbortController，正在进行的请求与工具都会中断，
+turn 以失败结束。
 
 ## 4. 事件域
 
-| 域 | 例子 | 用途 |
+| 域 | 事件 | 用途 |
 |---|---|---|
-| Session 事件 | `turn/start`、`assistant/message`、`tool/result` | 持久事实，写入日志，可重放 |
-| Agent 事件 | `agent/pre-step`、`agent/request`、`agent/turn-stopping` | 观察或拦截进行中的工作 |
-| Capability 事件 | `fs/*`、`tools/*`、`llm/stream` | 给接缝附加策略与适配器，不依赖 loop |
+| Session 事件 | `turn/start`、`user/message`、`step/start`、`assistant/message`、`tool/result`、`step/end`、`turn/end` | 持久事实，写入日志，可重放 |
+| Agent 事件 | `agent/created`、`agent/status`、`agent/delta` | 观察进行中的工作，供界面显示 |
+| Capability 事件 | `tools/change`、`tools/start`、`tools/end`、`tools/pre-execute`、`tools/execute`、`tools/post-execute`、`task/progress`、`llm/stream`、`llm/adapters-updated` | 给接缝附加策略与适配器 |
+
+界面只依赖 Agent 与 Capability 两类事件即可绘制状态、工具流水与进度，
+不需要读内部实现。
 
 分发方式属于事件契约的一部分：
 
@@ -99,26 +105,28 @@ turn/end
 
 1. Consumer 依赖 Definition 包，不依赖具体 Provider。
 2. Provider 依赖 Definition 包，通过 `inject` 声明所需服务。
-3. Bundle 只依赖装配行，不 import 运行时实现。
-4. `agent-loop` 可以依赖所有 Definition，但不得直接 import 任何 Provider。
-5. 包间引用使用包名（`@coridis/...`），包内相对引用保留 `.ts` / `.js` 显式后缀。
+3. `agent-loop` 可以依赖所有 Definition，但不得直接 import 任何 Provider。
+4. 包间引用使用包名（`@coridis/...`）；包内相对引用带显式后缀，
+   NodeNext 下源文件写 `.js`（编译后一致）。
+5. Provider 可以共用基类包（如 `llm-openai-compatible`），基类不注册服务。
 
-## 6. 组合与 patch
+## 6. 组合
 
-一次启动是一个插件树，由有序层叠加得到：
+一次启动由有序层叠加得到：
 
-1. profile 声明的 bundle 列表；
-2. profile 自己的 `cordis.patch.yml`；
-3. 用户 patch 与 `--patch` 覆盖层。
+1. `cordis.yml`（默认装配，22 行）；
+2. profile 文件（存在时覆盖同 id、追加新 id）；
+3. `--patch` 指定的覆盖层，可重复。
 
-patch 按 `id` 整行替换配置，或插入新行。当前骨架只有一层 `cordis.yml`；
-`packages/bundle/base/cordis.patch.yml` 先作为目标形态存在，组合器落地后接管。
+同 `id` 整行替换，新 `id` 追加。bundle 形态尚未实现。
+
+加载顺序有一处必须注意：**逐行 `await ctx.plugin(...)`**。不等待时插件尚未激活，
+紧接着发消息会找不到 provider。
 
 ## 7. 当前取舍
 
 - **只做终端**：没有 Web UI、桌面端与 RPC 网关。
 - **只做进程内会话**：JSONL 持久化、迁移与压缩后续再加。
-- **暂不做沙箱与审批**：`fs-local` 的 `cwd` 只是解析基准，不是安全边界；
-  需要隔离时新增 `fs-sandbox` 与工具执行策略插件，而不是修改现有工具。
-- **单一执行器**：先实现 native；PTC 需要独立的代码生成与进程隔离，不放进首版。
-- **单 provider 起步**：DeepSeek 模型 + DeepSeek 搜索 + 匿名抓取，足以跑通最小闭环。
+- **采集是串行的**：没有任务队列与断点续跑，中断后需从头开始。
+- **不做数据清洗**：重复记录、单位与日期格式原样输出。
+- **不绕过访问控制**：遇到 robots 拒绝、401/403、验证码一律停止并说明原因。

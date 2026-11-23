@@ -8,7 +8,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@coridis/obs-event-bridge'
-import { bold, dim, faint, green, red, teal } from './theme.js'
+import { bold, dim, displayWidth, faint, green, red, replyWidth, teal, truncateWidth } from './theme.js'
 
 export interface ToolTrace {
   readonly id: string
@@ -100,17 +100,23 @@ export function formatTraceOpen(): string {
   return `  ${faint('╭─')} ${faint('工具')}`
 }
 
-/** 工具开始执行的实时行。 */
+/** 工具开始执行的实时行；参数按对话区宽度截断。 */
 export function formatToolStart(tool: ToolTrace): string {
-  return `  ${faint('│')} ${teal('●')} ${bold(tool.name)} ${dim(compactJson(tool.args))}`
+  const head = `● ${tool.name} `
+  const room = Math.max(8, replyWidth() - 4 - displayWidth(head))
+  const args = truncateWidth(compactJson(tool.args, 400), room)
+  return `  ${faint('│')} ${teal('●')} ${bold(tool.name)} ${dim(args)}`
 }
 
-/** 工具结束的实时行。 */
+/** 工具结束的实时行；结果按对话区宽度截断。 */
 export function formatToolEnd(tool: ToolTrace): string {
   const mark = tool.isError ? red('✗') : green('✓')
   const seconds = tool.durationMs === undefined ? '' : ` ${(tool.durationMs / 1000).toFixed(1)}s`
-  const result = tool.result ? ` · ${firstLine(tool.result, 80)}` : ''
-  return `  ${faint('│')} ${mark} ${bold(tool.name)}${faint(seconds)}${dim(result)}`
+  const head = `${tool.name}${seconds}`
+  const room = replyWidth() - 9 - displayWidth(head)
+  const flat = tool.result?.replace(/\s+/gu, ' ').trim() ?? ''
+  const tail = flat.length > 0 && room > 1 ? ` · ${truncateWidth(flat, room)}` : ''
+  return `  ${faint('│')} ${mark} ${bold(tool.name)}${faint(seconds)}${dim(tail)}`
 }
 
 /** 折叠摘要行，闭合工具轨迹的竖线。 */

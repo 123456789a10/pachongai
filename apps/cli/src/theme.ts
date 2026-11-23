@@ -213,6 +213,21 @@ export function wrapText(text: string, width: number): string[] {
   return lines
 }
 
+/** 按显示宽度截断并补省略号；用于不经过边框的单行输出。 */
+export function truncateWidth(text: string, width: number): string {
+  if (width <= 0) return ''
+  if (displayWidth(text) <= width) return text
+  let out = ''
+  let used = 0
+  for (const char of text) {
+    const size = charWidth(char.codePointAt(0) ?? 0)
+    if (used + size > width - 1) break
+    out += char
+    used += size
+  }
+  return `${out}…`
+}
+
 /** 补空格到指定显示宽度；超出时截断并加省略号。 */
 function padVisible(text: string, width: number): string {
   const visible = displayWidth(stripAnsi(text))

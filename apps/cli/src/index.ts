@@ -26,7 +26,9 @@ import {
   hint,
   promptMark,
   renderBanner,
+  replyWidth,
 } from './theme.js'
+import { renderMarkdown } from './markdown.js'
 import {
   createTraceRecorder,
   formatHistoryList,
@@ -333,7 +335,8 @@ export async function main(argv: readonly string[]): Promise<void> {
   }
 
   const showReply = (answer: string, trace: TurnTrace): void => {
-    console.log(box('回复', [answer]))
+    const width = replyWidth()
+    console.log(box('回复', renderMarkdown(answer, width - 4), width))
     console.log(formatTraceHint(trace))
     console.log('')
   }
@@ -383,7 +386,7 @@ export async function main(argv: readonly string[]): Promise<void> {
     // 把 readline 回显的纯文本换成满宽反白色块；斜杠命令保持轻量，不画块
     if (!line.startsWith('/')) {
       process.stdout.write(clearLine())
-      console.log(box('你', [line]))
+      console.log(box('你', [line], replyWidth()))
       console.log('')
     }
 
@@ -407,7 +410,7 @@ export async function main(argv: readonly string[]): Promise<void> {
 
       if (command === '/history') {
         if (argument === undefined) {
-          console.log(box('历史对话', [formatHistoryList(turns)]))
+          console.log(box('历史对话', [formatHistoryList(turns)], replyWidth()))
           continue
         }
         const index = Number(argument)
@@ -416,7 +419,7 @@ export async function main(argv: readonly string[]): Promise<void> {
           console.log(failureMark(`没有第 ${argument} 轮对话`))
           continue
         }
-        console.log(box('对话', [formatTurnRecord(turn, index)]))
+        console.log(box('对话', [formatTurnRecord(turn, index)], replyWidth()))
         continue
       }
 
@@ -427,7 +430,7 @@ export async function main(argv: readonly string[]): Promise<void> {
         }
         if (argument === 'all') {
           turns.forEach((turn, index) => {
-            console.log(box(`第 ${index + 1} 轮 · 工具轨迹`, formatTraceBody(turn.trace)))
+            console.log(box(`第 ${index + 1} 轮 · 工具轨迹`, formatTraceBody(turn.trace), replyWidth()))
             console.log('')
           })
           continue
@@ -438,7 +441,7 @@ export async function main(argv: readonly string[]): Promise<void> {
           console.log(failureMark(`没有第 ${argument} 轮对话`))
           continue
         }
-        console.log(box(`第 ${index} 轮 · 工具轨迹`, formatTraceBody(turn.trace)))
+        console.log(box(`第 ${index} 轮 · 工具轨迹`, formatTraceBody(turn.trace), replyWidth()))
         continue
       }
 

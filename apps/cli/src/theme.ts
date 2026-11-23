@@ -25,8 +25,9 @@ export const bold = paint('1')
 export const reverse = paint('7')
 
 let cachedWidth: number | undefined
+let cachedReplyWidth: number | undefined
 
-/** 内容宽度：启动时测量一次并固定。 */
+/** 横幅宽度：启动时测量一次并固定。 */
 export function frameWidth(): number {
   if (cachedWidth === undefined) {
     // columns 在部分终端（script、某些 SSH 客户端）会报 0，必须用 || 兜底
@@ -34,6 +35,15 @@ export function frameWidth(): number {
     cachedWidth = Math.max(24, Math.min(columns - 2, 72))
   }
   return cachedWidth
+}
+
+/** 对话区宽度：比横幅宽，长回答与表格有更多空间。 */
+export function replyWidth(): number {
+  if (cachedReplyWidth === undefined) {
+    const columns = process.stdout.columns || 80
+    cachedReplyWidth = Math.max(40, Math.min(columns - 2, 110))
+  }
+  return cachedReplyWidth
 }
 
 /** 单个码点的显示宽度：CJK 与全角标点占两列。 */
@@ -144,7 +154,9 @@ export function stripAnsi(text: string): string {
   return text.replace(ANSI, '')
 }
 
-/** 按显示宽度换行；优先在空格处断开，避免英文单词被拦腰截断。 */
+const ANSI_TOKEN = /\u001b\[[0-9;]*m|./gu
+
+/** 按显示宽度换行；ANSI 转义按零宽处理，优先在空格处断开。 */
 export function wrapText(text: string, width: number): string[] {
   const lines: string[] = []
   for (const paragraph of text.split('\n')) {
@@ -155,26 +167,34 @@ export function wrapText(text: string, width: number): string[] {
 
     let current = ''
     let used = 0
-    let lastSpace = -1
-    for (const char of paragraph) {
-      const size = charWidth(char.codePointAt(0) ?? 0)
+    let breakAt = -1
+    let active = ''
+    const flush = (line: string): string => active.length > 0 ? `${line}\u001b[0m` : line
+
+    for (const token of paragraph.match(ANSI_TOKEN) ?? []) {
+      if (token.startsWith('\u001b[')) {
+        active = token === '\u001b[0m' ? '' : `${active}${token}`
+        current += token
+        continue
+      }
+      const size = charWidth(token.codePointAt(0) ?? 0)
       if (used + size > width) {
-        if (lastSpace > 0) {
-          lines.push(current.slice(0, lastSpace))
-          current = current.slice(lastSpace + 1)
-          used = displayWidth(current)
+        if (breakAt > 0) {
+          lines.push(flush(current.slice(0, breakAt).trimEnd()))
+          current = `${active}${current.slice(breakAt)}`
+          used = displayWidth(stripAnsi(current))
         } else {
-          lines.push(current)
-          current = ''
+          lines.push(flush(current))
+          current = active
           used = 0
         }
-        lastSpace = -1
+        breakAt = -1
       }
-      current += char
+      current += token
       used += size
-      if (char === ' ') lastSpace = current.length - 1
+      if (token === ' ') breakAt = current.length
     }
-    lines.push(current)
+    lines.push(flush(current))
   }
   return lines
 }
@@ -190,9 +210,9 @@ function padVisible(text: string, width: number): string {
  * 静态输出边框。只包内容，不包输入行，因此不需要光标定位。
  * @param title - 左上角标题。
  * @param lines - 正文行；过长时按显示宽度自动换行。
+ * @param width - 边框总宽度，默认横幅宽度。
  */
-export function box(title: string, lines: readonly string[]): string {
-  const width = frameWidth()
+export function box(title: string, lines: readonly string[], width = frameWidth()): string {
   const inner = width - 4
   const label = ` ${title} `
   const fill = Math.max(0, width - 3 - displayWidth(stripAnsi(label)))

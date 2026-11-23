@@ -113,15 +113,17 @@ export function renderBanner(status: string): string {
 
 /** 输入区顶部边框。 */
 export function inputOpen(): string {
-  const label = ' 你 '
-  const width = replyWidth()
-  const fill = Math.max(0, width - displayWidth(label) - 1)
-  return `${faint('─')}${faint(label)}${faint('─'.repeat(fill))}`
+  return teal('─'.repeat(replyWidth()))
 }
 
 /** 输入区底部边框。 */
 export function inputClose(): string {
-  return faint('─'.repeat(replyWidth()))
+  return teal('─'.repeat(replyWidth()))
+}
+
+/** 终端是否支持光标控制；输入区要预留一行给 readline。 */
+export function interactiveFrame(): boolean {
+  return Boolean(process.stdout.isTTY)
 }
 
 /** 输入提示符：一个反显的小方块，表示「在这里输入」。 */

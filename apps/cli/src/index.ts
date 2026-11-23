@@ -25,6 +25,7 @@ import {
   hint,
   inputClose,
   inputOpen,
+  interactiveFrame,
   promptMark,
   renderBanner,
   replyWidth,
@@ -373,14 +374,38 @@ export async function main(argv: readonly string[]): Promise<void> {
     }
   }
   for (;;) {
-    // 顶部与底部边框包住 readline 的输入行；提交后再画底边。
     process.stdout.write(`${inputOpen()}\n`)
+    const bottom = inputClose()
+    let answered = false
+    rl.once('line', () => {
+      answered = true
+    })
+
+    // readline 重绘时会清除光标下方内容，所以底边要随按键补画。
+    // 用 DECSC/DECRC 保存光标，画完底边再回到输入位置。
+    const paintBottom = (_text: string, key: { name?: string }): void => {
+      if (answered || key.name === 'return') return
+      process.stdout.write(`\u001b7\u001b[1B\r\u001b[2K${bottom}\u001b8`)
+    }
+
+    const question = rl.question(promptMark()).catch(() => null)
+    if (interactiveFrame()) {
+      process.stdout.write(`\u001b7\n${bottom}\u001b8`)
+      process.stdin.on('keypress', paintBottom)
+    }
+
     // question 在 stdin 已经关闭时不会返回；与 close 事件竞争，读完了就退出
     const input = await Promise.race([
-      rl.question(promptMark()).catch(() => null),
+      question,
       new Promise<null>((resolve) => rl.once('close', () => resolve(null))),
     ])
-    console.log(inputClose())
+
+    if (interactiveFrame()) {
+      process.stdin.off('keypress', paintBottom)
+      process.stdout.write('\n')
+    } else {
+      console.log(bottom)
+    }
     if (input === null) break
     const line = input.trim()
 

@@ -1,0 +1,17 @@
+# minimal：只保留内核、模型与文件读写。
+# 抓取、抽取、采集与计划相关插件全部关掉，用于离线调试 agent 循环本身。
+
+- id: tool-web
+  disabled: true
+
+- id: tool-html
+  disabled: true
+
+- id: tool-paginate
+  disabled: true
+
+- id: crawl-planner
+  disabled: true
+
+- id: event-bridge
+  disabled: true

@@ -60,6 +60,8 @@ export interface PluginRow {
   readonly id: string
   readonly name: string
   readonly config?: Record<string, unknown>
+  /** 覆盖层用它关掉某一行；组合完成后被过滤掉。 */
+  readonly disabled?: boolean
 }
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -81,11 +83,13 @@ function parseScalar(raw: string): unknown {
 /** 解析 `- id/name/config` 形式的行；只认这三种键，其余忽略。 */
 export function parseRows(source: string): PluginRow[] {
   const rows: PluginRow[] = []
-  let current: { id?: string; name?: string; config?: Record<string, unknown> } | null = null
+  let current:
+    | { id?: string; name?: string; config?: Record<string, unknown>; disabled?: boolean }
+    | null = null
   let inConfig = false
 
   const flush = (): void => {
-    if (current?.id && current.name) rows.push(current as PluginRow)
+    if (current?.id && (current.name || current.disabled)) rows.push(current as PluginRow)
     current = null
     inConfig = false
   }
@@ -109,6 +113,11 @@ export function parseRows(source: string): PluginRow[] {
     if (text === 'config:') {
       current.config = {}
       inConfig = true
+      continue
+    }
+    if (text === 'disabled: true') {
+      current.disabled = true
+      inConfig = false
       continue
     }
     if (inConfig && current.config && text.includes(':')) {
@@ -169,22 +178,28 @@ export function parseArgs(argv: readonly string[]): CliOptions {
 }
 
 /** 按 bundle → profile → 用户 patch 的顺序叠加组合行。 */
+/**
+ * 叠加顺序：`cordis.yml` → `presets/<名字>.yml` → 各 `--patch`。
+ *
+ * preset 是一组覆盖行，可以改配置，也可以用 `disabled: true` 关掉某一行。
+ * 组合完成后统一过滤掉被关掉的行，因此 preset 与 patch 都只是声明，不是分支。
+ */
 export async function compose(profile: string, patches: readonly string[]): Promise<PluginRow[]> {
-  const bundlePath = resolve(PROJECT_ROOT, 'packages/bundle/base/cordis.patch.yml')
-  const profilePath = resolve(PROJECT_ROOT, 'cordis.yml')
+  let rows = parseRows(await readFile(resolve(PROJECT_ROOT, 'cordis.yml'), 'utf8'))
 
-  let rows: PluginRow[] = []
-  if (existsSync(bundlePath)) {
-    rows = mergeRows(rows, parseRows(await readFile(bundlePath, 'utf8')))
+  if (profile !== 'base') {
+    const presetPath = resolve(PROJECT_ROOT, 'presets', `${profile}.yml`)
+    if (!existsSync(presetPath)) {
+      throw new Error(`未知 preset：${profile}（找不到 presets/${profile}.yml）`)
+    }
+    rows = mergeRows(rows, parseRows(await readFile(presetPath, 'utf8')))
   }
-  if (existsSync(profilePath)) {
-    rows = mergeRows(rows, parseRows(await readFile(profilePath, 'utf8')))
-  }
+
   for (const patch of patches) {
     rows = mergeRows(rows, parseRows(await readFile(resolve(PROJECT_ROOT, patch), 'utf8')))
   }
-  void profile
-  return rows
+
+  return rows.filter((row) => !row.disabled)
 }
 
 /** 打印用法。 */

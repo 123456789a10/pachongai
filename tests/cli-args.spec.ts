@@ -55,3 +55,10 @@ test('--message 直接指定内容', () => {
   assert.equal(parseArgs(['--message', '直接说']).message, '直接说')
   assert.equal(parseArgs(['--message=直接说']).message, '直接说')
 })
+
+test("--trace 在非交互模式下开启轨迹输出", () => {
+  const options = parseArgs(["prompt", "做事", "--trace"])
+  assert.equal(options.trace, true)
+  assert.equal(options.command, "prompt")
+  assert.equal(parseArgs([]).trace, false)
+})

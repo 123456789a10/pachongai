@@ -51,6 +51,8 @@ export interface CliOptions {
   readonly patches: readonly string[]
   readonly dumpConfig: boolean
   readonly help: boolean
+  /** 非交互模式下打印工具轨迹。 */
+  readonly trace: boolean
   /** prompt 待执行的任务，或 chat 的首轮消息。 */
   readonly message?: string
 }
@@ -142,6 +144,7 @@ export function parseArgs(argv: readonly string[]): CliOptions {
   const patches: string[] = []
   let dumpConfig = false
   let help = false
+  let trace = false
   let message: string | undefined
   const positional: string[] = []
 
@@ -149,6 +152,7 @@ export function parseArgs(argv: readonly string[]): CliOptions {
     const arg = argv[i]!
     if (arg === '--dump-config') dumpConfig = true
     else if (arg === '--help' || arg === '-h') help = true
+    else if (arg === '--trace') trace = true
     else if (arg === '--profile') profile = argv[++i] ?? profile
     else if (arg.startsWith('--profile=')) profile = arg.slice('--profile='.length)
     else if (arg === '--patch') {
@@ -174,7 +178,7 @@ export function parseArgs(argv: readonly string[]): CliOptions {
     message ??= positional.join(' ')
   }
 
-  return { command, profile, patches, dumpConfig, help, message }
+  return { command, profile, patches, dumpConfig, help, trace, message }
 }
 
 /** 按 bundle → profile → 用户 patch 的顺序叠加组合行。 */
@@ -210,6 +214,7 @@ export function printUsage(): void {
   dsh                        进入交互式聊天
   dsh prompt "任务描述"       单次执行，打印结果后退出
   dsh --dump-config          打印合并后的插件装配
+  dsh prompt --trace "任务"   单次执行并打印工具轨迹
   dsh --help                 显示本帮助
 
 选项：
@@ -361,7 +366,15 @@ export async function main(argv: readonly string[]): Promise<void> {
   // 单次执行：跑完即退，供脚本与 CI 使用
   if (options.command === 'prompt') {
     try {
-      const { answer } = await reply(message ?? '')
+      const { answer, trace } = await reply(message ?? '')
+      if (options.trace) {
+        for (const tool of trace.tools) {
+          const status = tool.isError ? '失败' : '成功'
+          const cost = tool.durationMs === undefined ? '-' : `${(tool.durationMs / 1000).toFixed(1)}s`
+          console.log(`[工具] ${tool.name} · ${status} · ${cost} · ${JSON.stringify(tool.args)}`)
+        }
+        console.log('')
+      }
       console.log(answer)
     } catch (error) {
       console.log(`[失败] ${(error as Error).message}`)

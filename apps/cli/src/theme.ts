@@ -248,7 +248,7 @@ export function box(title: string, lines: readonly string[], width = frameWidth(
   const top = `${faint('╭─')}${bold(label)}${faint('─'.repeat(fill))}${faint('╮')}`
 
   const body = lines.flatMap((line) =>
-    wrapText(line, inner).map((part) => `${faint('│')} ${padVisible(part, inner)} ${faint('│')}`),
+    wrapText(line, inner).map((part) => `${faint('│')} ${padVisible(truncateWidth(part, inner), inner)} ${faint('│')}`),
   )
   const bottom = faint(`╰${'─'.repeat(Math.max(0, width - 2))}╯`)
   return [top, ...body, bottom].join('\n')

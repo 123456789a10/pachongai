@@ -375,7 +375,9 @@ export async function main(argv: readonly string[]): Promise<void> {
         }
         console.log('')
       }
-      console.log(answer)
+      // 管道里保持原样，便于脚本消费；终端里走与交互模式相同的渲染
+      if (process.stdout.isTTY) showReply(answer, trace)
+      else console.log(answer)
     } catch (error) {
       console.log(`[失败] ${(error as Error).message}`)
       process.exitCode = 1

@@ -1,6 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { box, displayWidth, frameWidth, replyWidth, stripAnsi, wrapText } from '../apps/cli/src/theme.ts'
+import {
+  box,
+  displayWidth,
+  frameWidth,
+  inputClose,
+  inputOpen,
+  replyWidth,
+  stripAnsi,
+  wrapText,
+} from '../apps/cli/src/theme.ts'
 
 test('显示宽度按 CJK 计算', () => {
   assert.equal(displayWidth('abc'), 3)
@@ -21,6 +30,11 @@ test('wrapText 忽略 ANSI 转义宽度，并在换行处补 reset', () => {
 
 test('对话区比横幅宽', () => {
   assert.ok(replyWidth() > frameWidth())
+})
+
+test('输入区上下边框与对话区同宽', () => {
+  assert.equal(displayWidth(stripAnsi(inputOpen())), replyWidth())
+  assert.equal(displayWidth(stripAnsi(inputClose())), replyWidth())
 })
 
 test('box 的每一行可见宽度一致', () => {

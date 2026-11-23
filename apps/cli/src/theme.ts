@@ -102,14 +102,26 @@ export function rule(): string {
 export function renderBanner(status: string): string {
   return [
     '',
-    box('dsh 0.1', [
-      '插件式采集 agent',
-      status,
-      '/help 命令 · /model 切换 · /history 历史',
-      '/trace 工具轨迹 · Ctrl+C 取消 · 文件可拖入',
-    ]),
+    `  ${teal('▌')} ${bold('dsh')} ${faint('0.1')}   ${dim('插件式采集 agent')}`,
+    `  ${faint('─'.repeat(Math.max(0, replyWidth() - 2)))}`,
+    `  ${dim(status)}`,
+    `  ${faint('/help 命令 · /model 切换 · /history 历史')}`,
+    `  ${faint('/trace 轨迹 · Ctrl+C 取消 · 文件可拖入')}`,
     '',
   ].join('\n')
+}
+
+/** 输入区顶部边框。 */
+export function inputOpen(): string {
+  const label = ' 你 '
+  const width = replyWidth()
+  const fill = Math.max(0, width - displayWidth(label) - 1)
+  return `${faint('─')}${faint(label)}${faint('─'.repeat(fill))}`
+}
+
+/** 输入区底部边框。 */
+export function inputClose(): string {
+  return faint('─'.repeat(replyWidth()))
 }
 
 /** 输入提示符：一个反显的小方块，表示「在这里输入」。 */

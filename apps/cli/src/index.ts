@@ -21,9 +21,10 @@ import { loadEnv } from './env.js'
 import {
   attachmentNote,
   box,
-  clearLine,
   failureMark,
   hint,
+  inputClose,
+  inputOpen,
   promptMark,
   renderBanner,
   replyWidth,
@@ -359,7 +360,7 @@ export async function main(argv: readonly string[]): Promise<void> {
     completer: (line: string) => completePath(line, process.cwd()),
   })
   const provider = ctx.llm.defaultProvider
-  console.log(renderBanner(`${provider} · 就绪 · 会话 ${session.id.slice(0, 8)}`))
+  console.log(renderBanner(`会话 ${session.id.slice(0, 8)} · ${provider} · 就绪`))
   liveTrace = true
 
   // 交互模式下带了首轮消息：先答一条，再进循环
@@ -372,23 +373,19 @@ export async function main(argv: readonly string[]): Promise<void> {
     }
   }
   for (;;) {
+    // 顶部与底部边框包住 readline 的输入行；提交后再画底边。
+    process.stdout.write(`${inputOpen()}\n`)
     // question 在 stdin 已经关闭时不会返回；与 close 事件竞争，读完了就退出
     const input = await Promise.race([
       rl.question(promptMark()).catch(() => null),
       new Promise<null>((resolve) => rl.once('close', () => resolve(null))),
     ])
+    console.log(inputClose())
     if (input === null) break
     const line = input.trim()
 
     if (!line) continue
     if (line === 'exit' || line === 'quit' || line === '/exit' || line === '/quit') break
-
-    // 把 readline 回显的纯文本换成满宽反白色块；斜杠命令保持轻量，不画块
-    if (!line.startsWith('/')) {
-      process.stdout.write(clearLine())
-      console.log(box('你', [line], replyWidth()))
-      console.log('')
-    }
 
     if (line.startsWith('/')) {
       const [command, argument] = line.split(/\s+/)

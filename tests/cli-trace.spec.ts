@@ -9,8 +9,10 @@ import {
   formatHistoryList,
   formatToolEnd,
   formatToolStart,
+  formatTraceClose,
   formatTraceDetails,
   formatTurnRecord,
+  historyItem,
   traceSummary,
 } from '../apps/cli/src/trace.ts'
 
@@ -55,6 +57,9 @@ test('历史列表与展开记录', () => {
   assert.match(formatHistoryList([turn]), /1\. 抓一下新闻/)
   assert.match(formatTurnRecord(turn, 1), /第 1 轮/)
   assert.match(formatTurnRecord(turn, 1), /已抓取 3 条/)
+  assert.match(formatTraceClose(trace), /Shift\+Tab 展开/)
+  assert.ok(!stripAnsi(formatTraceClose(trace)).includes('/trace'))
+  assert.deepEqual(historyItem(turn, 0), { label: '1. 抓一下新闻', note: traceSummary(trace) })
 })
 
 test('实时工具行不超过对话区宽度', () => {

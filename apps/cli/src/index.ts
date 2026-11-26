@@ -49,10 +49,12 @@ import {
   formatTraceClose,
   formatTraceOpen,
   formatTurnRecord,
+  historyItem,
   traceSummary,
   type TurnRecord,
   type TurnTrace,
 } from './trace.js'
+import { selectMenu, type SelectItem } from './select.js'
 
 export interface CliOptions {
   /** `chat` 进交互，`prompt` 单次执行后退出。 */
@@ -239,8 +241,9 @@ export function printUsage(): void {
   --patch <文件>              追加一个覆盖层，可重复
 
 交互模式：
-  /help 命令 · /model 切换 · /history 历史 · /trace 工具轨迹
-  文件可直接拖入终端，或用 @ 补全路径；Ctrl-C 取消当前任务。`)
+  /model、/history 用方向键选择，Enter 确认
+  Shift+Tab 展开最近一轮工具轨迹；Ctrl-C 取消当前任务。
+  文件可直接拖入终端，或用 @ 补全路径。`)
 }
 
 /** 常见模型 id。方舟的 id 带日期后缀，会随版本迭代，用 `/model` 选比记 id 可靠。 */
@@ -409,11 +412,52 @@ export async function main(argv: readonly string[]): Promise<void> {
     return
   }
 
-  const rl = createInterface({
-    input: process.stdin,
-    output: process.stdout,
-    completer: (line: string) => completePath(line, process.cwd()),
-  })
+  const createPrompt = () =>
+    createInterface({
+      input: process.stdin,
+      output: process.stdout,
+      completer: (line: string) => completePath(line, process.cwd()),
+      // 单独按 Esc 时不必等默认的 500ms，菜单可以立刻取消
+      escapeCodeTimeout: 50,
+    })
+  let rl = createPrompt()
+
+  const menuCapable = (): boolean => Boolean(process.stdin.isTTY && process.stdout.isTTY)
+
+  // 菜单要独占 stdin：先关掉 readline，结束后再重建，避免按键被两处消费。
+  const choose = async <T>(options: {
+    title: string
+    items: readonly SelectItem<T>[]
+    initialIndex?: number
+  }): Promise<T | undefined> => {
+    if (!menuCapable()) return undefined
+    rl.close()
+    try {
+      return await selectMenu(options)
+    } finally {
+      rl = createPrompt()
+    }
+  }
+
+  const switchModel = async (
+    chosen: { provider: string; model: string },
+    providers: readonly string[],
+  ): Promise<void> => {
+    if (!providers.includes(chosen.provider)) {
+      console.log(failureMark(`没有 provider ${chosen.provider}，可用：${providers.join('、')}`))
+      return
+    }
+    const current = ctx.agents.findBySession(session.id)
+    if (current) current.setModel(chosen.provider, chosen.model)
+    else await ctx.agents.create({ sessionId: session.id, provider: chosen.provider, model: chosen.model })
+
+    if (ctx.llm.isAvailable(chosen.provider)) {
+      console.log(hint(`已切换到 ${chosen.provider} / ${chosen.model}`))
+    } else {
+      console.log(hint(`已切换到 ${chosen.provider} / ${chosen.model}，但该 provider 缺少凭据，调用会失败`))
+    }
+  }
+
   const provider = ctx.llm.defaultProvider
   const configured = rows.find((row) => row.id === 'agent-loop')?.config?.['defaultModel']
   console.log(
@@ -445,20 +489,62 @@ export async function main(argv: readonly string[]): Promise<void> {
       answered = true
     })
 
-    // 底边画在输入行下一行：先清掉旧底边，画完再退回输入行。
-    // \n 在贴边时会自动滚屏，因此不保存光标，靠相对位移回位。
+    // 底边画在最后一行输入下面：先移到末行，清掉旧底边，画完再回到原光标。
+    // \n 贴边时会滚屏，因此只用相对位移回位，不保存绝对坐标。
     const paintBottom = (): void => {
-      const { cols } = rl.getCursorPos()
-      process.stdout.write('\u001b[1B\r\u001b[2K\u001b[J')
+      const { cols, rows } = rl.getCursorPos()
+      const columns = Math.max(1, process.stdout.columns || replyWidth())
+      const totalRows = Math.max(1, Math.ceil((visibleWidth(promptMark()) + displayWidth(rl.line)) / columns))
+      // 从光标所在输入行移到末行下方；至少下一行，避免把底边画在输入行上
+      const down = Math.max(1, totalRows - rows)
+      process.stdout.write(`\u001b[${down}B\r\u001b[2K\u001b[J`)
       process.stdout.write(`${inputClose()}\n`)
-      process.stdout.write('\u001b[2A\r')
+      // 画完底边并换行后，相对上移 down + 1 行正好回到原光标
+      process.stdout.write(`\u001b[${down + 1}A\r`)
       if (cols > 0) process.stdout.write(`\u001b[${cols}C`)
     }
 
-    const onKey = (_text: string, key: { name?: string }): void => {
-      if (answered || key.name === 'return') return
-      // 输入换行后底边会盖住正文，先让位；回到一行时再补回来
-      if (rl.getCursorPos().rows > 0) return
+    // 把一段内容插到输入区上方，再把输入区画回来；用于 Shift+Tab 展开轨迹。
+    const printAboveInput = (text: string): void => {
+      const columns = Math.max(1, process.stdout.columns || replyWidth())
+      const topRows = Math.max(1, Math.ceil(topWidth / columns))
+      const { rows } = rl.getCursorPos()
+      process.stdout.write(`\u001b[${topRows + rows}A\r\u001b[J`)
+      console.log(text)
+      process.stdout.write(`${inputOpen()}\r\n\n\u001b[1A\r`)
+      topWidth = inputWidth()
+      rl.prompt(true)
+      paintBottom()
+    }
+
+    const expandLatestTrace = (): void => {
+      if (turns.length === 0) {
+        printAboveInput(hint('还没有可展开的工具轨迹。'))
+        return
+      }
+      const index = turns.length
+      const turn = turns[index - 1]!
+      if (turn.trace.tools.length === 0) {
+        printAboveInput(hint('最近一轮没有调用工具。'))
+        return
+      }
+      printAboveInput(
+        box(
+          `${bold(`第 ${index} 轮`)} ${faint('工具轨迹')}`,
+          formatTraceBody(turn.trace),
+          replyWidth(),
+          traceSummary(turn.trace),
+        ),
+      )
+    }
+
+    const onKey = (_text: string, key: { name?: string; shift?: boolean }): void => {
+      if (answered) return
+      if (key.shift && key.name === 'tab') {
+        expandLatestTrace()
+        return
+      }
+      if (key.name === 'return' || key.name === 'enter') return
       paintBottom()
     }
 
@@ -466,14 +552,13 @@ export async function main(argv: readonly string[]): Promise<void> {
     const redraw = (): void => {
       if (answered) return
       const columns = Math.max(1, process.stdout.columns || replyWidth())
-      const promptWidth = visibleWidth(promptMark())
-      const rows = Math.max(1, Math.ceil((promptWidth + displayWidth(rl.line)) / columns))
       const topRows = Math.max(1, Math.ceil(topWidth / columns))
-      process.stdout.write(`\u001b[${topRows + rows - 1}A\r\u001b[J`)
+      const { rows } = rl.getCursorPos()
+      process.stdout.write(`\u001b[${topRows + rows}A\r\u001b[J`)
       process.stdout.write(`${inputOpen()}\r\n\n\u001b[1A\r`)
       topWidth = inputWidth()
       rl.prompt(true)
-      if (rl.getCursorPos().rows === 0) paintBottom()
+      paintBottom()
     }
 
     const question = rl.question(promptMark()).catch(() => null)
@@ -499,7 +584,7 @@ export async function main(argv: readonly string[]): Promise<void> {
       break
     }
 
-    // 回车后收掉输入框，历史里只留一行 `› 任务`，不把带边框的输入框顶到上方
+    // 提交后保留输入框：回车后光标停在底边框，向下让出两行给回复
     process.stdout.write(interactiveFrame() ? inputCollapse(input) : `${inputClose()}\n`)
     const line = input.trim()
 
@@ -517,12 +602,12 @@ export async function main(argv: readonly string[]): Promise<void> {
           box(
             bold('命令'),
             [
-              `${blue('/model')} [编号]      列出模型，或按编号切换`,
-              `${blue('/history')} [轮次]    列出历史对话，或展开某一轮`,
-              `${blue('/trace')} [轮次|all]  展开工具轨迹`,
-              `${blue('/exit')}             退出`,
+              `${blue('/model')}              方向键选择模型，Enter 切换`,
+              `${blue('/history')}            方向键选择历史对话，Enter 展开`,
+              `${faint('Shift+Tab')}          展开最近一轮工具轨迹`,
+              `${blue('/exit')}               退出`,
               '',
-              faint('其余输入直接作为任务；Ctrl+C 取消当前任务。'),
+              faint('/model <编号> 与 /model <provider> <model> 仍可直接指定；Ctrl+C 取消当前任务。'),
             ],
             replyWidth(),
             'dsh 0.1',
@@ -532,7 +617,22 @@ export async function main(argv: readonly string[]): Promise<void> {
       }
 
       if (command === '/history') {
+        if (turns.length === 0) {
+          console.log(hint('还没有对话历史。'))
+          continue
+        }
         if (argument === undefined) {
+          if (menuCapable()) {
+            const items: SelectItem<number>[] = turns.map((turn, index) => {
+              const item = historyItem(turn, index)
+              return { label: item.label, value: index, note: item.note }
+            })
+            const picked = await choose({ title: '历史对话', items, initialIndex: turns.length - 1 })
+            if (picked === undefined) continue
+            const index = picked + 1
+            console.log(box(bold(`第 ${index} 轮`), [formatTurnRecord(turns[picked]!, index)], replyWidth()))
+            continue
+          }
           console.log(box(bold('历史对话'), [formatHistoryList(turns)], replyWidth()))
           continue
         }
@@ -573,35 +673,47 @@ export async function main(argv: readonly string[]): Promise<void> {
       }
 
       if (command === '/model') {
+        const parts = line.trim().split(/\s+/)
         const chosen = parseModelSelection(line, entries)
-        if (!chosen) {
-          const lines = entries.map((entry, index) => {
+        if (chosen) {
+          await switchModel(chosen, providers)
+          continue
+        }
+        if (parts.length > 1) {
+          console.log(failureMark(`没有匹配的模型：${parts.slice(1).join(' ')}`))
+          continue
+        }
+        if (entries.length === 0) {
+          console.log(hint('没有可用的模型清单。'))
+          continue
+        }
+
+        if (menuCapable()) {
+          const items: SelectItem<{ provider: string; model: string }>[] = entries.map((entry) => {
             const isCurrent = current?.provider === entry.provider && current.model === entry.model
-            const usable = ctx.llm.isAvailable(entry.provider)
-            const marks = [isCurrent ? teal('当前') : '', usable ? '' : red('缺凭据')]
+            const marks = [isCurrent ? '当前' : '', ctx.llm.isAvailable(entry.provider) ? '' : '缺凭据']
               .filter(Boolean)
               .join('  ')
-            return `${index + 1}. ${entry.provider} / ${entry.model}${marks ? `   ${marks}` : ''}`
+            return { label: `${entry.provider} / ${entry.model}`, value: entry, note: marks }
           })
-          console.log(box(bold('模型'), lines, replyWidth(), `${providers.length} 个 provider`))
-          console.log(hint('用 /model <编号> 切换，也可 /model <provider> <model> 直接指定'))
-          continue
-        }
-
-        if (!providers.includes(chosen.provider)) {
-          console.log(failureMark(`没有 provider ${chosen.provider}，可用：${providers.join('、')}`))
-          continue
-        }
-        if (current) current.setModel(chosen.provider, chosen.model)
-        else await ctx.agents.create({ sessionId: session.id, provider: chosen.provider, model: chosen.model })
-
-        if (ctx.llm.isAvailable(chosen.provider)) {
-          console.log(hint(`已切换到 ${chosen.provider} / ${chosen.model}`))
-        } else {
-          console.log(
-            hint(`已切换到 ${chosen.provider} / ${chosen.model}，但该 provider 缺少凭据，调用会失败`),
+          const initialIndex = entries.findIndex(
+            (entry) => entry.provider === current?.provider && entry.model === current?.model,
           )
+          const picked = await choose({ title: '模型', items, initialIndex })
+          if (picked) await switchModel(picked, providers)
+          continue
         }
+
+        const lines = entries.map((entry, index) => {
+          const isCurrent = current?.provider === entry.provider && current.model === entry.model
+          const usable = ctx.llm.isAvailable(entry.provider)
+          const marks = [isCurrent ? teal('当前') : '', usable ? '' : red('缺凭据')]
+            .filter(Boolean)
+            .join('  ')
+          return `${index + 1}. ${entry.provider} / ${entry.model}${marks ? `   ${marks}` : ''}`
+        })
+        console.log(box(bold('模型'), lines, replyWidth(), `${providers.length} 个 provider`))
+        console.log(hint('非交互环境：用 /model <编号> 或 /model <provider> <model> 切换'))
         continue
       }
 

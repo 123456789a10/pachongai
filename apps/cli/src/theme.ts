@@ -153,7 +153,7 @@ export function renderBanner(info: BannerInfo): string {
     boxLine(row('目录', truncateWidth(info.cwd, Math.max(8, width - 12))), width),
     boxLine('', width),
     boxLine(
-      `${blue('/help')} 命令   ${blue('/model')} 切换   ${blue('/history')} 历史   ${blue('/trace')} 轨迹`,
+      `${blue('/help')} 命令   ${blue('/model')} 切换   ${blue('/history')} 历史   ${faint('Shift+Tab')} 轨迹`,
       width,
     ),
     boxLine(faint('Ctrl+C 取消 · 文件可直接拖入 · @ 补全路径'), width),
@@ -172,15 +172,14 @@ export function inputClose(): string {
 }
 
 /**
- * 提交后收掉输入框：从底边向上越过输入行和顶边，清掉整块，再重排成一行普通消息。
- * 这样历史里只留下 `› 任务`，不会把带边框的输入框顶到屏幕上方。
+ * 提交后保留输入框：回车后光标停在底边框，向下让出两行给回复。
+ * 空输入没有内容可留，直接清掉整块。
  */
 export function inputCollapse(text: string): string {
-  const line = text.trim()
-  const rows = Math.max(1, Math.ceil((visibleWidth(promptMark()) + displayWidth(line)) / inputWidth()))
-  // 回车后光标停在底边框那一行，多上移一行正好到顶边
-  const clear = `\r\u001b[${rows + 1}A\r\u001b[J`
-  return line ? `${clear}${promptMark()}${line}\n\n` : clear
+  if (text.trim()) return '\n\n'
+  // 空白输入也要按真实行数回退，避免长串空格只清掉一行
+  const rows = Math.max(1, Math.ceil((visibleWidth(promptMark()) + displayWidth(text)) / inputWidth()))
+  return `\r\u001b[${rows + 1}A\r\u001b[J`
 }
 
 /** 终端是否支持光标控制；输入区要预留一行给 readline。 */

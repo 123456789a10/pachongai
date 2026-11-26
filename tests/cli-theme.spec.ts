@@ -53,25 +53,21 @@ test('版心与输入区宽度随终端列数变化', () => {
   }
 })
 
-test('提交后输入框折叠成一行普通消息', () => {
+test('提交后保留输入框，空输入清掉整块', () => {
+  assert.equal(inputCollapse('你好'), '\n\n')
+  assert.equal(inputCollapse('中'.repeat(80)), '\n\n')
+  assert.equal(inputCollapse('   '), '\r\u001b[2A\r\u001b[J')
+})
+
+test('长串空白输入按真实行数清屏', () => {
   const columns = process.stdout.columns
   try {
-    Object.defineProperty(process.stdout, 'columns', { value: 60, configurable: true })
-
-    const short = inputCollapse('你好')
-    assert.ok(short.startsWith('\r\u001b[2A\r\u001b[J'))
-    assert.equal(stripAnsi(short).split('\u001b[J')[1], '› 你好\n\n')
-
-    // 提示符占 2 列，30 个汉字占 60 列，超过 60 列后输入占两行，需上移三行
-    const wrapped = inputCollapse('中'.repeat(30))
-    assert.ok(wrapped.startsWith('\r\u001b[3A\r\u001b[J'))
+    Object.defineProperty(process.stdout, 'columns', { value: 20, configurable: true })
+    // 提示符 2 列 + 40 个空格 = 42 列，占 3 行；回退行数还要加上底边本身
+    assert.equal(inputCollapse(' '.repeat(40)), '\r\u001b[4A\r\u001b[J')
   } finally {
     Object.defineProperty(process.stdout, 'columns', { value: columns, configurable: true })
   }
-})
-
-test('空输入只清掉输入框', () => {
-  assert.equal(inputCollapse('   '), '\r\u001b[2A\r\u001b[J')
 })
 
 test('truncateWidth 不把 ANSI 转义算进宽度', () => {

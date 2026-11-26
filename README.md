@@ -40,8 +40,8 @@ echo 'ANTHROPIC_RELAY_BASE_URL=http://8.148.145.113:3000' >> .env
 echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 ```
 
-对话模型默认走 `llm-anthropic`，`baseUrlEnv` 可指向任意 Anthropic 兼容端点；
-搜索与抓取不读取 `ANTHROPIC_RELAY_*`，仍使用 `DEEPSEEK_*`。
+对话模型默认走 `llm-anthropic`，默认模型 `deepseek-v4.1-flash`，`baseUrlEnv` 可指向任意
+Anthropic 兼容端点；搜索与抓取不读取 `ANTHROPIC_RELAY_*`，仍使用 `DEEPSEEK_*`。
 
 `web_search` 还可选用 Serper 与 Tavily：填写 `SERPER_API_KEY` / `TAVILY_API_KEY`
 后对应后端才参与检索，未填写的保持注册但不参与。
@@ -50,9 +50,9 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 
 | 操作 | 说明 |
 |---|---|
-| `/model` | 列出可选模型并编号，`/model 2` 切换 |
-| `/history` | 列出本会话的对话；`/history 2` 展开第 2 轮 |
-| `/trace` | 展开最近一轮的工具轨迹；`/trace 2` 或 `/trace all` |
+| `/model` | 打开模型菜单，方向键选择，Enter 切换 |
+| `/history` | 打开历史菜单，方向键选择，Enter 展开 |
+| `Shift+Tab` | 在输入区上方展开最近一轮工具轨迹 |
 | `/help` | 命令说明 |
 | 拖入文件 | 终端会把路径粘进来，程序识别为附件 |
 | `@` + Tab | 路径补全 |
@@ -60,7 +60,8 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 
 回答按轻量 Markdown 渲染：标题、强调、列表与代码会去掉原始标记；表格过宽时
 自动转为逐行卡片。横幅、工具轨迹与回复共用一列版心，最多 100 列；输入区上下
-横线铺满终端宽度，缩放终端后新输出会按新列数重排。
+横线铺满终端宽度，提交后保留输入框，回复从框下方开始。`/model` 与 `/history`
+用方向键选择、Esc 取消；缩放终端后新输出会按新列数重排。
 
 ## 目录
 
@@ -183,7 +184,7 @@ dsh --patch my.patch.yml   # 叠加覆盖层，可重复
 
 ## 测试
 
-185 个用例，按文件运行：
+190 个用例，按文件运行：
 
 ```bash
 node --import tsx --test tests/turn.spec.ts        # 内核

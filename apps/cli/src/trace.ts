@@ -126,9 +126,9 @@ export function formatToolEnd(tool: ToolTrace): string {
   return boxLine(`${mark} ${bold(tool.name)}${faint(seconds)}${tail}`)
 }
 
-/** 工具轨迹卡的底边，右下角带折叠摘要。 */
+/** 工具轨迹卡的底边，右下角带折叠摘要与展开入口。 */
 export function formatTraceClose(trace: TurnTrace): string {
-  return boxBottom(`${traceSummary(trace)} · /trace 展开`)
+  return boxBottom(`${traceSummary(trace)} · Shift+Tab 展开`)
 }
 
 /** 折叠摘要：步数、工具数与耗时。 */
@@ -163,12 +163,19 @@ export function formatTraceDetails(trace: TurnTrace, index?: number): string {
   ].join('\n')
 }
 
+/** 历史菜单的一项：左侧是编号与用户输入，右侧是折叠摘要。 */
+export function historyItem(turn: TurnRecord, index: number): { label: string; note: string } {
+  return { label: `${index + 1}. ${firstLine(turn.user, 36)}`, note: traceSummary(turn.trace) }
+}
+
 /** 历史列表：编号、用户输入与折叠摘要。 */
 export function formatHistoryList(turns: readonly TurnRecord[]): string {
   if (turns.length === 0) return '还没有对话历史。'
   return turns
-    .map((turn, index) =>
-      `${index + 1}. ${firstLine(turn.user, 36)}  ${faint(`· ${traceSummary(turn.trace)}`)}`)
+    .map((turn, index) => {
+      const item = historyItem(turn, index)
+      return `${item.label}  ${faint(`· ${item.note}`)}`
+    })
     .join('\n')
 }
 

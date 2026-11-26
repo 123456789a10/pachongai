@@ -1,9 +1,9 @@
 /**
  * 基于本机 Chrome 的渲染抓取后端（注册到 `ctx.web`）。
  *
- * 与 `web-fetch` 的区别：后者只拿服务端返回的 HTML，依赖 JavaScript 的页面
- * 会得到空壳；本 provider 用无头 Chrome 渲染后导出 DOM，因此能拿到懒加载、
- * 分页、标签页内的内容。
+ * 与 `web-fetch-deepseek` 的区别：后者由 DeepSeek 服务端抓取并返回 Markdown，
+ * 依赖 JavaScript 的页面可能拿不到内容；本 provider 用无头 Chrome 渲染后导出 DOM，
+ * 因此能拿到懒加载、分页、标签页内的内容。
  *
  * 只做渲染，不做反爬对抗：不使用代理、不伪造指纹、不处理验证码。遇到人机校验
  * 页面时应原样返回，由上游判定为失败。

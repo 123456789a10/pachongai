@@ -40,7 +40,7 @@
     "@coridis/tool-web": "workspace:*",
     "@coridis/tools": "workspace:*",
     "@coridis/web": "workspace:*",
-    "@coridis/web-fetch": "workspace:*",
+    "@coridis/web-fetch-deepseek": "workspace:*",
     "@coridis/web-render-chrome": "workspace:*",
     "@coridis/web-search": "workspace:*",
     "@deepseek-ai/cordis": "^4.0.5",

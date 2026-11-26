@@ -56,14 +56,14 @@ export function apply(ctx: Context, config: Config): void {
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '抓取一个网页并返回正文。默认用静态抓取；指定 provider=chrome 可渲染 JavaScript 页面。命中 robots.txt 禁止时不会发起请求。',
+            '抓取一个网页并返回正文。默认由 DeepSeek Fetch API 抓取并返回 Markdown；指定 provider=chrome 可用本机 Chrome 渲染 JavaScript 页面。命中 robots.txt 禁止时不会发起请求。',
           parameters: {
             type: 'object',
             properties: {
               url: { type: 'string', description: '完整 URL' },
               provider: {
                 type: 'string',
-                description: '抓取后端：http（静态，快）或 chrome（渲染，慢但能拿到 JS 内容）',
+                description: '抓取后端：chrome（本机渲染，慢但能拿到 JS 内容）；省略则用默认后端',
               },
             },
             required: ['url'],

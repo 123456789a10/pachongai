@@ -6,7 +6,7 @@ import Tools from '@coridis/tools'
 import Web from '@coridis/web'
 import Html from '@coridis/html-cheerio'
 import Robots from '@coridis/robots'
-import * as HttpPkg from '@coridis/web-fetch'
+import { registerLocalFetch } from './support/local-fetch.ts'
 import * as Paginate from '@coridis/tool-paginate'
 
 const ROWS_PER_PAGE = 2
@@ -40,7 +40,7 @@ async function setup() {
   const ctx = new Context()
   await ctx.plugin(Tools)
   await ctx.plugin(Web, {})
-  HttpPkg.apply(ctx, {})
+  registerLocalFetch(ctx)
   await ctx.plugin(Html, {})
   await ctx.plugin(Robots, { userAgent: 'coridis-bot/0.1' })
   Paginate.apply(ctx, {})

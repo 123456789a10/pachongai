@@ -11,7 +11,7 @@ import AgentLoop from '@coridis/agent-loop'
 import Web from '@coridis/web'
 import Html from '@coridis/html-cheerio'
 import Robots from '@coridis/robots'
-import * as HttpPkg from '@coridis/web-fetch'
+import { registerLocalFetch } from './support/local-fetch.ts'
 import * as Paginate from '@coridis/tool-paginate'
 import * as Bridge from '@coridis/obs-event-bridge'
 
@@ -105,7 +105,7 @@ test('分页采集每翻一页播报一次进度', async () => {
     const ctx = new Context()
     await ctx.plugin(Tools)
     await ctx.plugin(Web, {})
-    HttpPkg.apply(ctx, {})
+    registerLocalFetch(ctx)
     await ctx.plugin(Html, {})
     await ctx.plugin(Robots, { userAgent: 'coridis-bot/0.1' })
     Paginate.apply(ctx, {})

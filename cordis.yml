@@ -4,7 +4,7 @@
 #
 # 角色对应关系：
 #   Service Definition  @coridis/session  @coridis/tools  system-prompt  agent  llm  web
-#   Provider            llm-deepseek  fs-local  web-fetch  web-search
+#   Provider            llm-deepseek  fs-local  web-fetch-deepseek  web-search
 #   Consumer            tool-fs  tool-web
 #   Driver              agent-loop
 
@@ -77,14 +77,14 @@
 - id: web
   name: '@coridis/web'
   config:
-    fetchProvider: 'http'
+    fetchProvider: 'deepseek-fetch-api'
     searchProvider: 'deepseek-search-api'
 
 - id: robots
   name: '@coridis/robots'
 
-- id: web-fetch
-  name: '@coridis/web-fetch'
+- id: web-fetch-deepseek
+  name: '@coridis/web-fetch-deepseek'
 
 - id: web-render-chrome
   name: '@coridis/web-render-chrome'

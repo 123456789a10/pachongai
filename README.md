@@ -83,9 +83,9 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
     │   └── tool-html/            # html_extract 工具
     ├── web/
     │   ├── web/                  # ctx.web：搜索 / 抓取接缝
-    │   ├── web-fetch/       # 匿名 HTTP(S) 抓取
+    │   ├── web-fetch-deepseek/   # DeepSeek Fetch API（返回 Markdown）
     │   ├── web-render-chrome/    # 无头 Chrome 渲染抓取
-    │   ├── web-search/    # DeepSeek Search API
+    │   ├── web-search/           # DeepSeek Search API
     │   ├── robots/               # ctx.robots：RFC 9309 判定
     │   ├── tool-web/             # web_fetch
     │   └── tool-web-search/      # web_search：多后端并行检索
@@ -118,7 +118,7 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 | `@coridis/html-cheerio` | Provider | 注入 `html` | cheerio 后端 |
 | `@coridis/tool-html` | Consumer | 注入 `tools`、`html` | `html_extract` 工具 |
 | `@coridis/web` | Definition | `web` | 搜索 / 抓取 provider 注册与选择 |
-| `@coridis/web-fetch` | Provider | 注入 `web` | 匿名 HTTP(S) 抓取 |
+| `@coridis/web-fetch-deepseek` | Provider | 注入 `web` | DeepSeek Fetch API，返回页面 Markdown |
 | `@coridis/web-render-chrome` | Provider | 注入 `web` | 无头 Chrome 渲染抓取 |
 | `@coridis/web-search` | Provider | 注入 `web` | DeepSeek Search API |
 | `@coridis/robots` | Service | `robots` | RFC 9309 获取、缓存与判定 |

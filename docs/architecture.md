@@ -43,12 +43,12 @@ context 贡献服务、类型化事件与可回退的副作用。没有需要打
                     └────────┬─────────┘
      ┌───────────────────────┼────────────────────────────┐
      │                       │                            │
- core services          capability seams               consumers
- sessions               llm   (deepseek / doubao)      tool-fs         tool-export
- systemPrompt           fs    (local)                  tool-web        tool-html
- tools                  web   (http / chrome / search) tool-web-search tool-paginate
- agents                 html  (cheerio)                crawl-planner
- agentLoop              robots (RFC 9309)              event-bridge（观测）
+ core services          capability seams                   consumers
+ sessions               llm   (deepseek / doubao)          tool-fs         tool-export
+ systemPrompt           fs    (local)                      tool-web        tool-html
+ tools                  web   (deepseek / chrome / search) tool-web-search tool-paginate
+ agents                 html  (cheerio)                    crawl-planner
+ agentLoop              robots (RFC 9309)                  event-bridge（观测）
      ▲
      └────── 读取上面五类服务
 ```

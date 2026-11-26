@@ -2,14 +2,15 @@
 
 基于本机 Chrome 的渲染抓取后端，注册到 `ctx.web`，provider id 为 `chrome`。
 
-## 与 `web-fetch` 的分工
+## 与 `web-fetch-deepseek` 的分工
 
-| | `web-fetch` | `web-render-chrome` |
+| | `web-fetch-deepseek` | `web-render-chrome` |
 |---|---|---|
-| 拿到的内容 | 服务端返回的 HTML | 渲染后的 DOM |
-| JS 渲染页面 | 空壳 | 有内容 |
-| 内存开销 | 几十 MB | 单实例 300~500 MB |
-| 适用 | 静态页、接口 | 懒加载、分页、标签页、折叠区 |
+| 抓取位置 | DeepSeek 服务端 | 本机 Chrome |
+| 拿到的内容 | 页面 Markdown | 渲染后的 DOM |
+| JS 渲染页面 | 由服务端处理 | 有内容 |
+| 内存开销 | 无本地开销 | 单实例 300~500 MB |
+| 适用 | 公网静态页、正文抽取 | 懒加载、分页、标签页、折叠区 |
 
 ## 怎么启用
 
@@ -20,7 +21,7 @@
 - id: web
   name: '@coridis/web'
   config:
-    fetchProvider: 'chrome'    # 默认是 'http'
+    fetchProvider: 'chrome'    # 默认是 'deepseek-fetch-api'
 
 - id: web-render-chrome
   name: '@coridis/web-render-chrome'
@@ -37,16 +38,16 @@
 - 遇到人机校验页时原样返回，由上游判定失败，不要在这里重试。
 - 默认**串行**执行：Chrome 单实例内存开销大，并发会直接压垮小内存机器。
 - `--dump-dom` 不暴露 HTTP 状态码，返回值固定为 `200`，`contentType` 标记为
-  `text/html; rendered`。需要真实状态码时用 `web-fetch`。
+  `text/html; rendered`。需要真实状态码时用返回 Markdown 的 Fetch API 后端。
 
 ## 按请求切换
 
 `ctx.web.fetch()` 支持在请求里指定后端，同一个进程可以混用：
 
 ```ts
-await ctx.web.fetch({ url, provider: 'chrome' })  // 渲染
-await ctx.web.fetch({ url })                      // 走全局配置（http）
+await ctx.web.fetch({ url, provider: 'chrome' })  // 本机渲染
+await ctx.web.fetch({ url })                      // 走全局配置（DeepSeek Fetch）
 ```
 
 `web_fetch` 工具同样暴露 `provider` 参数，模型可按页面类型自行选择：
-静态页用 http（几百毫秒），JS 渲染页用 chrome（数秒）。
+公网正文用默认后端，只有 JS 渲染页才需要 chrome。

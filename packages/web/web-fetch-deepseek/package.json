@@ -1,8 +1,8 @@
 {
-  "name": "@coridis/web-fetch",
+  "name": "@coridis/web-fetch-deepseek",
   "version": "0.1.0",
   "private": true,
-  "description": "匿名 HTTP(S) 抓取后端，注册到 ctx.web。",
+  "description": "DeepSeek Fetch API 后端，注册到 ctx.web。",
   "type": "module",
   "license": "MIT",
   "main": "lib/index.js",
@@ -29,7 +29,7 @@
     "@deepseek-ai/cordis": "^4.0.5"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "^3.18.5",
-    "@coridis/web": "workspace:*"
+    "@coridis/web": "workspace:*",
+    "@deepseek-ai/schemastery": "^3.18.5"
   }
 }

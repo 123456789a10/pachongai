@@ -12,8 +12,8 @@
  * 页面内容。HTML 默认下载到项目目录下的 `.local/`（已被 gitignore）；
  * 可以用 `TEST_OUTPUT_DIR` 指定其他目录，相对路径按项目根目录解析。
  *
- * 当前直接用 Node 内建 `fetch`，不经过 `ctx.web`；等 `web-fetch` 落地后，
- * 可以把这个测试改为注入 `HttpFetchProvider`，断言逻辑保持不变。
+ * 这是绕过 `ctx.web` 的裸 `fetch` 冒烟测试，只验证目标站点可达并落盘 HTML；
+ * provider 级行为见 `tests/web-fetch-deepseek.spec.ts`。
  */
 
 import assert from 'node:assert/strict'

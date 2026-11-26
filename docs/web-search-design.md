@@ -107,7 +107,7 @@ Search 账号级限额 100 QPS；按成功请求计费，无结果不计费。
 ```text
 web（Definition）
   ├─ search providers   web-search  web-search-<vendor>
-  └─ fetch providers    web-fetch    web-render-chrome
+  └─ fetch providers    web-fetch-deepseek    web-render-chrome
 tool-web-search（Consumer）  web_search
 tool-web（Consumer）         web_fetch
 ```
@@ -138,7 +138,7 @@ packages/web/
 │   ├── src/transport.ts       # 请求、鉴权、错误归一
 │   ├── README.md
 │   └── tsconfig.json
-├── web-fetch/                 # Provider：抓取默认后端（匿名 HTTP(S)）
+├── web-fetch-deepseek/        # Provider：DeepSeek Fetch API（页面 Markdown）
 ├── web-render-chrome/         # Provider：无头 Chrome 渲染抓取
 ├── tool-web-search/           # Consumer：web_search（多后端并行检索）
 └── tool-web/                  # Consumer：web_fetch
@@ -150,7 +150,7 @@ packages/web/
 |---|---|---|
 | 搜索默认后端 | `web-search` | `<vendor>-search-api`，当前为 `deepseek-search-api` |
 | 追加搜索后端 | `web-search-<vendor>` | `<vendor>-search-api` |
-| 抓取默认后端 | `web-fetch` | `http` |
+| 抓取默认后端 | `web-fetch-deepseek` | `deepseek-fetch-api` |
 | 渲染抓取后端 | `web-render-chrome` | `chrome` |
 
 服务端联网工具（模型回合内搜索）是另一类能力，另建独立包，不与 `web-search` 共用名字；
@@ -306,7 +306,7 @@ if (!response.ok) {
 - id: web
   name: '@coridis/web'
   config:
-    fetchProvider: 'http'
+    fetchProvider: 'deepseek-fetch-api'
     searchProvider: 'deepseek-search-api'
 
 - id: web-search
@@ -380,3 +380,8 @@ provider 测试用假的 `fetch` 注入，不访问网络；工具测试注册�
 - 新增 [`@coridis/web-search`](../packages/web/web-search/)，拆为入口、provider 与 transport 三个文件；
 - `web_search` 改为多检索词、URL 去重合并、统一截断与官方风格输出；
 - 装配、README 与实验报告同步到新包名。
+
+后续（2026-11-26）：接入 Fetch API，新增
+[`@coridis/web-fetch-deepseek`](../packages/web/web-fetch-deepseek/)，provider id 为
+`deepseek-fetch-api`，取代原匿名 HTTP(S) 抓取后端成为默认抓取后端；`web_search`
+拆到 [`@coridis/tool-web-search`](../packages/web/tool-web-search/)，支持多后端并行。

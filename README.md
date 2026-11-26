@@ -184,7 +184,7 @@ dsh --patch my.patch.yml   # 叠加覆盖层，可重复
 
 ## 测试
 
-190 个用例，按文件运行：
+191 个用例，按文件运行：
 
 ```bash
 node --import tsx --test tests/turn.spec.ts        # 内核

@@ -43,12 +43,12 @@ context 贡献服务、类型化事件与可回退的副作用。没有需要打
                     └────────┬─────────┘
      ┌───────────────────────┼────────────────────────────┐
      │                       │                            │
- core services          capability seams             consumers
- sessions               llm   (deepseek / doubao)    tool-fs      tool-export
- systemPrompt           fs    (local)                tool-web     tool-html
- tools                  web   (http / chrome / search) tool-paginate
- agents                 html  (cheerio)              crawl-planner
- agentLoop              robots (RFC 9309)            event-bridge（观测）
+ core services          capability seams               consumers
+ sessions               llm   (deepseek / doubao)      tool-fs         tool-export
+ systemPrompt           fs    (local)                  tool-web        tool-html
+ tools                  web   (http / chrome / search) tool-web-search tool-paginate
+ agents                 html  (cheerio)                crawl-planner
+ agentLoop              robots (RFC 9309)              event-bridge（观测）
      ▲
      └────── 读取上面五类服务
 ```
@@ -116,7 +116,7 @@ turn 以失败结束。
 
 一次启动由有序层叠加得到：
 
-1. `cordis.yml`（默认装配，23 个插件）；
+1. `cordis.yml`（默认装配，24 个插件）；
 2. profile 文件（存在时覆盖同 id、追加新 id）；
 3. `--patch` 指定的覆盖层，可重复。
 

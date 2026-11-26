@@ -14,7 +14,7 @@
 - **模型可见 ⇔ 已记录**：模型请求必须能从追加式会话日志重建。
 - **组合而非补丁核心**：通过 `cordis.yml` 的行与 patch 层扩展，没有需要修改的特权内核。
 
-> **当前状态**：核心内核、网页采集链路与交互界面已落地。23 个插件、7 个工具，
+> **当前状态**：核心内核、网页采集链路与交互界面已落地。24 个插件、7 个工具，
 > 覆盖抓取（静态 / 渲染）、robots 合规、结构化抽取、分页采集、需求解析与 CSV 导出。
 
 ## 用法
@@ -87,7 +87,8 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
     │   ├── web-render-chrome/    # 无头 Chrome 渲染抓取
     │   ├── web-search/    # DeepSeek Search API
     │   ├── robots/               # ctx.robots：RFC 9309 判定
-    │   └── tool-web/             # web_search / web_fetch
+    │   ├── tool-web/             # web_fetch
+    │   └── tool-web-search/      # web_search：多后端并行检索
     ├── crawl/
     │   ├── tool-paginate/        # crawl_pages：分页串联与汇总
     │   └── crawl-planner/        # plan_crawl：需求解析与采集计划
@@ -121,7 +122,8 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 | `@coridis/web-render-chrome` | Provider | 注入 `web` | 无头 Chrome 渲染抓取 |
 | `@coridis/web-search` | Provider | 注入 `web` | DeepSeek Search API |
 | `@coridis/robots` | Service | `robots` | RFC 9309 获取、缓存与判定 |
-| `@coridis/tool-web` | Consumer | 注入 `tools`、`web`、`robots` | `web_search`、`web_fetch` |
+| `@coridis/tool-web` | Consumer | 注入 `tools`、`web`、`robots` | `web_fetch` |
+| `@coridis/tool-web-search` | Consumer | 注入 `tools`、`web` | `web_search`：多后端并行检索、合并去重与失败归因 |
 | `@coridis/tool-paginate` | Consumer | 注入 `tools`、`web`、`html`、`robots` | `crawl_pages` |
 | `@coridis/crawl-planner` | Consumer | 注入 `tools` | `plan_crawl` |
 
@@ -130,7 +132,7 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 
 ## 装配
 
-`cordis.yml` 是启动器读取的默认组合，23 个插件。同 id 整行替换，新 id 追加：
+`cordis.yml` 是启动器读取的默认组合，24 个插件。同 id 整行替换，新 id 追加：
 
 ```bash
 pnpm install && pnpm build

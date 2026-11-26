@@ -4,6 +4,9 @@
 - id: tool-web
   disabled: true
 
+- id: tool-web-search
+  disabled: true
+
 - id: tool-html
   disabled: true
 

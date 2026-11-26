@@ -3,8 +3,7 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import Tools from '@coridis/tools'
 import Web, { type WebSearchProvider, type WebSearchSource } from '@coridis/web'
-import Robots from '@coridis/robots'
-import * as ToolWeb from '@coridis/tool-web'
+import * as ToolWebSearch from '@coridis/tool-web-search'
 
 const signal = new AbortController().signal
 
@@ -20,9 +19,8 @@ async function setup(search: WebSearchProvider, maxResults = 2): Promise<Context
   const ctx = new Context()
   await ctx.plugin(Tools)
   await ctx.plugin(Web, { searchProvider: search.id })
-  await ctx.plugin(Robots, { userAgent: 'coridis-test/0.1' })
   ctx.web.registerSearchProvider(search)
-  await ctx.plugin(ToolWeb as never, { fetch: false, searchMaxResults: maxResults } as never)
+  await ctx.plugin(ToolWebSearch as never, { maxResults } as never)
   return ctx
 }
 

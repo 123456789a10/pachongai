@@ -3,8 +3,7 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import Web, { WebError, type WebSearchProvider, type WebSearchSource } from '@coridis/web'
 import Tools from '@coridis/tools'
-import Robots from '@coridis/robots'
-import * as ToolWeb from '@coridis/tool-web'
+import * as ToolWebSearch from '@coridis/tool-web-search'
 
 const signal = new AbortController().signal
 
@@ -207,8 +206,7 @@ test('web_search 工具随配置切换搜索引擎', async () => {
   ctx.web.registerSearchProvider(stub('a'))
   ctx.web.registerSearchProvider(stub('b'))
   await ctx.plugin(Tools)
-  await ctx.plugin(Robots, { userAgent: 'multi-test/0.1' })
-  await ctx.plugin(ToolWeb as never, { fetch: false } as never)
+  await ctx.plugin(ToolWebSearch as never, { backends: ['b'] } as never)
 
   const [result] = await ctx.tools.execute(
     [{ id: 'c1', name: 'web_search', arguments: { queries: ['q'] } }],

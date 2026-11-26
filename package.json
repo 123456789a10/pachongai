@@ -42,6 +42,7 @@
     "@coridis/tool-html": "workspace:*",
     "@coridis/tool-paginate": "workspace:*",
     "@coridis/tool-web": "workspace:*",
+    "@coridis/tool-web-search": "workspace:*",
     "@coridis/tools": "workspace:*",
     "@coridis/web": "workspace:*",
     "@coridis/web-fetch": "workspace:*",

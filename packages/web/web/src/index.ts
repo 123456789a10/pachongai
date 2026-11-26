@@ -138,6 +138,11 @@ export default class WebRuntime extends Service {
     return () => this.fetches.delete(provider.id)
   }
 
+  /** 当前注册的搜索 provider，按注册顺序；供需要自行编排多个后端的消费者使用。 */
+  searchProviders(): readonly WebSearchProvider[] {
+    return [...this.searches.values()]
+  }
+
   async search(request: WebSearchRequest, signal: AbortSignal): Promise<WebSearchResult> {
     const candidates = this.searchCandidates(request.provider ?? this.config.searchProvider)
     const errors: unknown[] = []

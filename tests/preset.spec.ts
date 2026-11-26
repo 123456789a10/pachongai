@@ -24,6 +24,7 @@ test('minimal preset 关掉了抓取与采集插件', async () => {
   const rows = await compose('minimal', [])
   const ids = rows.map((row) => row.id)
   assert.ok(!ids.includes('tool-web'), 'tool-web 应该被关掉')
+  assert.ok(!ids.includes('tool-web-search'), 'tool-web-search 应该被关掉')
   assert.ok(!ids.includes('tool-paginate'))
   assert.ok(ids.includes('agent-loop'), '内核不能被关掉')
   assert.ok(ids.includes('tool-fs'), '文件读写应保留')
@@ -37,5 +38,5 @@ test('未知 preset 直接报错，不静默退回 base', async () => {
 test('patch 仍可叠加在 preset 之上', async () => {
   const rows = await compose('minimal', [])
   const base = await compose('base', [])
-  assert.equal(rows.length, base.length - 5)
+  assert.equal(rows.length, base.length - 6)
 })

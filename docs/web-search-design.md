@@ -108,7 +108,8 @@ Search 账号级限额 100 QPS；按成功请求计费，无结果不计费。
 web（Definition）
   ├─ search providers   web-search  web-search-<vendor>
   └─ fetch providers    web-fetch    web-render-chrome
-tool-web（Consumer）     web_search       web_fetch
+tool-web-search（Consumer）  web_search
+tool-web（Consumer）         web_fetch
 ```
 
 `ctx.web` 已经提供：
@@ -139,7 +140,8 @@ packages/web/
 │   └── tsconfig.json
 ├── web-fetch/                 # Provider：抓取默认后端（匿名 HTTP(S)）
 ├── web-render-chrome/         # Provider：无头 Chrome 渲染抓取
-└── tool-web/                  # Consumer：web_search / web_fetch
+├── tool-web-search/           # Consumer：web_search（多后端并行检索）
+└── tool-web/                  # Consumer：web_fetch
 ```
 
 命名规则：
@@ -272,11 +274,12 @@ if (!response.ok) {
 
 ### 执行
 
-1. 校验 `queries` 非空、每条非空白、至多 10 条，按首次出现顺序去重；
-2. 并行发起每个查询，单次上限 `searchMaxResults`（默认 10）；
-3. 按 URL 合并去重，保留首次出现的顺序；
-4. 合并后截断到 `searchMaxResults`，任一次被截断则 `truncated = true`；
-5. 格式化输出。
+1. 校验 `queries` 非空、每条非空白、至多 `maxQueries`（默认 10）条，按首次出现顺序去重；
+2. 选择后端：`backends` 留空时使用全部可用 provider，否则按配置顺序取用；
+3. 每个检索词并行发往每个后端，单次上限 `maxResults`（默认 10）；
+4. 失败的「检索词 × 后端」组合记入失败列表，不影响其他组合；
+5. 按 URL 合并去重，保留首次出现的顺序，再截断到 `maxResults`；
+6. 全部组合失败时工具报错，否则格式化输出。
 
 单次请求的 `maxResults` 同时由 `ctx.web` 接缝兜底执行：新接入的 provider 即使漏截，
 返回结果也不会超过上限。
@@ -308,7 +311,19 @@ if (!response.ok) {
 
 - id: web-search
   name: '@coridis/web-search'
+
+- id: tool-web-search
+  name: '@coridis/tool-web-search'
 ```
+
+`tool-web-search` 的配置：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `backends` | `[]` | 参与检索的 provider id；留空表示全部可用后端 |
+| `maxResults` | 10 | 合并后的结果上限 |
+| `maxQueries` | 10 | 一次调用接受的检索词上限 |
+| `timeoutMs` | 30000 | 单次工具调用超时 |
 
 `web-search` 的配置：
 
@@ -330,6 +345,7 @@ if (!response.ok) {
 |---|---|
 | `tests/web-search-provider.spec.ts` | 请求体字段、响应映射、空结果、错误状态、abort |
 | `tests/web-search-tool.spec.ts` | 多查询校验、去重、合并、截断与格式 |
+| `tests/tool-web-search.spec.ts` | 多后端并行、URL 去重、失败归因、全失败报错 |
 | `tests/web-provider.spec.ts` | 抓取 provider 的选择、配置缺失与歧义 |
 | `tests/web-search-multi.spec.ts` | 多搜索后端：歧义、配置优先、请求级覆盖、dispose、重复 id、接缝截断、失败切换、取消不切换、工具切换 |
 | `tests/search-probe.mjs` | 真实 Key 的联调脚本，保持辅助脚本命名 |

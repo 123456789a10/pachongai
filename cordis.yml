@@ -97,6 +97,9 @@
 - id: tool-web
   name: '@coridis/tool-web'
 
+- id: tool-web-search
+  name: '@coridis/tool-web-search'
+
 # ---- HTML 解析 -------------------------------------------------------------
 
 - id: html-cheerio

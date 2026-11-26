@@ -13,16 +13,17 @@ import { parseRows } from '../apps/cli/src/index.ts'
  * `--dump-config` 一切正常，但真正 `pnpm dev "你好"` 时在加载阶段就崩了。
  * 只看配置不看加载，是查不出这类问题的。
  *
- * `search.yml` 与 `cordis.yml` 使用同一套行语法，搜索后端集中在那里配置。
+ * `web.yml` 与 `cordis.yml` 使用同一套行语法，Web 相关插件集中在那里配置。
  */
-test('cordis.yml 与 search.yml 中每一行都能被 cordis 当作插件加载', async () => {
+test('cordis.yml 与 web.yml 中每一行都能被 cordis 当作插件加载', async () => {
   const rows = [
     ...parseRows(readFileSync(resolve('cordis.yml'), 'utf8')),
-    ...parseRows(readFileSync(resolve('search.yml'), 'utf8')),
+    ...parseRows(readFileSync(resolve('web.yml'), 'utf8')),
   ]
   assert.ok(rows.length >= 20, `只解析出 ${rows.length} 行，装配文件可能没读到`)
-  assert.ok(rows.some((row) => row.id === 'web-search-serper'), 'search.yml 应包含 Serper 后端')
-  assert.ok(rows.some((row) => row.id === 'tool-web-search'), 'search.yml 应包含 web_search 配置')
+  assert.ok(rows.some((row) => row.id === 'web-search-serper'), 'web.yml 应包含 Serper 后端')
+  assert.ok(rows.some((row) => row.id === 'web-fetch-deepseek'), 'web.yml 应包含抓取后端')
+  assert.ok(rows.some((row) => row.id === 'tool-web-search'), 'web.yml 应包含 web_search 配置')
 
   // 用 apps/cli 的解析上下文，否则 root 依赖里看不到 cli 自己的依赖
   const fromCli = createRequire(resolve('apps/cli/package.json'))

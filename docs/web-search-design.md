@@ -166,7 +166,7 @@ provider id 用 `<vendor>-official`。
 1. 新建 `packages/web/web-search-<vendor>/`；
 2. `inject = ['web']`，在 `apply` 里 `ctx.effect(() => ctx.web.registerSearchProvider(provider))`；
 3. 实现 `WebSearchProvider`：`id`、`available()`、`search()`；
-4. 在 `search.yml` 增加一行；需要固定时给 `web` 配 `searchProvider`；
+4. 在 `web.yml` 增加一行；需要固定时给 `web` 配 `searchProvider`；
 5. 写 provider 单测。工具、定义与 agent loop 均无需改动。
 
 ## 6. 契约调整
@@ -332,19 +332,17 @@ $$
 
 ## 9. 配置与装配
 
-搜索后端与 `web_search` 集中在 `search.yml`，接缝与抓取仍留在 `cordis.yml`：
+Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml` 只保留采集与解析：
 
 ```yaml
-# cordis.yml
+# web.yml
 - id: web
   name: '@coridis/web'
   config:
     fetchProvider: 'deepseek-fetch-api'
     searchProvider: 'deepseek-search-api'
-```
 
-```yaml
-# search.yml：增删后端只改这个文件
+# ---- 搜索后端 ----
 - id: web-search
   name: '@coridis/web-search'
   config:
@@ -365,16 +363,34 @@ $$
     maxResults: 10
     searchDepth: basic
 
+# ---- 抓取后端 ----
+- id: web-fetch-deepseek
+  name: '@coridis/web-fetch-deepseek'
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    baseUrlEnv: DEEPSEEK_BASE_URL
+
+- id: web-render-chrome
+  name: '@coridis/web-render-chrome'
+
+# ---- 工具 ----
 - id: tool-web-search
   name: '@coridis/tool-web-search'
   config:
     quality: true
     qualityThreshold: 0.7
+
+- id: tool-web
+  name: '@coridis/tool-web'
+  config:
+    respectRobots: true
 ```
 
-启动器按 `cordis.yml` → `search.yml` → preset → `--patch` 的顺序叠加；`search.yml`
-缺失表示不注册任何搜索后端。未设置 `backends` 时，后端在 `search.yml` 中的行序
+启动器按 `cordis.yml` → `web.yml` → preset → `--patch` 的顺序叠加；`web.yml`
+缺失表示不加载任何 Web 能力。未设置 `backends` 时，搜索后端在 `web.yml` 中的行序
 就是冷启动优先级；删除一行即移除该后端，`disabled: true` 可临时关闭。
+以 `web_fetch` 为入口的抓取由 `web.fetchProvider` 选定：只注册一个可用抓取后端时
+自动使用它，注册多个时必须显式配置。
 
 `tool-web-search` 的配置：
 

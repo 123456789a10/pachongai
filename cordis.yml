@@ -74,28 +74,10 @@
 
 # ---- Web ------------------------------------------------------------------
 
-- id: web
-  name: '@coridis/web'
-  config:
-    fetchProvider: 'deepseek-fetch-api'
-    searchProvider: 'deepseek-search-api'
+# Web 接缝、搜索/抓取后端与对应工具集中在 web.yml：增删后端只改那一处。
 
 - id: robots
   name: '@coridis/robots'
-
-- id: web-fetch-deepseek
-  name: '@coridis/web-fetch-deepseek'
-
-- id: web-render-chrome
-  name: '@coridis/web-render-chrome'
-  config:
-    userAgent: coridis-bot/0.1
-
-# 搜索后端（web-search / web-search-serper / web-search-tavily）与 web_search
-# 的配置集中在 search.yml：增删后端只改那一处。
-
-- id: tool-web
-  name: '@coridis/tool-web'
 
 # ---- HTML 解析 -------------------------------------------------------------
 

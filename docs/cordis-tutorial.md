@@ -147,7 +147,7 @@ export default class Crawler extends Service {
 
 > **注意**
 >
-> 配置是契约的一部分。新增配置项时，同时更新 schema、README 和装配文件（`cordis.yml` / `search.yml`）中的默认值，不要只在代码里读环境变量。
+> 配置是契约的一部分。新增配置项时，同时更新 schema、README 和装配文件（`cordis.yml` / `web.yml`）中的默认值，不要只在代码里读环境变量。
 
 ---
 

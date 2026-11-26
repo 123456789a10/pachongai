@@ -193,19 +193,19 @@ export function parseArgs(argv: readonly string[]): CliOptions {
 
 /** 按 bundle → profile → 用户 patch 的顺序叠加组合行。 */
 /**
- * 叠加顺序：`cordis.yml` → `search.yml` → `presets/<名字>.yml` → 各 `--patch`。
+ * 叠加顺序：`cordis.yml` → `web.yml` → `presets/<名字>.yml` → 各 `--patch`。
  *
- * `search.yml` 单独存放搜索后端与 `web_search` 的配置，增删后端只改这一处；
- * 文件缺失表示不注册任何搜索后端。preset 是一组覆盖行，可以改配置，也可以用
+ * `web.yml` 单独存放 Web 接缝、搜索/抓取后端与对应工具的配置，增删后端只改这一处；
+ * 文件缺失表示不加载任何 Web 能力。preset 是一组覆盖行，可以改配置，也可以用
  * `disabled: true` 关掉某一行。组合完成后统一过滤掉被关掉的行，因此 preset 与
  * patch 都只是声明，不是分支。
  */
 export async function compose(profile: string, patches: readonly string[]): Promise<PluginRow[]> {
   let rows = parseRows(await readFile(resolve(PROJECT_ROOT, 'cordis.yml'), 'utf8'))
 
-  const searchPath = resolve(PROJECT_ROOT, 'search.yml')
-  if (existsSync(searchPath)) {
-    rows = mergeRows(rows, parseRows(await readFile(searchPath, 'utf8')))
+  const webPath = resolve(PROJECT_ROOT, 'web.yml')
+  if (existsSync(webPath)) {
+    rows = mergeRows(rows, parseRows(await readFile(webPath, 'utf8')))
   }
 
   if (profile !== 'base') {

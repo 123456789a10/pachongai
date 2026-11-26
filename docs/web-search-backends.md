@@ -1,0 +1,226 @@
+# 多搜索后端与质量优先编排
+
+`web_search` 可以同时接入多个搜索后端，并按每次检索的实际质量决定下一次先问谁。
+本文说明三个后端的接口映射、质量分的定义、优先级如何更新，以及配置与验证方式。
+
+状态：已实现（2026-11-26）。接缝与工具形态的设计见
+[Web 搜索插件设计](./web-search-design.md)。
+
+## 1. 三个后端
+
+| 包 | provider id | 接口 | 鉴权 | 凭据 |
+|---|---|---|---|---|
+| [`web-search`](../packages/web/web-search/) | `deepseek-search-api` | `POST https://api.deepseek.com/v1/tools/search` | `Authorization: Bearer` | `DEEPSEEK_API_KEY` |
+| [`web-search-serper`](../packages/web/web-search-serper/) | `serper-search-api` | `POST https://google.serper.dev/search` | `X-API-KEY` | `SERPER_API_KEY` |
+| [`web-search-tavily`](../packages/web/web-search-tavily/) | `tavily-search-api` | `POST https://api.tavily.com/search` | `Authorization: Bearer` | `TAVILY_API_KEY` |
+
+三者都实现同一份 `WebSearchProvider` 契约（`id`、`available()`、`search()`），
+由 `ctx.web` 注册。`available()` 只检查 Key 是否存在，不发网络请求；没有 Key 时
+provider 仍保持注册，但不进入 `web_search` 的后端列表。因此 `.env` 里只填
+`DEEPSEEK_API_KEY` 也能正常工作，另外两行留空即可。
+
+## 2. 请求与响应映射
+
+### 2.1 DeepSeek Search API
+
+完整字段表见 [Web 搜索插件设计第 7 节](./web-search-design.md#7-deepseek-search-api-provider-实现要点)，
+这里只列与编排相关的部分：`query` 原样透传，`maxResults` 映射为 `count`
+（钳制 1～50），结果取 `results[]` 的 `title`、`url`、`snippet`、`summary`、`date`。
+
+### 2.2 Serper.dev
+
+请求体：
+
+| 契约/配置 | API 字段 | 说明 |
+|---|---|---|
+| `query` | `q` | 原样透传，支持 Google 搜索语法 |
+| `maxResults` | `num` | 与配置取较小值，钳制 1～100 |
+| 配置 `gl` | `gl` | 国家/地区代码，未设置时不发送 |
+| 配置 `hl` | `hl` | 界面语言，未设置时不发送 |
+
+响应只取 `organic[]`：`title`、`link`、`snippet` 分别映射到 `title`、`url`、
+`snippet`。答案框、知识图谱与相关搜索不进入契约——它们结构不统一，硬塞进
+`sources` 会让下游误以为都是网页。
+
+### 2.3 Tavily
+
+请求体：
+
+| 契约/配置 | API 字段 | 说明 |
+|---|---|---|
+| `query` | `query` | 原样透传 |
+| `maxResults` | `max_results` | 与配置取较小值，钳制 1～20 |
+| 配置 `searchDepth` | `search_depth` | `basic` / `advanced` / `fast` / `ultra-fast` |
+| 配置 `topic` | `topic` | `general` / `news` / `finance`，未设置时不发送 |
+| `includeContent` | `include_raw_content` | 仅当为 true 时发送 |
+
+响应取 `results[]`：`title`、`url`、`content` 映射到 `title`、`url`、`snippet`；
+`includeContent` 为 true 时 `raw_content` 映射到 `content`；顶层 `answer` 映射到
+结果级 `content`。`score` 不进入契约，排序由 provider 自己负责。
+
+### 2.4 错误
+
+两个新后端都把非 2xx 归一为 `WebError`（`WEB_PROVIDER_ERROR`），错误消息保留
+HTTP 状态与服务端原文；408、429 与 5xx 额外标注「可稍后重试」，但不自动重试。
+Serper 的错误体读 `error.message` / `message`，Tavily 依次读 `detail`、
+`detail.error`、`error`、`message`。响应不是 JSON 对象时返回
+`WEB_PROVIDER_INVALID_RESPONSE`。
+
+## 3. 质量分
+
+设一次检索返回 \(n\) 条来源，其中标题齐全的比例为 \(t\)，有摘要（`summary` 或
+`snippet`）的比例为 \(s\)，不同主机数为 \(h\)，质量分定义为
+
+$$
+q = 0.6 \cdot \frac{\min(n, 3)}{3} + 0.25 \cdot \frac{t + s}{2} + 0.15 \cdot \frac{h}{n}.
+$$
+
+三项的含义：
+
+1. **够不够用**（0.6）：少于 3 条按比例折算，超过 3 条不再加分。检索结果通常
+   前几条就够回答，继续堆条数只会挤占上下文。
+2. **信息是否完整**（0.25）：标题和摘要各占一半。只有链接的结果要再抓一次页面，
+   对模型没有直接价值。
+3. **来源是否集中**（0.15）：全部来自同一主机时得分最低。全是同一站点的结果，
+   多半是站内搜索或镜像，交叉验证的价值有限。
+
+几个典型取值：
+
+| 情形 | \(q\) |
+|---|---|
+| 3 条，不同主机，标题摘要齐全 | 1.00 |
+| 2 条，不同主机，标题摘要齐全 | 0.80 |
+| 3 条，同一主机，只有标题 | 0.775 |
+| 3 条，同一主机，标题摘要齐全 | 0.90 |
+| 2 条，同一主机，只有标题 | 0.60 |
+| 空结果 | 0 |
+
+默认阈值 `qualityThreshold = 0.7` 的直觉含义是：**至少 3 条，或 2 条但信息完整、
+来源分散**。空结果与单条结果必然低于阈值，会触发升级。
+
+## 4. 优先级与升级流程
+
+排序器为每个后端维护一个平均质量分：
+
+$$
+\bar q_{k+1} = (1-\alpha)\,\bar q_k + \alpha\,q_{k+1}, \qquad \alpha = 0.5.
+$$
+
+初次出现时 \(\bar q\) 直接取本次得分。冷启动下所有后端为 0，按 `backends` 配置
+顺序决胜，所以部署方仍能表达「默认先问谁」。
+
+一次 `web_search` 调用的流程：
+
+```text
+校验 queries
+按平均质量分排序后端（分数相同保持配置顺序）
+第一轮：每个检索词只发给排序最前的后端
+  对每个检索词判断：
+    没有成功结果，或质量分 < qualityThreshold → 需要升级
+第二轮（如果有）：把需要升级的检索词并发发给其余后端
+记录每个成功组合的质量分，更新平均分
+合并：先按检索词顺序、再按后端优先级，URL 去重，截断到 maxResults
+全部组合失败才报错
+```
+
+第二轮只对没达标的检索词发起，达标的检索词不会重复请求；这两轮共享同一个
+`timeoutMs` 预算。
+
+举例：三个后端 `a`、`b`、`c`，配置顺序即初始顺序。
+
+| 调用 | 首轮 | 结果 | 升级 | 调用后的平均分 |
+|---|---|---|---|---|
+| 第 1 次 | 只问 `a` | 2 条同主机、只有标题，\(q=0.6\) | 再问 `b`、`c` | \(a=0.6\)，其余按表现记录 |
+| 第 2 次 | 排序变为 `b`（或表现最好的后端）在前 | 直接达标则停 | 无 | 继续累积 |
+
+排序器随插件实例存活，只在内存中，进程重启后回到配置顺序。它不写入会话日志：
+影响的是「向谁请求」，不改变模型可见内容，因此不违反「模型可见 ⇔ 已记录」。
+
+## 5. 配置与装配
+
+`cordis.yml` 中搜索相关的行：
+
+```yaml
+- id: web
+  name: '@coridis/web'
+  config:
+    fetchProvider: 'deepseek-fetch-api'
+    searchProvider: 'deepseek-search-api'
+
+- id: web-search
+  name: '@coridis/web-search'
+
+- id: web-search-serper
+  name: '@coridis/web-search-serper'
+
+- id: web-search-tavily
+  name: '@coridis/web-search-tavily'
+
+- id: tool-web-search
+  name: '@coridis/tool-web-search'
+```
+
+`tool-web-search` 的配置：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `backends` | `[]` | 参与的 provider id；留空表示全部可用后端，数组顺序即冷启动优先级 |
+| `maxResults` | 10 | 合并后的结果上限 |
+| `maxQueries` | 10 | 一次调用接受的检索词上限 |
+| `timeoutMs` | 30000 | 单次工具调用超时（两轮共享） |
+| `quality` | true | 是否按检索质量调整优先级；关闭后全部后端并发 |
+| `qualityThreshold` | 0.7 | 首轮低于该质量分时升级到其余后端 |
+
+搜索 provider 的配置见各自包的 README：
+
+- [web-search](../packages/web/web-search/README.md)
+- [web-search-serper](../packages/web/web-search-serper/README.md)
+- [web-search-tavily](../packages/web/web-search-tavily/README.md)
+
+环境变量：
+
+```bash
+DEEPSEEK_API_KEY=...
+DEEPSEEK_BASE_URL=https://api.deepseek.com
+SERPER_API_KEY=      # 可选
+TAVILY_API_KEY=      # 可选
+```
+
+`web` 的 `searchProvider` 只决定 `ctx.web.search()` 的默认后端，与 `web_search`
+的多后端编排无关；`web_search` 直接读 `ctx.web.searchProviders()`，自己决定向谁请求。
+
+## 6. 取舍与边界
+
+1. **关闭质量优先**：`quality: false` 时第一轮就并发询问全部后端，行为与旧版
+   多后端并行一致。适合结果质量已稳定、或更在意延迟而非请求数的场景。
+2. **只有一个后端时**：没有可升级的对象，排序器不产生额外请求；质量分仍会记录，
+   供后续新增后端时直接使用。
+3. **升级是有限次的**：最多两轮，不会因为一直不达标而无限重试。第二轮之后仍不
+   达标就直接返回已有结果。
+4. **失败也是升级信号**：首轮某个检索词在后端上抛错时，无论阈值多低都会升级到
+   其余后端，避免一次网络错误让整个检索落空。
+5. **不做客户端重试与限速**：实验场景并发低；需要时用装饰器 provider 实现，
+   不写进具体后端。
+6. **结果合并顺序**：先检索词、后后端优先级。这样同一个检索词下的结果按质量
+   排序，而不同检索词的结果不会互相穿插，便于模型按查询逐条引用。
+
+## 7. 测试与验证
+
+| 文件 | 覆盖 |
+|---|---|
+| `tests/web-search-serper.spec.ts` | 请求体、鉴权头、`organic` 映射、截断、错误归一 |
+| `tests/web-search-tavily.spec.ts` | 请求体、`include_raw_content`、`results`/`answer` 映射、错误归一 |
+| `tests/tool-web-search.spec.ts` | 达标即停、质量不足升级、跨调用优先级调整、关闭质量优先、合并去重、失败归因、全失败报错 |
+| `tests/web-search-ranking.spec.ts` | 质量分公式、同主机与缺摘要的影响、指数移动平均排序器 |
+| `tests/web-search-provider.spec.ts` | DeepSeek provider 的请求与响应映射 |
+| `tests/web-search-multi.spec.ts` | `ctx.web` 多后端：歧义、配置优先、请求级覆盖、失败切换 |
+
+运行方式：
+
+```bash
+./.local/bin/node --import tsx --test tests/tool-web-search.spec.ts tests/web-search-ranking.spec.ts
+```
+
+真实凭据联调状态（2026-11-26）：DeepSeek 后端已用真实 Key 跑通 `web_search`；
+Serper 与 Tavily 的映射由假 `fetch` 单测覆盖，尚未用真实 Key 联调。填入
+`SERPER_API_KEY`、`TAVILY_API_KEY` 后可再跑一次三后端检索，观察升级与优先级变化。

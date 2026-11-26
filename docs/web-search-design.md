@@ -458,4 +458,5 @@ provider 测试用假的 `fetch` 注入，不访问网络；工具测试注册�
   取 `results[].{title, url, content, raw_content}` 与顶层 `answer`；
 - 两个后端没有 Key 时 `available()` 为 false，既不参与选择也不影响现有链路；
 - `tool-web-search` 增加质量分与指数移动平均排序器，首轮只请求优先级最高的后端，
-  低于阈值才升级到其余后端（见第 8 节）。
+  低于阈值才升级到其余后端（见第 8 节）。接口映射、公式与配置细节另见
+  [多搜索后端与质量优先编排](./web-search-backends.md)。

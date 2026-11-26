@@ -11,7 +11,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@coridis/tools'
 import { Config, createSearchConfig, type SearchSettings } from './config.js'
 import { resolveBackends } from './backends/index.js'
-import { searchParallel } from './parallel.js'
+import { searchWithPriority } from './parallel.js'
+import { BackendRanker } from './ranking.js'
 import type { SearchArgs } from './types.js'
 import { formatSearchOutput } from './utils/format.js'
 import { parseQueries } from './utils/query.js'
@@ -25,6 +26,8 @@ export type { Config as WebSearchConfig } from './config.js'
 
 export function apply(ctx: Context, config: Config): void {
   const settings = createSearchConfig(config)
+  // 排序器随插件实例存活，把跨调用的检索表现累计为后端优先级。
+  const ranker = settings.quality ? new BackendRanker() : undefined
   ctx.effect(
     () =>
       ctx.tools.register(
@@ -49,7 +52,12 @@ export function apply(ctx: Context, config: Config): void {
             const queries = parseQueries(args.queries, settings.maxQueries)
             const backends = resolveBackends(ctx.web.searchProviders(), settings.backends)
             const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(settings.timeoutMs)])
-            const result = await searchParallel(queries, backends, settings.maxResults, signal)
+            const result = await searchWithPriority(
+              queries,
+              backends,
+              { limit: settings.maxResults, threshold: settings.qualityThreshold, ranker },
+              signal,
+            )
             if (result.sources.length === 0 && result.failures.length > 0) {
               throw new Error(
                 `所有搜索后端都失败：${[...new Set(result.failures.map((failure) => failure.backend))].join(', ')}`,

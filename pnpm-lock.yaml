@@ -83,6 +83,12 @@ importers:
       '@coridis/web-search':
         specifier: workspace:*
         version: link:packages/web/web-search
+      '@coridis/web-search-serper':
+        specifier: workspace:*
+        version: link:packages/web/web-search-serper
+      '@coridis/web-search-tavily':
+        specifier: workspace:*
+        version: link:packages/web/web-search-tavily
       '@deepseek-ai/cordis':
         specifier: ^4.0.5
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
@@ -164,6 +170,9 @@ importers:
       '@coridis/tool-web':
         specifier: workspace:*
         version: link:../../packages/web/tool-web
+      '@coridis/tool-web-search':
+        specifier: workspace:*
+        version: link:../../packages/web/tool-web-search
       '@coridis/tools':
         specifier: workspace:*
         version: link:../../packages/core/tools
@@ -179,6 +188,12 @@ importers:
       '@coridis/web-search':
         specifier: workspace:*
         version: link:../../packages/web/web-search
+      '@coridis/web-search-serper':
+        specifier: workspace:*
+        version: link:../../packages/web/web-search-serper
+      '@coridis/web-search-tavily':
+        specifier: workspace:*
+        version: link:../../packages/web/web-search-tavily
       '@deepseek-ai/cordis':
         specifier: ^4.0.5
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
@@ -519,6 +534,32 @@ importers:
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
 
   packages/web/web-search:
+    dependencies:
+      '@coridis/web':
+        specifier: workspace:*
+        version: link:../web
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
+  packages/web/web-search-serper:
+    dependencies:
+      '@coridis/web':
+        specifier: workspace:*
+        version: link:../web
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
+  packages/web/web-search-tavily:
     dependencies:
       '@coridis/web':
         specifier: workspace:*

@@ -4,7 +4,7 @@
 #
 # 角色对应关系：
 #   Service Definition  @coridis/session  @coridis/tools  system-prompt  agent  llm  web
-#   Provider            llm-deepseek  fs-local  web-fetch-deepseek  web-search
+#   Provider            llm-deepseek  fs-local  web-fetch-deepseek  web-search  web-search-serper  web-search-tavily
 #   Consumer            tool-fs  tool-web
 #   Driver              agent-loop
 
@@ -93,6 +93,12 @@
 
 - id: web-search
   name: '@coridis/web-search'
+
+- id: web-search-serper
+  name: '@coridis/web-search-serper'
+
+- id: web-search-tavily
+  name: '@coridis/web-search-tavily'
 
 - id: tool-web
   name: '@coridis/tool-web'

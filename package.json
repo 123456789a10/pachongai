@@ -48,6 +48,8 @@
     "@coridis/web-fetch-deepseek": "workspace:*",
     "@coridis/web-render-chrome": "workspace:*",
     "@coridis/web-search": "workspace:*",
+    "@coridis/web-search-serper": "workspace:*",
+    "@coridis/web-search-tavily": "workspace:*",
     "@deepseek-ai/cordis": "^4.0.5",
     "@types/node": "^22.15.0",
     "eslint": "^9.39.1",

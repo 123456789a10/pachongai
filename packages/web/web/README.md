@@ -59,7 +59,15 @@ export interface WebSearchResult {
 4. 在 `cordis.yml` 增加一行；同时可用多个后端时给 `web` 配 `searchProvider`；
 5. 在 `tests/` 增加 provider 单测。
 
-现有实现见 [web-search](../web-search/README.md)。
+现有实现：[web-search](../web-search/README.md)（DeepSeek）、
+[web-search-serper](../web-search-serper/README.md)、
+[web-search-tavily](../web-search-tavily/README.md)。
+
+## 多后端编排
+
+`search()` 的失败切换只服务单次默认检索。需要自行编排多个后端的消费者可以读
+`searchProviders()`，按注册顺序拿到全部 provider，再决定何时、向谁请求；
+`@coridis/tool-web-search` 就以此实现「质量不足才升级到其余后端」。
 
 ## 约定
 

@@ -3,7 +3,8 @@
 本文讨论如何把 `web_search` 从「通用的网页检索」升级为「对接 DeepSeek Search API，
 并可继续接入同类搜索后端」。文档先给结论，再给接口事实、差距、目录结构与迁移步骤。
 
-状态：已实现（2026-11-19）。实现范围与取舍见文末第 12 节。
+状态：已实现（2026-11-19）；2026-11-26 扩展为四个搜索后端，并加入质量优先编排。
+实现范围与取舍见文末第 12 节。
 
 ## 1. 目标与非目标
 
@@ -106,7 +107,7 @@ Search 账号级限额 100 QPS；按成功请求计费，无结果不计费。
 
 ```text
 web（Definition）
-  ├─ search providers   web-search  web-search-<vendor>
+  ├─ search providers   web-search  web-search-serper  web-search-tavily  web-search-<vendor>
   └─ fetch providers    web-fetch-deepseek    web-render-chrome
 tool-web-search（Consumer）  web_search
 tool-web（Consumer）         web_fetch
@@ -117,7 +118,9 @@ tool-web（Consumer）         web_fetch
 - `registerSearchProvider()` / `registerFetchProvider()`，注册即效应；
 - 配置固定 provider，未配置时要求唯一可用者，多个可用时报
   `WEB_PROVIDER_AMBIGUOUS`；
-- 单次调用可按 `provider` 覆盖（给程序化消费者用，不暴露给模型）。
+- 单次调用可按 `provider` 覆盖（给程序化消费者用，不暴露给模型）；
+- `searchProviders()` 返回当前注册的 provider 列表，供需要自行编排多个后端的
+  消费者使用（`web_search` 即走这条路径，不经过 `ctx.web.search` 的失败切换）。
 
 因此「支持多种同类搜索」不需要新机制，只需要新的 provider 包。
 
@@ -139,8 +142,10 @@ packages/web/
 │   ├── README.md
 │   └── tsconfig.json
 ├── web-fetch-deepseek/        # Provider：DeepSeek Fetch API（页面 Markdown）
+├── web-search-serper/         # Provider：Serper.dev（Google）
+├── web-search-tavily/         # Provider：Tavily
 ├── web-render-chrome/         # Provider：无头 Chrome 渲染抓取
-├── tool-web-search/           # Consumer：web_search（多后端并行检索）
+├── tool-web-search/           # Consumer：web_search（按质量编排多后端）
 └── tool-web/                  # Consumer：web_fetch
 ```
 
@@ -149,7 +154,7 @@ packages/web/
 | 类型 | 包名 | provider `id` |
 |---|---|---|
 | 搜索默认后端 | `web-search` | `<vendor>-search-api`，当前为 `deepseek-search-api` |
-| 追加搜索后端 | `web-search-<vendor>` | `<vendor>-search-api` |
+| 追加搜索后端 | `web-search-<vendor>` | `<vendor>-search-api`，如 `serper-search-api`、`tavily-search-api` |
 | 抓取默认后端 | `web-fetch-deepseek` | `deepseek-fetch-api` |
 | 渲染抓取后端 | `web-render-chrome` | `chrome` |
 
@@ -276,13 +281,38 @@ if (!response.ok) {
 
 1. 校验 `queries` 非空、每条非空白、至多 `maxQueries`（默认 10）条，按首次出现顺序去重；
 2. 选择后端：`backends` 留空时使用全部可用 provider，否则按配置顺序取用；
-3. 每个检索词并行发往每个后端，单次上限 `maxResults`（默认 10）；
-4. 失败的「检索词 × 后端」组合记入失败列表，不影响其他组合；
-5. 按 URL 合并去重，保留首次出现的顺序，再截断到 `maxResults`；
-6. 全部组合失败时工具报错，否则格式化输出。
+3. 排序：质量优先模式下按后端的历史质量分降序排列，分数相同时保持配置顺序；
+4. 首轮只把每个检索词发给排在最前的后端，单次上限 `maxResults`（默认 10）；
+5. 首轮结果低于 `qualityThreshold` 的检索词，第二轮并发发给其余后端；
+6. 失败的「检索词 × 后端」组合记入失败列表，不影响其他组合；
+7. 按检索词顺序、再按后端优先级合并，URL 去重后截断到 `maxResults`；
+8. 全部组合失败时工具报错，否则格式化输出。
 
 单次请求的 `maxResults` 同时由 `ctx.web` 接缝兜底执行：新接入的 provider 即使漏截，
 返回结果也不会超过上限。
+
+### 质量优先编排
+
+设一次检索返回 \(n\) 条来源，其中标题齐全的比例为 \(t\)，有摘要（`summary` 或
+`snippet`）的比例为 \(s\)，不同主机数为 \(h\)，则质量分为
+
+$$
+q = 0.6 \cdot \frac{\min(n, 3)}{3} + 0.25 \cdot \frac{t + s}{2} + 0.15 \cdot \frac{h}{n}.
+$$
+
+三项分别对应「够不够用」「信息是否完整」「来源是否集中」，\(q \in [0,1]\)。
+排序器为每个后端维护质量分的指数移动平均
+
+$$
+\bar{q}_{k+1} = (1-\alpha)\,\bar{q}_k + \alpha\, q_{k+1}, \qquad \alpha = 0.5,
+$$
+
+初次出现时 \(\bar{q}\) 直接取本次得分，因此冷启动下所有后端同为 0，按配置顺序决胜。
+排序器随插件实例存活，只在内存中，不写入会话日志：它影响的是检索策略，
+不改变模型可见内容。
+
+代价是有上限的：质量达标时只付一次请求；不达标时至多多付一轮。若部署方不在乎
+这份额外请求，配置 `quality: false` 即退化为全部后端并发，行为与旧版一致。
 
 ### 输出
 
@@ -312,6 +342,12 @@ if (!response.ok) {
 - id: web-search
   name: '@coridis/web-search'
 
+- id: web-search-serper
+  name: '@coridis/web-search-serper'
+
+- id: web-search-tavily
+  name: '@coridis/web-search-tavily'
+
 - id: tool-web-search
   name: '@coridis/tool-web-search'
 ```
@@ -320,10 +356,12 @@ if (!response.ok) {
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
-| `backends` | `[]` | 参与检索的 provider id；留空表示全部可用后端 |
+| `backends` | `[]` | 参与的 provider id；留空表示全部可用后端，数组顺序即冷启动优先级 |
 | `maxResults` | 10 | 合并后的结果上限 |
 | `maxQueries` | 10 | 一次调用接受的检索词上限 |
 | `timeoutMs` | 30000 | 单次工具调用超时 |
+| `quality` | true | 是否按检索质量调整后端优先级 |
+| `qualityThreshold` | 0.7 | 首轮低于该质量分时升级到其余后端 |
 
 `web-search` 的配置：
 
@@ -336,16 +374,41 @@ if (!response.ok) {
 | `needContent` | false | 是否请求正文 |
 | `localization` | 未设置 | 本地化 IP |
 
+`web-search-serper` 的配置：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `apiKeyEnv` | `SERPER_API_KEY` | 读取 Key 的环境变量 |
+| `baseUrl` | `https://google.serper.dev` | API 地址 |
+| `maxResults` | 10 | 单次请求的 `num` 上限（≤ 100） |
+| `timeoutMs` | 30000 | 单次请求超时 |
+| `gl` / `hl` | 未设置 | 地区与界面语言 |
+
+`web-search-tavily` 的配置：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `apiKeyEnv` | `TAVILY_API_KEY` | 读取 Key 的环境变量 |
+| `baseUrl` | `https://api.tavily.com` | API 地址 |
+| `maxResults` | 10 | 单次请求的 `max_results` 上限（≤ 20） |
+| `timeoutMs` | 30000 | 单次请求超时 |
+| `searchDepth` | `basic` | `basic` / `advanced` / `fast` / `ultra-fast` |
+| `topic` | 未设置 | `general` / `news` / `finance` |
+
 `available()` 只检查 Key 是否存在，不发网络请求；没有 Key 时 provider 仍注册但不可选，
 `ctx.web` 的选择逻辑会给出 `WEB_PROVIDER_UNAVAILABLE` 或配置缺失错误。
+Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search` 的后端列表。
 
 ## 10. 测试计划
 
 | 文件 | 覆盖 |
 |---|---|
 | `tests/web-search-provider.spec.ts` | 请求体字段、响应映射、空结果、错误状态、abort |
+| `tests/web-search-serper.spec.ts` | Serper 请求体、鉴权、`organic` 映射、截断、错误归一 |
+| `tests/web-search-tavily.spec.ts` | Tavily 请求体、`include_raw_content`、`results` 与 `answer` 映射、错误归一 |
 | `tests/web-search-tool.spec.ts` | 多查询校验、去重、合并、截断与格式 |
-| `tests/tool-web-search.spec.ts` | 多后端并行、URL 去重、失败归因、全失败报错 |
+| `tests/tool-web-search.spec.ts` | 质量优先编排、升级、跨调用优先级调整、合并去重、失败归因、全失败报错 |
+| `tests/web-search-ranking.spec.ts` | 质量分公式与指数移动平均排序器 |
 | `tests/web-provider.spec.ts` | 抓取 provider 的选择、配置缺失与歧义 |
 | `tests/web-search-multi.spec.ts` | 多搜索后端：歧义、配置优先、请求级覆盖、dispose、重复 id、接缝截断、失败切换、取消不切换、工具切换 |
 | `tests/search-probe.mjs` | 真实 Key 的联调脚本，保持辅助脚本命名 |
@@ -384,4 +447,15 @@ provider 测试用假的 `fetch` 注入，不访问网络；工具测试注册�
 后续（2026-11-26）：接入 Fetch API，新增
 [`@coridis/web-fetch-deepseek`](../packages/web/web-fetch-deepseek/)，provider id 为
 `deepseek-fetch-api`，取代原匿名 HTTP(S) 抓取后端成为默认抓取后端；`web_search`
-拆到 [`@coridis/tool-web-search`](../packages/web/tool-web-search/)，支持多后端并行。
+拆到 [`@coridis/tool-web-search`](../packages/web/tool-web-search/)。
+
+再后续（2026-11-26）：新增两个搜索后端并让 `web_search` 按检索质量编排：
+
+- [`@coridis/web-search-serper`](../packages/web/web-search-serper/)：`POST https://google.serper.dev/search`，
+  头 `X-API-KEY`，请求体 `{ q, num, gl?, hl? }`，取 `organic[].{title, link, snippet}`；
+- [`@coridis/web-search-tavily`](../packages/web/web-search-tavily/)：`POST https://api.tavily.com/search`，
+  头 `Authorization: Bearer`，请求体 `{ query, max_results, search_depth, topic?, include_raw_content? }`，
+  取 `results[].{title, url, content, raw_content}` 与顶层 `answer`；
+- 两个后端没有 Key 时 `available()` 为 false，既不参与选择也不影响现有链路；
+- `tool-web-search` 增加质量分与指数移动平均排序器，首轮只请求优先级最高的后端，
+  低于阈值才升级到其余后端（见第 8 节）。

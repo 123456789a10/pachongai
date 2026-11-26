@@ -41,6 +41,14 @@ ctx.web（Definition：注册与发现）
 `tool-web-search` 不 import 任何具体 provider，只认 `ctx.web` 暴露的契约与列表；
 新增后端时上图只多一行，工具代码不变。
 
+接入方式统一为「provider 插件 → `ctx.web` 注册 → 工具当作后端使用」：每个后端是
+一个独立包，只实现契约里的 `id`、`available()`、`search()`，不 import 工具，也不
+知道其他后端存在；`web_search` 只读 `ctx.web.searchProviders()`，把每个可用
+provider 收窄成 `SearchBackend` 后交给质量排序器。抓取侧走同一套接缝：
+`web-fetch-deepseek` 与 `web-render-chrome` 实现 `WebFetchProvider` 并注册到
+`ctx.web`，由 `web.fetchProvider` 选定默认后端。两者的差别只在使用策略——
+搜索有质量优先与升级，抓取每次只用一个后端。
+
 ## 2. 请求与响应映射
 
 ### 2.1 DeepSeek Search API

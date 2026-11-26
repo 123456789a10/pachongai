@@ -3,8 +3,10 @@
 # 增删一个后端 = 增删一个 `- id:` 块；临时关闭用 `disabled: true`。
 # 凭据只写环境变量名，不写值；实际 Key 放在 .env。
 #
-# 搜索：未配置 `tool-web-search.backends` 时，后端在文件中的行序就是冷启动优先级。
-# 抓取：`web.fetchProvider` 指定默认后端；注册了多个可用抓取后端时必须显式配置。
+# 搜索：每个 web-search* 块就是一个后端；未配置 `tool-web-search.backends` 时，
+# 后端在文件中的行序就是冷启动优先级。
+# 抓取：每个 web-fetch* / web-render-* 块就是一个抓取后端；`web.fetchProvider`
+# 指定默认后端，注册多个可用抓取后端时必须显式配置。
 # 删除整个文件 = 不加载任何 Web 能力。
 
 - id: web

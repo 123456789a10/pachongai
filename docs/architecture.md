@@ -56,8 +56,9 @@ context 贡献服务、类型化事件与可回退的副作用。没有需要打
 `agent-loop` 是唯一同时依赖多个服务的驱动；它不实现工具、模型或文件 I/O，
 只负责时序、状态与事件提交。`event-bridge` 不提供任何服务，只订阅事件。
 
-`web` 的搜索 provider 现有 DeepSeek Search、Serper 与 Tavily；`tool-web-search`
-在运行时按检索质量排序这些后端，`web` 本身不参与编排。
+`web` 的搜索 provider 现有 DeepSeek Search、Serper 与 Tavily，`tool-web-search`
+在运行时按检索质量排序这些后端；抓取 provider 有 DeepSeek Fetch 与无头 Chrome，
+由 `fetchProvider` 选定。`web` 只负责注册与选择，本身不参与编排。
 
 ## 3. Turn / Step 流程
 

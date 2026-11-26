@@ -28,6 +28,7 @@ import {
   faint,
   hint,
   inputClose,
+  inputCollapse,
   inputOpen,
   inputWidth,
   interactiveFrame,
@@ -429,17 +430,28 @@ export async function main(argv: readonly string[]): Promise<void> {
     // 输入区前统一空一行：横幅、回复与命令输出的收尾都由这一处负责
     console.log('')
     let topWidth = inputWidth()
-    process.stdout.write(`${inputOpen()}\n`)
+    // 顶边之后多走一行再退回来：贴边时先把屏幕向上挤一行，给输入行和底边留出位置
+    process.stdout.write(`${inputOpen()}${interactiveFrame() ? '\r\n\n\u001b[1A\r' : '\n'}`)
     let answered = false
     rl.once('line', () => {
       answered = true
     })
 
-    // readline 重绘时会清除光标下方内容，所以底边要随按键补画。
-    // 用 DECSC/DECRC 保存光标，画完底边再回到输入位置。
-    const paintBottom = (_text: string, key: { name?: string }): void => {
+    // 底边画在输入行下一行：先清掉旧底边，画完再退回输入行。
+    // \n 在贴边时会自动滚屏，因此不保存光标，靠相对位移回位。
+    const paintBottom = (): void => {
+      const { cols } = rl.getCursorPos()
+      process.stdout.write('\u001b[1B\r\u001b[2K\u001b[J')
+      process.stdout.write(`${inputClose()}\n`)
+      process.stdout.write('\u001b[2A\r')
+      if (cols > 0) process.stdout.write(`\u001b[${cols}C`)
+    }
+
+    const onKey = (_text: string, key: { name?: string }): void => {
       if (answered || key.name === 'return') return
-      process.stdout.write(`\u001b7\u001b[1B\r\u001b[2K${inputClose()}\u001b8`)
+      // 输入换行后底边会盖住正文，先让位；回到一行时再补回来
+      if (rl.getCursorPos().rows > 0) return
+      paintBottom()
     }
 
     // 终端缩放后重绘输入区：上移到旧顶边，清掉整块再按新宽度画回来。
@@ -450,16 +462,16 @@ export async function main(argv: readonly string[]): Promise<void> {
       const rows = Math.max(1, Math.ceil((promptWidth + displayWidth(rl.line)) / columns))
       const topRows = Math.max(1, Math.ceil(topWidth / columns))
       process.stdout.write(`\u001b[${topRows + rows - 1}A\r\u001b[J`)
-      process.stdout.write(`${inputOpen()}\n`)
+      process.stdout.write(`${inputOpen()}\r\n\n\u001b[1A\r`)
       topWidth = inputWidth()
       rl.prompt(true)
-      process.stdout.write(`\u001b7\u001b[1B\r\u001b[2K${inputClose()}\u001b[J\u001b8`)
+      if (rl.getCursorPos().rows === 0) paintBottom()
     }
 
     const question = rl.question(promptMark()).catch(() => null)
     if (interactiveFrame()) {
-      process.stdout.write(`\u001b7\n${inputClose()}\u001b8`)
-      process.stdin.on('keypress', paintBottom)
+      paintBottom()
+      process.stdin.on('keypress', onKey)
       process.stdout.on('resize', redraw)
     }
 
@@ -470,14 +482,17 @@ export async function main(argv: readonly string[]): Promise<void> {
     ])
 
     if (interactiveFrame()) {
-      process.stdin.off('keypress', paintBottom)
+      process.stdin.off('keypress', onKey)
       process.stdout.off('resize', redraw)
-      // 回车后光标还停在输入行：第一个 LF 跨过底边，第二个 LF 才是输出起点
-      process.stdout.write('\n\n')
-    } else {
-      console.log(inputClose())
     }
-    if (input === null) break
+    if (input === null) {
+      if (interactiveFrame()) process.stdout.write('\n\n')
+      else console.log(inputClose())
+      break
+    }
+
+    // 回车后收掉输入框，历史里只留一行 `› 任务`，不把带边框的输入框顶到上方
+    process.stdout.write(interactiveFrame() ? inputCollapse(input) : `${inputClose()}\n`)
     const line = input.trim()
 
     if (!line) continue

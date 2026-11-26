@@ -1,0 +1,37 @@
+{
+  "name": "@coridis/tool-experience",
+  "version": "0.1.0",
+  "private": true,
+  "description": "工具经验插件：从 tools/execute 钩子沉淀每个工具的调用结果，并把经验注入下一次提示词。",
+  "type": "module",
+  "license": "MIT",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.5"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "^4.0.5"
+  },
+  "dependencies": {
+    "@coridis/fs": "workspace:*",
+    "@coridis/system-prompt": "workspace:*",
+    "@coridis/tools": "workspace:*",
+    "@deepseek-ai/schemastery": "^3.18.5"
+  }
+}

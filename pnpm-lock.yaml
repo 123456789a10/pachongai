@@ -50,6 +50,9 @@ importers:
       '@coridis/system-prompt':
         specifier: workspace:*
         version: link:packages/core/system-prompt
+      '@coridis/tool-experience':
+        specifier: workspace:*
+        version: link:packages/memory/tool-experience
       '@coridis/tool-export':
         specifier: workspace:*
         version: link:packages/fs/tool-export
@@ -155,6 +158,9 @@ importers:
       '@coridis/system-prompt':
         specifier: workspace:*
         version: link:../../packages/core/system-prompt
+      '@coridis/tool-experience':
+        specifier: workspace:*
+        version: link:../../packages/memory/tool-experience
       '@coridis/tool-export':
         specifier: workspace:*
         version: link:../../packages/fs/tool-export
@@ -408,6 +414,25 @@ importers:
       '@coridis/llm':
         specifier: workspace:*
         version: link:../llm
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
+  packages/memory/tool-experience:
+    dependencies:
+      '@coridis/fs':
+        specifier: workspace:*
+        version: link:../../fs/fs
+      '@coridis/system-prompt':
+        specifier: workspace:*
+        version: link:../../core/system-prompt
+      '@coridis/tools':
+        specifier: workspace:*
+        version: link:../../core/tools
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ^4.0.5

@@ -49,12 +49,15 @@ context 贡献服务、类型化事件与可回退的副作用。没有需要打
  tools                  web   (deepseek / chrome / search) tool-web-search tool-paginate
  agents                 html  (cheerio)                    crawl-planner
  agentLoop              robots (RFC 9309)                  event-bridge（观测）
+                                                            tool-experience（记忆）
      ▲
      └────── 读取上面五类服务
 ```
 
 `agent-loop` 是唯一同时依赖多个服务的驱动；它不实现工具、模型或文件 I/O，
-只负责时序、状态与事件提交。`event-bridge` 不提供任何服务，只订阅事件。
+只负责时序、状态与事件提交。`event-bridge` 不提供任何服务，只订阅事件；
+`tool-experience` 同样不提供服务，它通过 `tools/execute` 与提示词段把历史调用
+变成下一次请求的上下文。
 
 `web` 的搜索 provider 现有 DeepSeek Search、Serper 与 Tavily，`tool-web-search`
 在运行时按检索质量排序这些后端；抓取 provider 有 DeepSeek Fetch 与无头 Chrome，
@@ -114,13 +117,13 @@ turn 以失败结束。
 4. 包间引用使用包名（`@coridis/...`）；包内相对引用带显式后缀，
    NodeNext 下源文件写 `.js`（编译后一致）。
 5. Provider 可以共用基类包（如 `llm-openai-compatible`），基类不注册服务。
-6. 观测插件只订阅事件，不提供服务，也不修改内核。
+6. 观测与记忆插件只订阅事件或贡献提示词段，不提供服务，也不修改内核。
 
 ## 6. 组合
 
 一次启动由有序层叠加得到：
 
-1. `cordis.yml`（默认装配，26 个插件）；
+1. `cordis.yml`（默认装配，27 个插件）；
 2. `web.yml`（Web 接缝、搜索/抓取后端与对应工具，可独立增删后端）；
 3. profile 文件（存在时覆盖同 id、追加新 id）；
 4. `--patch` 指定的覆盖层，可重复。

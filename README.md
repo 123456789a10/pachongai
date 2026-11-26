@@ -14,8 +14,8 @@
 - **模型可见 ⇔ 已记录**：模型请求必须能从追加式会话日志重建。
 - **组合而非补丁核心**：通过 `cordis.yml`、`web.yml` 的行与 patch 层扩展，没有需要修改的特权内核。
 
-> **当前状态**：核心内核、网页采集链路与交互界面已落地。26 个插件、7 个工具，
-> 覆盖抓取（静态 / 渲染）、robots 合规、结构化抽取、分页采集、需求解析与 CSV 导出。
+> **当前状态**：核心内核、网页采集链路与交互界面已落地。27 个插件、7 个工具，
+> 覆盖抓取（静态 / 渲染）、robots 合规、结构化抽取、分页采集、需求解析、工具经验与 CSV 导出。
 
 ## 用法
 
@@ -98,6 +98,8 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
     ├── crawl/
     │   ├── tool-paginate/        # crawl_pages：分页串联与汇总
     │   └── crawl-planner/        # plan_crawl：需求解析与采集计划
+    ├── memory/
+    │   └── tool-experience/      # 工具经验：统计调用并注入提示词
     └── obs/
         └── event-bridge/         # 观测桥：从 llm/stream 与 tools/* 推导界面事件
 ```
@@ -112,6 +114,7 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 | `@coridis/agent` | Definition | `agents` | Agent 接口（含 `setModel`）、注册表、`agent/*` 事件 |
 | `@coridis/agent-loop` | Driver | `agentLoop` | 认领输入 → 请求 → 工具 → 落 turn/step 事件 |
 | `@coridis/obs-event-bridge` | Observer | 注入 `tools` | 从 `llm/stream` 与工具钩子推导界面事件，不改内核 |
+| `@coridis/tool-experience` | Consumer | 注入 `tools`、`systemPrompt`、`fs` | 按工具沉淀调用经验，注入提示词并在重复失败时补充提示 |
 | `@coridis/llm` | Definition | `llm` | 适配器注册、`isAvailable`、`llm/stream` 瀑布 |
 | `@coridis/llm-openai-compatible` | Base | — | SSE 流式协议实现，供 provider 复用 |
 | `@coridis/llm-deepseek` | Provider | 注入 `llm` | DeepSeek 适配器 |
@@ -141,7 +144,7 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 
 ## 装配
 
-`cordis.yml` 与 `web.yml` 是启动器读取的默认组合，共 26 个插件。同 id 整行替换，
+`cordis.yml` 与 `web.yml` 是启动器读取的默认组合，共 27 个插件。同 id 整行替换，
 新 id 追加；Web 接缝、搜索/抓取后端与对应工具都集中在 `web.yml`，增删后端只改那一处：
 
 ```bash
@@ -170,7 +173,7 @@ dsh --patch my.patch.yml   # 叠加覆盖层，可重复
 
 ## 测试
 
-140 个用例，按文件运行：
+171 个用例，按文件运行：
 
 ```bash
 node --import tsx --test tests/turn.spec.ts        # 内核
@@ -194,5 +197,6 @@ robots 合规、静态与渲染抓取、分页串联、来源追溯与导出；�
 ## 其他文档
 
 - [架构说明](docs/architecture.md)
+- [工具经验插件设计](docs/tool-experience.md)
 - [终端输出规范](docs/cli-output.md)
 - [Cordis 教程](docs/cordis-tutorial.md)

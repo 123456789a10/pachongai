@@ -64,6 +64,13 @@
 - id: tool-export
   name: '@coridis/tool-export'
 
+# ---- 经验记忆 -------------------------------------------------------------
+
+- id: tool-experience
+  name: '@coridis/tool-experience'
+  config:
+    storagePath: .coridis/experience/tools.json
+
 # ---- 采集 -----------------------------------------------------------------
 
 - id: tool-paginate

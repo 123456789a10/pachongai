@@ -6,7 +6,7 @@ const ENTRIES = catalogEntries(['deepseek', 'doubao'])
 
 test('清单按 provider 顺序拍平', () => {
   assert.equal(ENTRIES.length, MODEL_CATALOG['deepseek']!.length + MODEL_CATALOG['doubao']!.length)
-  assert.deepEqual(ENTRIES[0], { provider: 'deepseek', model: 'deepseek-chat' })
+  assert.deepEqual(ENTRIES[0], { provider: 'deepseek', model: 'deepseek-flash' })
   assert.deepEqual(ENTRIES[2], { provider: 'doubao', model: 'doubao-seed-2-1-pro-260915' })
 })
 
@@ -15,7 +15,7 @@ test('未知 provider 不产生条目', () => {
 })
 
 test('/model <编号> 按序号选中', () => {
-  assert.deepEqual(parseModelSelection('/model 2', ENTRIES), { provider: 'deepseek', model: 'deepseek-reasoner' })
+  assert.deepEqual(parseModelSelection('/model 2', ENTRIES), { provider: 'deepseek', model: 'deepseek-v4-pro' })
   assert.deepEqual(parseModelSelection('/model 3', ENTRIES), {
     provider: 'doubao',
     model: 'doubao-seed-2-1-pro-260915',

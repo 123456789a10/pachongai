@@ -25,7 +25,7 @@ import * as toolFs from '@coridis/tool-fs'
 import * as deepseek from '@coridis/llm-deepseek'
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const MODEL = process.env.DEEPSEEK_MODEL ?? 'deepseek-chat'
+const MODEL = process.env.DEEPSEEK_MODEL ?? 'deepseek-flash'
 const enabled = Boolean(process.env.DEEPSEEK_API_KEY)
 
 test('真实 DeepSeek：工具调用 + 最终回答', { skip: enabled ? false : '未配置 DEEPSEEK_API_KEY', timeout: 120_000 }, async () => {

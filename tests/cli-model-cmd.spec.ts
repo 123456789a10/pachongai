@@ -19,9 +19,9 @@ test('/model provider model 解析出两项', () => {
 })
 
 test('多余空白被忽略', () => {
-  assert.deepEqual(parseModelCommand('/model   deepseek    deepseek-chat  '), {
+  assert.deepEqual(parseModelCommand('/model   deepseek    deepseek-flash  '), {
     provider: 'deepseek',
-    model: 'deepseek-chat',
+    model: 'deepseek-flash',
   })
 })
 

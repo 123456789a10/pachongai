@@ -29,7 +29,7 @@ export interface Config {
 export const Config: z<Config> = z.object({
   apiKeyEnv: z.string().default('DEEPSEEK_API_KEY'),
   baseUrlEnv: z.string().default('DEEPSEEK_BASE_URL'),
-  defaultModel: z.string().default('deepseek-chat'),
+  defaultModel: z.string().default('deepseek-flash'),
   maxTokens: z.number().step(1).min(1).default(8192),
 })
 
@@ -39,7 +39,7 @@ export function apply(ctx: Context, config: Config): void {
     apiKeyEnv: config.apiKeyEnv ?? 'DEEPSEEK_API_KEY',
     baseUrlEnv: config.baseUrlEnv ?? 'DEEPSEEK_BASE_URL',
     defaultBaseUrl: 'https://api.deepseek.com',
-    defaultModel: config.defaultModel ?? 'deepseek-chat',
+    defaultModel: config.defaultModel ?? 'deepseek-flash',
     maxTokens: config.maxTokens ?? 8192,
   })
   ctx.effect(() => ctx.llm.registerAdapter(adapter), 'llm-deepseek:register')

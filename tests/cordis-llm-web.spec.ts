@@ -20,7 +20,7 @@ import WebRuntime, { type WebSearchProvider } from '@coridis/web'
 import * as deepseek from '@coridis/llm-deepseek'
 import * as webSearchDeepseek from '@coridis/web-search'
 
-const MODEL = process.env.DEEPSEEK_MODEL ?? 'deepseek-chat'
+const MODEL = process.env.DEEPSEEK_MODEL ?? 'deepseek-flash'
 
 /** 搜索 + 模型调用的最小消费者，只通过 ctx.web / ctx.llm 工作。 */
 class ResearchService extends Service {

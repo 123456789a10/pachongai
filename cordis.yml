@@ -29,7 +29,7 @@
   name: '@coridis/agent-loop'
   config:
     maxParallelToolCalls: 4
-    defaultModel: deepseek-chat
+    defaultModel: deepseek-flash
 
 - id: event-bridge
   name: '@coridis/obs-event-bridge'
@@ -44,7 +44,7 @@
   config:
     apiKeyEnv: DEEPSEEK_API_KEY
     baseUrlEnv: DEEPSEEK_BASE_URL
-    defaultModel: deepseek-chat
+    defaultModel: deepseek-flash
 
 - id: llm-doubao
   name: '@coridis/llm-doubao'

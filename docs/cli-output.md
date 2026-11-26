@@ -29,7 +29,7 @@
 ╭─ ▌ dsh 0.1 ─────────────────────────────────────── 插件式采集 agent ─╮
 │                                                                      │
 │ 会话  ec26edff                                                       │
-│ 模型  deepseek-chat                                                  │
+│ 模型  deepseek-flash                                                  │
 │ 目录  /root/agent-crowler                                            │
 │                                                                      │
 │ /help 命令   /model 切换   /history 历史   /trace 轨迹                │
@@ -56,7 +56,7 @@
 │ ✓ web_search 1.2s · 8 条结果 · 来源：中国新闻网、新华网、人民网       │
 ╰──────────────────────────────── 2 步 · 1 个工具 · 4.2s · /trace 展开 ─╯
 
-╭─ ✻ 回复 ─────────────────────────────────── deepseek-chat · 4.2s ─╮
+╭─ ✻ 回复 ─────────────────────────────────── deepseek-flash · 4.2s ─╮
 │ 今日要闻                                                          │
 │                                                                   │
 │ 已抓取中国新闻网的首页，前三条是：                                │
@@ -90,7 +90,7 @@
 列多或单元格过长时转为逐行卡片：
 
 ```text
-╭─ ✻ 回复 ─────────────────────────────────────────────── deepseek-chat ─╮
+╭─ ✻ 回复 ─────────────────────────────────────────────── deepseek-flash ─╮
 │                                                                        │
 │ • 11/24 周二                                                           │
 │   天气：白天是阴天，夜间仍是阴天                                       │
@@ -175,8 +175,8 @@ cachedWidth = Math.max(48, Math.min(columns - 2, 100))
 ```text
 › /model
 ╭─ 模型 ────────────────────────────────────────────────── 2 个 provider ─╮
-│ 1. deepseek / deepseek-chat                         当前                │
-│ 2. deepseek / deepseek-reasoner                                         │
+│ 1. deepseek / deepseek-flash                         当前                │
+│ 2. deepseek / deepseek-v4-pro                                         │
 │ 3. doubao / doubao-seed-2-1-pro-260915              缺凭据              │
 ╰────────────────────────────────────────────────────────────────────────╯
   用 /model <编号> 切换，也可 /model <provider> <model> 直接指定

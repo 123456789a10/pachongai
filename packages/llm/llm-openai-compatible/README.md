@@ -7,7 +7,7 @@ OpenAI 兼容协议的流式适配器基类。DeepSeek 与火山方舟（豆包�
 |---|---|---|
 | base URL | `https://api.deepseek.com` | `https://ark.cn-beijing.volces.com/api/v3` |
 | 凭据变量 | `DEEPSEEK_API_KEY` | `ARK_API_KEY` |
-| 默认模型 | `deepseek-chat` | `doubao-seed-2-1-pro-260915` |
+| 默认模型 | `deepseek-flash` | `doubao-seed-2-1-pro-260915` |
 
 因此把协议实现放在这里，provider 包只声明这三个值。
 

@@ -166,7 +166,7 @@ provider id 用 `<vendor>-official`。
 1. 新建 `packages/web/web-search-<vendor>/`；
 2. `inject = ['web']`，在 `apply` 里 `ctx.effect(() => ctx.web.registerSearchProvider(provider))`；
 3. 实现 `WebSearchProvider`：`id`、`available()`、`search()`；
-4. 在 `cordis.yml` 增加一行；需要固定时给 `web` 配 `searchProvider`；
+4. 在 `search.yml` 增加一行；需要固定时给 `web` 配 `searchProvider`；
 5. 写 provider 单测。工具、定义与 agent loop 均无需改动。
 
 ## 6. 契约调整
@@ -332,25 +332,49 @@ $$
 
 ## 9. 配置与装配
 
+搜索后端与 `web_search` 集中在 `search.yml`，接缝与抓取仍留在 `cordis.yml`：
+
 ```yaml
+# cordis.yml
 - id: web
   name: '@coridis/web'
   config:
     fetchProvider: 'deepseek-fetch-api'
     searchProvider: 'deepseek-search-api'
+```
 
+```yaml
+# search.yml：增删后端只改这个文件
 - id: web-search
   name: '@coridis/web-search'
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    baseUrlEnv: DEEPSEEK_BASE_URL
+    maxResults: 10
 
 - id: web-search-serper
   name: '@coridis/web-search-serper'
+  config:
+    apiKeyEnv: SERPER_API_KEY
+    maxResults: 10
 
 - id: web-search-tavily
   name: '@coridis/web-search-tavily'
+  config:
+    apiKeyEnv: TAVILY_API_KEY
+    maxResults: 10
+    searchDepth: basic
 
 - id: tool-web-search
   name: '@coridis/tool-web-search'
+  config:
+    quality: true
+    qualityThreshold: 0.7
 ```
+
+启动器按 `cordis.yml` → `search.yml` → preset → `--patch` 的顺序叠加；`search.yml`
+缺失表示不注册任何搜索后端。未设置 `backends` 时，后端在 `search.yml` 中的行序
+就是冷启动优先级；删除一行即移除该后端，`disabled: true` 可临时关闭。
 
 `tool-web-search` 的配置：
 

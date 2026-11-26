@@ -190,27 +190,62 @@ web_search({ queries })
 
 ## 5. 配置与装配
 
-`cordis.yml` 中搜索相关的行：
+搜索相关的配置集中在仓库根目录的 `search.yml`，`cordis.yml` 只保留接缝：
 
 ```yaml
+# cordis.yml
 - id: web
   name: '@coridis/web'
   config:
     fetchProvider: 'deepseek-fetch-api'
     searchProvider: 'deepseek-search-api'
+```
 
+```yaml
+# search.yml
 - id: web-search
   name: '@coridis/web-search'
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    baseUrlEnv: DEEPSEEK_BASE_URL
+    maxResults: 10
+    timeoutMs: 30000
 
 - id: web-search-serper
   name: '@coridis/web-search-serper'
+  config:
+    apiKeyEnv: SERPER_API_KEY
+    maxResults: 10
+    timeoutMs: 30000
 
 - id: web-search-tavily
   name: '@coridis/web-search-tavily'
+  config:
+    apiKeyEnv: TAVILY_API_KEY
+    maxResults: 10
+    timeoutMs: 30000
+    searchDepth: basic
 
 - id: tool-web-search
   name: '@coridis/tool-web-search'
+  config:
+    maxResults: 10
+    maxQueries: 10
+    timeoutMs: 30000
+    quality: true
+    qualityThreshold: 0.7
 ```
+
+增删后端的规则：
+
+1. **新增**：安装并构建新的 provider 包，在 `search.yml` 追加一个 `- id:` 块；
+2. **删除**：删掉对应块，或临时写 `disabled: true`；
+3. **调整优先级**：移动块的位置——未设置 `backends` 时，行序就是冷启动优先级；
+4. **改凭据变量名**：只改 `apiKeyEnv`，Key 本身仍放在 `.env`。
+
+启动器按 `cordis.yml` → `search.yml` → preset → `--patch` 的顺序叠加，因此 preset
+或补丁层也可以用同 `id` 覆盖 `search.yml` 的配置；`search.yml` 缺失时表示不注册
+任何搜索后端。
 
 `tool-web-search` 的配置：
 

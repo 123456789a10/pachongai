@@ -7,15 +7,22 @@ import { pathToFileURL } from 'node:url'
 import { parseRows } from '../apps/cli/src/index.ts'
 
 /**
- * 冒烟测试：`cordis.yml` 里每一行都必须能作为插件加载。
+ * 冒烟测试：装配文件里每一行都必须能作为插件加载。
  *
  * 这条用例来自一次真实事故：把契约包（只有抽象类）写进了装配清单，
  * `--dump-config` 一切正常，但真正 `pnpm dev "你好"` 时在加载阶段就崩了。
  * 只看配置不看加载，是查不出这类问题的。
+ *
+ * `search.yml` 与 `cordis.yml` 使用同一套行语法，搜索后端集中在那里配置。
  */
-test('cordis.yml 中每一行都能被 cordis 当作插件加载', async () => {
-  const rows = parseRows(readFileSync(resolve('cordis.yml'), 'utf8'))
+test('cordis.yml 与 search.yml 中每一行都能被 cordis 当作插件加载', async () => {
+  const rows = [
+    ...parseRows(readFileSync(resolve('cordis.yml'), 'utf8')),
+    ...parseRows(readFileSync(resolve('search.yml'), 'utf8')),
+  ]
   assert.ok(rows.length >= 20, `只解析出 ${rows.length} 行，装配文件可能没读到`)
+  assert.ok(rows.some((row) => row.id === 'web-search-serper'), 'search.yml 应包含 Serper 后端')
+  assert.ok(rows.some((row) => row.id === 'tool-web-search'), 'search.yml 应包含 web_search 配置')
 
   // 用 apps/cli 的解析上下文，否则 root 依赖里看不到 cli 自己的依赖
   const fromCli = createRequire(resolve('apps/cli/package.json'))

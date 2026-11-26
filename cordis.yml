@@ -91,20 +91,11 @@
   config:
     userAgent: coridis-bot/0.1
 
-- id: web-search
-  name: '@coridis/web-search'
-
-- id: web-search-serper
-  name: '@coridis/web-search-serper'
-
-- id: web-search-tavily
-  name: '@coridis/web-search-tavily'
+# 搜索后端（web-search / web-search-serper / web-search-tavily）与 web_search
+# 的配置集中在 search.yml：增删后端只改那一处。
 
 - id: tool-web
   name: '@coridis/tool-web'
-
-- id: tool-web-search
-  name: '@coridis/tool-web-search'
 
 # ---- HTML 解析 -------------------------------------------------------------
 

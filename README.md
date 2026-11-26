@@ -12,7 +12,7 @@
 - **能力接缝三角**：每个能力由 Service Definition、Service Provider、Consumer 三部分组成。
 - **注册即效应**：所有贡献通过 `ctx.effect()` / `ctx.on()` 安装，插件卸载时自动回退。
 - **模型可见 ⇔ 已记录**：模型请求必须能从追加式会话日志重建。
-- **组合而非补丁核心**：通过 `cordis.yml` 的行与 patch 层扩展，没有需要修改的特权内核。
+- **组合而非补丁核心**：通过 `cordis.yml`、`search.yml` 的行与 patch 层扩展，没有需要修改的特权内核。
 
 > **当前状态**：核心内核、网页采集链路与交互界面已落地。26 个插件、7 个工具，
 > 覆盖抓取（静态 / 渲染）、robots 合规、结构化抽取、分页采集、需求解析与 CSV 导出。
@@ -59,6 +59,7 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 ```text
 .
 ├── cordis.yml                    # 默认装配（base profile）
+├── search.yml                    # 搜索后端与 web_search 配置：增删后端只改这里
 ├── scripts/dsh                   # 启动器（tsx 直跑源码）
 ├── apps/
 │   └── cli/                      # @coridis/cli：唯一启动入口
@@ -140,7 +141,8 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 
 ## 装配
 
-`cordis.yml` 是启动器读取的默认组合，26 个插件。同 id 整行替换，新 id 追加：
+`cordis.yml` 与 `search.yml` 是启动器读取的默认组合，共 26 个插件。同 id 整行替换，
+新 id 追加；搜索后端的增删只改 `search.yml`：
 
 ```bash
 pnpm install && pnpm build

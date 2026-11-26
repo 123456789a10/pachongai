@@ -16,7 +16,7 @@ dsh --profile minimal --dump-config   # 只看合并结果
 
 ## 写法
 
-覆盖行与 `cordis.yml` 语法一致，同 `id` 整行替换，新 `id` 追加；
+覆盖行与 `cordis.yml` / `search.yml` 语法一致，同 `id` 整行替换，新 `id` 追加；
 `disabled: true` 用来关掉某一行：
 
 ```yaml
@@ -24,7 +24,7 @@ dsh --profile minimal --dump-config   # 只看合并结果
   disabled: true
 ```
 
-组合顺序：`cordis.yml` → `presets/<名字>.yml` → `--patch`。
+组合顺序：`cordis.yml` → `search.yml` → `presets/<名字>.yml` → `--patch`。
 被 `disabled` 标记的行在组合结束后统一过滤，因此 preset 只是声明，不是分支。
 
 ## 为什么不做成「一套完整配置的副本」

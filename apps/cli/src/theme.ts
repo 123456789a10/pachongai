@@ -1,9 +1,9 @@
 /**
  * 终端着色、宽度计算与静态边框（零依赖）。
  *
- * 版心统一：横幅、工具、回复与输入区共用一列宽度，视觉上是一条竖直的轴线。
- * 边框全部是静态的——只包已经打印完的输出；输入区只用上下两条横线，
- * 避免全屏 TUI 的光标定位与 resize 错位。
+ * 版心统一：横幅、工具与回复共用一列宽度，视觉上是一条竖直的轴线。
+ * 输入区上下横线铺满终端宽度，与卡片边框用不同颜色区分。
+ * 宽度每次渲染时按当前终端列数计算，缩放后新输出立即适配。
  *
  * @module @coridis/cli/theme
  */
@@ -23,20 +23,23 @@ export const red = paint('38;5;167')
 export const dim = paint('38;5;250')
 /** 边框、提示、摘要。 */
 export const faint = paint('38;5;244')
+/** 静态卡片的边框：与输入区的青绿区分开。 */
+export const frame = paint('38;5;110')
+/** 加粗。 */
 export const bold = paint('1')
 /** 反显：切换前景/背景，随终端主题自适应。 */
 export const reverse = paint('7')
 
-let cachedWidth: number | undefined
-
-/** 版心宽度：所有卡片与输入区共用，启动时测量一次并固定。 */
+/** 版心宽度：所有卡片共用，每次渲染按当前终端列数计算。 */
 export function replyWidth(): number {
-  if (cachedWidth === undefined) {
-    // columns 在部分终端（script、某些 SSH 客户端）会报 0，必须用 || 兜底
-    const columns = process.stdout.columns || 100
-    cachedWidth = Math.max(48, Math.min(columns - 2, 100))
-  }
-  return cachedWidth
+  // columns 在部分终端（script、某些 SSH 客户端）会报 0，必须用 || 兜底
+  const columns = process.stdout.columns || 100
+  return Math.max(24, Math.min(columns - 2, 100))
+}
+
+/** 输入区横线宽度：铺满终端，非 TTY 时退回版心宽度。 */
+export function inputWidth(): number {
+  return process.stdout.columns || replyWidth()
 }
 
 /** 单个码点的显示宽度：CJK 与全角标点占两列。 */
@@ -88,7 +91,7 @@ export interface BannerInfo {
 export function boxLine(content: string, width = replyWidth()): string {
   const inner = width - 4
   const body = visibleWidth(content) > inner ? truncateWidth(content, inner) : content
-  return `${faint('│')} ${body}${' '.repeat(Math.max(0, inner - visibleWidth(body)))} ${faint('│')}`
+  return `${frame('│')} ${body}${' '.repeat(Math.max(0, inner - visibleWidth(body)))} ${frame('│')}`
 }
 
 /**
@@ -104,11 +107,11 @@ export function boxTop(title: string, width = replyWidth(), aside = ''): string 
   const fill = width - 2 - labelWidth - asideWidth - 1
   if (fill < 1 && aside) return boxTop(title, width)
   return [
-    faint('╭─'),
+    frame('╭─'),
     label,
-    faint('─'.repeat(Math.max(0, fill))),
-    aside ? faint(`${asideLabel}─`) : '',
-    faint('╮'),
+    frame('─'.repeat(Math.max(0, fill))),
+    aside ? `${faint(asideLabel)}${frame('─')}` : '',
+    frame('╮'),
   ].join('')
 }
 
@@ -118,10 +121,10 @@ export function boxTop(title: string, width = replyWidth(), aside = ''): string 
  */
 export function boxBottom(note = '', width = replyWidth()): string {
   const text = note ? truncateWidth(note, Math.max(0, width - 8)) : ''
-  if (!text) return faint(`╰${'─'.repeat(Math.max(0, width - 2))}╯`)
+  if (!text) return frame(`╰${'─'.repeat(Math.max(0, width - 2))}╯`)
   const label = ` ${text} `
   const fill = Math.max(0, width - visibleWidth(label) - 3)
-  return `${faint('╰')}${faint('─'.repeat(fill))}${faint(label)}${faint('─╯')}`
+  return `${frame('╰')}${frame('─'.repeat(fill))}${faint(label)}${frame('─╯')}`
 }
 
 /**
@@ -158,14 +161,14 @@ export function renderBanner(info: BannerInfo): string {
   ].join('\n')
 }
 
-/** 输入区顶部边框。 */
+/** 输入区顶部边框：铺满终端宽度。 */
 export function inputOpen(): string {
-  return teal('─'.repeat(replyWidth()))
+  return teal('─'.repeat(inputWidth()))
 }
 
-/** 输入区底部边框。 */
+/** 输入区底部边框：铺满终端宽度。 */
 export function inputClose(): string {
-  return teal('─'.repeat(replyWidth()))
+  return teal('─'.repeat(inputWidth()))
 }
 
 /** 终端是否支持光标控制；输入区要预留一行给 readline。 */

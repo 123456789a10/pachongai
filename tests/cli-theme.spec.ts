@@ -31,9 +31,25 @@ test('wrapText 忽略 ANSI 转义宽度，并在换行处补 reset', () => {
   assert.deepEqual(lines.map((line) => stripAnsi(line)), ['abc', 'def'])
 })
 
-test('输入区上下边框与版心同宽', () => {
-  assert.equal(displayWidth(stripAnsi(inputOpen())), replyWidth())
-  assert.equal(displayWidth(stripAnsi(inputClose())), replyWidth())
+test('输入区上下边框铺满终端宽度', () => {
+  const expected = process.stdout.columns || replyWidth()
+  assert.equal(displayWidth(stripAnsi(inputOpen())), expected)
+  assert.equal(displayWidth(stripAnsi(inputClose())), expected)
+})
+
+test('版心与输入区宽度随终端列数变化', () => {
+  const columns = process.stdout.columns
+  try {
+    Object.defineProperty(process.stdout, 'columns', { value: 60, configurable: true })
+    assert.equal(replyWidth(), 58)
+    assert.equal(displayWidth(stripAnsi(inputOpen())), 60)
+
+    Object.defineProperty(process.stdout, 'columns', { value: 140, configurable: true })
+    assert.equal(replyWidth(), 100)
+    assert.equal(displayWidth(stripAnsi(inputOpen())), 140)
+  } finally {
+    Object.defineProperty(process.stdout, 'columns', { value: columns, configurable: true })
+  }
 })
 
 test('truncateWidth 不把 ANSI 转义算进宽度', () => {

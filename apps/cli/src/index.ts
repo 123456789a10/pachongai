@@ -23,17 +23,20 @@ import {
   blue,
   bold,
   box,
+  displayWidth,
   failureMark,
   faint,
   hint,
   inputClose,
   inputOpen,
+  inputWidth,
   interactiveFrame,
   promptMark,
   red,
   renderBanner,
   replyWidth,
   teal,
+  visibleWidth,
 } from './theme.js'
 import { renderMarkdown } from './markdown.js'
 import {
@@ -425,8 +428,8 @@ export async function main(argv: readonly string[]): Promise<void> {
   for (;;) {
     // 输入区前统一空一行：横幅、回复与命令输出的收尾都由这一处负责
     console.log('')
+    let topWidth = inputWidth()
     process.stdout.write(`${inputOpen()}\n`)
-    const bottom = inputClose()
     let answered = false
     rl.once('line', () => {
       answered = true
@@ -436,13 +439,28 @@ export async function main(argv: readonly string[]): Promise<void> {
     // 用 DECSC/DECRC 保存光标，画完底边再回到输入位置。
     const paintBottom = (_text: string, key: { name?: string }): void => {
       if (answered || key.name === 'return') return
-      process.stdout.write(`\u001b7\u001b[1B\r\u001b[2K${bottom}\u001b8`)
+      process.stdout.write(`\u001b7\u001b[1B\r\u001b[2K${inputClose()}\u001b8`)
+    }
+
+    // 终端缩放后重绘输入区：上移到旧顶边，清掉整块再按新宽度画回来。
+    const redraw = (): void => {
+      if (answered) return
+      const columns = Math.max(1, process.stdout.columns || replyWidth())
+      const promptWidth = visibleWidth(promptMark())
+      const rows = Math.max(1, Math.ceil((promptWidth + displayWidth(rl.line)) / columns))
+      const topRows = Math.max(1, Math.ceil(topWidth / columns))
+      process.stdout.write(`\u001b[${topRows + rows - 1}A\r\u001b[J`)
+      process.stdout.write(`${inputOpen()}\n`)
+      topWidth = inputWidth()
+      rl.prompt(true)
+      process.stdout.write(`\u001b7\u001b[1B\r\u001b[2K${inputClose()}\u001b[J\u001b8`)
     }
 
     const question = rl.question(promptMark()).catch(() => null)
     if (interactiveFrame()) {
-      process.stdout.write(`\u001b7\n${bottom}\u001b8`)
+      process.stdout.write(`\u001b7\n${inputClose()}\u001b8`)
       process.stdin.on('keypress', paintBottom)
+      process.stdout.on('resize', redraw)
     }
 
     // question 在 stdin 已经关闭时不会返回；与 close 事件竞争，读完了就退出
@@ -453,10 +471,11 @@ export async function main(argv: readonly string[]): Promise<void> {
 
     if (interactiveFrame()) {
       process.stdin.off('keypress', paintBottom)
+      process.stdout.off('resize', redraw)
       // 回车后光标还停在输入行：第一个 LF 跨过底边，第二个 LF 才是输出起点
       process.stdout.write('\n\n')
     } else {
-      console.log(bottom)
+      console.log(inputClose())
     }
     if (input === null) break
     const line = input.trim()

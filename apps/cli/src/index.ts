@@ -646,32 +646,6 @@ export async function main(argv: readonly string[]): Promise<void> {
         continue
       }
 
-      if (command === '/trace') {
-        if (turns.length === 0) {
-          console.log(hint('还没有可展开的轨迹。'))
-          continue
-        }
-        if (argument === 'all') {
-          turns.forEach((turn, index) => {
-            console.log(
-              box(bold(`第 ${index + 1} 轮`), formatTraceBody(turn.trace), replyWidth(), traceSummary(turn.trace)),
-            )
-            console.log('')
-          })
-          continue
-        }
-        const index = argument === undefined ? turns.length : Number(argument)
-        const turn = turns[index - 1]
-        if (!turn) {
-          console.log(failureMark(`没有第 ${argument} 轮对话`))
-          continue
-        }
-        console.log(
-          box(bold(`第 ${index} 轮`), formatTraceBody(turn.trace), replyWidth(), traceSummary(turn.trace)),
-        )
-        continue
-      }
-
       if (command === '/model') {
         const parts = line.trim().split(/\s+/)
         const chosen = parseModelSelection(line, entries)

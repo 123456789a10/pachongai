@@ -1,7 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import Tools from '@coridis/tools'
+import FsLocal from '@coridis/fs-local'
 import Web, { type WebSearchProvider, type WebSearchSource } from '@coridis/web'
 import * as ToolWebSearch from '@coridis/tool-web-search'
 
@@ -52,6 +56,20 @@ async function setup(
   const ctx = new Context()
   await ctx.plugin(Tools)
   await ctx.plugin(Web)
+  for (const provider of providers) ctx.web.registerSearchProvider(provider)
+  await ctx.plugin(ToolWebSearch as never, config as never)
+  return ctx
+}
+
+async function setupWithFs(
+  providers: WebSearchProvider[],
+  root: string,
+  config: Record<string, unknown> = {},
+): Promise<Context> {
+  const ctx = new Context()
+  await ctx.plugin(Tools)
+  await ctx.plugin(Web)
+  await ctx.plugin(FsLocal as never, { cwd: root } as never)
   for (const provider of providers) ctx.web.registerSearchProvider(provider)
   await ctx.plugin(ToolWebSearch as never, config as never)
   return ctx
@@ -159,4 +177,47 @@ test('关闭质量优先时全部后端并发', async () => {
   assert.deepEqual(calls.sort(), ['a', 'b'])
   assert.match(result!.content, /a-1/)
   assert.match(result!.content, /b-1/)
+})
+
+test('重启后按持久化的后端经验选择首个后端', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'coridis-search-memory-'))
+  try {
+    const firstCalls: string[] = []
+    const first = await setupWithFs(
+      [stub('a', [], firstCalls), stub('b', rich('b'), firstCalls)],
+      root,
+    )
+    await first.tools.execute(
+      [{ id: 'c1', name: 'web_search', arguments: { queries: ['q'] } }],
+      { signal },
+    )
+    assert.deepEqual(firstCalls, ['a', 'b'])
+
+    const file = join(root, '.dsh/memory/search-backends.json')
+    let saved = false
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      try {
+        const text = await readFile(file, 'utf8')
+        saved = text.includes('"a"') && text.includes('"b"')
+        if (saved) break
+      } catch {
+        // 写入排在工具结果之后，稍等再读。
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.ok(saved, '后端经验应写入 .dsh')
+
+    const secondCalls: string[] = []
+    const second = await setupWithFs(
+      [stub('a', [], secondCalls), stub('b', rich('b'), secondCalls)],
+      root,
+    )
+    await second.tools.execute(
+      [{ id: 'c2', name: 'web_search', arguments: { queries: ['q'] } }],
+      { signal },
+    )
+    assert.deepEqual(secondCalls, ['b'])
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+  }
 })

@@ -3,7 +3,8 @@
 本文讨论如何把 `web_search` 从「通用的网页检索」升级为「对接 DeepSeek Search API，
 并可继续接入同类搜索后端」。文档先给结论，再给接口事实、差距、目录结构与迁移步骤。
 
-状态：已实现（2026-11-19）；2026-11-26 扩展为三个搜索后端，并加入质量优先编排。
+状态：已实现（2026-11-19）；2026-11-26 扩展为三个搜索后端，加入质量优先编排与
+`.dsh` 后端经验持久化。
 实现范围与取舍见文末第 12 节。
 
 ## 1. 目标与非目标
@@ -13,7 +14,8 @@
 1. `web_search` 的调用方式与 DeepSeek Harness 官方一致：一次调用接受多个检索词。
 2. 搜索后端实现 DeepSeek Search API（`POST /v1/tools/search`）。
 3. 新增同类后端时只增加一个 provider 包，不改定义、不改工具、不改 agent loop。
-4. 模型可见 ⇔ 已记录：搜索结果仍作为工具结果写入会话日志，不引入进程内隐式状态。
+4. 模型可见 ⇔ 已记录：搜索结果仍作为工具结果写入会话日志；后端经验只影响请求路由，
+   不进入模型上下文。
 
 非目标：
 
@@ -281,7 +283,7 @@ if (!response.ok) {
 
 1. 校验 `queries` 非空、每条非空白、至多 `maxQueries`（默认 10）条，按首次出现顺序去重；
 2. 选择后端：`backends` 留空时使用全部可用 provider，否则按配置顺序取用；
-3. 排序：质量优先模式下按后端的历史质量分降序排列，分数相同时保持配置顺序；
+3. 排序：质量优先模式下按后端的历史排序分降序排列，同分保持配置顺序；
 4. 首轮只把每个检索词发给排在最前的后端，单次上限 `maxResults`（默认 10）；
 5. 首轮结果低于 `qualityThreshold` 的检索词，第二轮并发发给其余后端；
 6. 失败的「检索词 × 后端」组合记入失败列表，不影响其他组合；
@@ -301,15 +303,25 @@ q = 0.6 \cdot \frac{\min(n, 3)}{3} + 0.25 \cdot \frac{t + s}{2} + 0.15 \cdot \fr
 $$
 
 三项分别对应「够不够用」「信息是否完整」「来源是否集中」，\(q \in [0,1]\)。
-排序器为每个后端维护质量分的指数移动平均
+排序器只在成功检索时更新质量分的指数移动平均
 
 $$
 \bar{q}_{k+1} = (1-\alpha)\,\bar{q}_k + \alpha\, q_{k+1}, \qquad \alpha = 0.5,
 $$
 
-初次出现时 \(\bar{q}\) 直接取本次得分，因此冷启动下所有后端同为 0，按配置顺序决胜。
-排序器随插件实例存活，只在内存中，不写入会话日志：它影响的是检索策略，
-不改变模型可见内容。
+失败不改变 \(\bar{q}\)，但会降低成功率。设尝试 \(n\) 次、失败 \(f\) 次，排序分为
+
+$$
+s = \bar{q} \cdot \frac{n-f}{n}.
+$$
+
+从未尝试过的后端取先验分 \(s = 0.5\)，因此冷启动时全部同分，按配置顺序决胜。
+失败也参与选择，避免一个曾经成功的后端在持续超时后仍占据首位。
+
+经验默认写入 `.dsh/memory/search-backends.json`，启动时读回；每 `exploreEvery`
+次检索（默认 10）把最久未用的后端提到首位，给新后端和状态变化留采样机会。
+文件只含后端 id 与聚合统计，不含检索词、结果内容或凭据。经验不写入会话日志：
+它影响的是检索策略，不改变模型可见内容。
 
 代价是有上限的：质量达标时只付一次请求；不达标时至多多付一轮。若部署方不在乎
 这份额外请求，配置 `quality: false` 即退化为全部后端并发，行为与旧版一致。
@@ -402,6 +414,9 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
 | `timeoutMs` | 30000 | 单次工具调用超时 |
 | `quality` | true | 是否按检索质量调整后端优先级 |
 | `qualityThreshold` | 0.7 | 首轮低于该质量分时升级到其余后端 |
+| `memoryPath` | `.dsh/memory/search-backends.json` | 后端经验文件；留空关闭持久化 |
+| `persist` | true | 关闭后只在当前进程内累积 |
+| `exploreEvery` | 10 | 每隔多少次检索探索最久未用的后端；0 关闭 |
 
 `web-search` 的配置：
 
@@ -447,8 +462,9 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/web-search-serper.spec.ts` | Serper 请求体、鉴权、`organic` 映射、截断、错误归一 |
 | `tests/web-search-tavily.spec.ts` | Tavily 请求体、`include_raw_content`、`results` 与 `answer` 映射、错误归一 |
 | `tests/web-search-tool.spec.ts` | 多查询校验、去重、合并、截断与格式 |
-| `tests/tool-web-search.spec.ts` | 质量优先编排、升级、跨调用优先级调整、合并去重、失败归因、全失败报错 |
-| `tests/web-search-ranking.spec.ts` | 质量分公式与指数移动平均排序器 |
+| `tests/tool-web-search.spec.ts` | 质量优先编排、升级、跨调用优先级调整、重启后恢复经验、合并去重、失败归因、全失败报错 |
+| `tests/web-search-ranking.spec.ts` | 质量分公式、失败惩罚、探索周期与快照恢复 |
+| `tests/web-search-memory.spec.ts` | `.dsh` 写入与恢复、损坏回退、未知版本只读 |
 | `tests/web-provider.spec.ts` | 抓取 provider 的选择、配置缺失与歧义 |
 | `tests/web-search-multi.spec.ts` | 多搜索后端：歧义、配置优先、请求级覆盖、dispose、重复 id、接缝截断、失败切换、取消不切换、工具切换 |
 | `tests/search-probe.mjs` | 真实 Key 的联调脚本，保持辅助脚本命名 |
@@ -500,3 +516,8 @@ provider 测试用假的 `fetch` 注入，不访问网络；工具测试注册�
 - `tool-web-search` 增加质量分与指数移动平均排序器，首轮只请求优先级最高的后端，
   低于阈值才升级到其余后端（见第 8 节）。接口映射、公式与配置细节另见
   [多搜索后端与质量优先编排](./web-search-backends.md)。
+
+经验持久化（2026-11-26）：排序器不再只存内存。每次尝试（含失败）写入
+`.dsh/memory/search-backends.json`，启动时读回；排序分改为质量分与成功率的乘积，
+并每 `exploreEvery` 次检索探索一次最久未用的后端。文件格式与迁移见
+[`.dsh` 经验记忆](./dsh-memory.md)。

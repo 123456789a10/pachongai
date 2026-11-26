@@ -8,9 +8,11 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@coridis/fs'
 import { defineTool } from '@coridis/tools'
 import { Config, createSearchConfig, type SearchSettings } from './config.js'
 import { resolveBackends } from './backends/index.js'
+import { BackendMemory } from './memory.js'
 import { searchWithPriority } from './parallel.js'
 import { BackendRanker } from './ranking.js'
 import type { SearchArgs } from './types.js'
@@ -24,10 +26,20 @@ export const inject = ['tools', 'web']
 export { Config }
 export type { Config as WebSearchConfig } from './config.js'
 
-export function apply(ctx: Context, config: Config): void {
+export async function apply(ctx: Context, config: Config): Promise<void> {
   const settings = createSearchConfig(config)
   // 排序器随插件实例存活，把跨调用的检索表现累计为后端优先级。
-  const ranker = settings.quality ? new BackendRanker() : undefined
+  const ranker = settings.quality
+    ? new BackendRanker({ exploreEvery: settings.exploreEvery })
+    : undefined
+
+  // `fs` 是可选的：没有文件系统时仍能检索，只是经验不跨进程。
+  let memory: BackendMemory | undefined
+  if (ranker && settings.persist && settings.memoryPath) {
+    const fs = ctx.get('fs')
+    if (fs) memory = await BackendMemory.open(fs, settings.memoryPath, ranker)
+  }
+
   ctx.effect(
     () =>
       ctx.tools.register(
@@ -58,6 +70,8 @@ export function apply(ctx: Context, config: Config): void {
               { limit: settings.maxResults, threshold: settings.qualityThreshold, ranker },
               signal,
             )
+            // 先落经验再判断全失败：失败的尝试同样应影响下次选择。
+            if (memory) void memory.save()
             if (result.sources.length === 0 && result.failures.length > 0) {
               throw new Error(
                 `所有搜索后端都失败：${[...new Set(result.failures.map((failure) => failure.backend))].join(', ')}`,

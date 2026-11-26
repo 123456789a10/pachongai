@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -145,6 +145,31 @@ test('已从工具集移除的工具不再出现在经验段', async () => {
     dispose()
 
     assert.ok(!ctx.systemPrompt.assemble().text.includes('gone_tool'))
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+  }
+})
+
+test('旧版 .coridis 经验在新文件缺失时一次性迁移', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'coridis-experience-'))
+  try {
+    await mkdir(join(root, '.coridis/experience'), { recursive: true })
+    await writeFile(
+      join(root, '.coridis/experience/tools.json'),
+      JSON.stringify({
+        version: 1,
+        tools: {
+          read: { calls: 3, failures: 1, totalMs: 30, argKeys: {}, errors: {} },
+        },
+      }),
+    )
+
+    const storagePath = join(root, '.dsh/memory/tool-experience.json')
+    const ctx = await setup(root, { storagePath, persist: true, minCalls: 1 })
+    ctx.tools.register(fake('read', async () => 'ok'))
+
+    assert.match(ctx.systemPrompt.assemble().text, /read：3 次调用/)
+    assert.match(await readFile(storagePath, 'utf8'), /"read"/)
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
   }

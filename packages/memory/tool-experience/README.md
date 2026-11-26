@@ -41,7 +41,8 @@
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
-| `storagePath` | `.coridis/experience/tools.json` | 经验文件，相对启动目录 |
+| `storagePath` | `.dsh/memory/tool-experience.json` | 经验文件，相对启动目录 |
+| `legacyPath` | `.coridis/experience/tools.json` | 旧版经验文件；新文件不存在时一次性迁移，留空关闭 |
 | `persist` | true | 关闭后只在内存中累积 |
 | `prompt` | true | 是否注入系统提示词 |
 | `failureHint` | true | 是否在重复失败的结果后追加提示 |
@@ -61,4 +62,5 @@
 
 - 不修改 `@coridis/tools`，也不要求具体工具配合；
 - 不理解语义，只做可解释的统计；工具特有的深度经验应由该工具的插件另行贡献；
-- 经验文件位于 `.coridis/`，已被 git 忽略，不会进入仓库。
+- 经验文件位于 `.dsh/memory/`，已被 git 忽略，不会进入仓库；旧版
+  `.coridis/experience/tools.json` 会在新文件缺失时自动迁移。

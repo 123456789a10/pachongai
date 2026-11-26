@@ -3,6 +3,8 @@ import z from '@deepseek-ai/schemastery'
 export interface Config {
   /** 经验文件路径，相对于启动目录。 */
   storagePath?: string
+  /** 旧版经验文件；新文件不存在时一次性读入。留空关闭迁移。 */
+  legacyPath?: string
   /** 是否把经验写入磁盘；关闭后只在当前进程内累积。 */
   persist?: boolean
   /** 是否把经验段注入系统提示词。 */
@@ -18,7 +20,8 @@ export interface Config {
 }
 
 export const Config: z<Config> = z.object({
-  storagePath: z.string().default('.coridis/experience/tools.json'),
+  storagePath: z.string().default('.dsh/memory/tool-experience.json'),
+  legacyPath: z.string().default('.coridis/experience/tools.json'),
   persist: z.boolean().default(true),
   prompt: z.boolean().default(true),
   failureHint: z.boolean().default(true),
@@ -30,6 +33,7 @@ export const Config: z<Config> = z.object({
 /** 已解析的配置，所有字段都有确定值。 */
 export interface Settings {
   readonly storagePath: string
+  readonly legacyPath: string
   readonly persist: boolean
   readonly prompt: boolean
   readonly failureHint: boolean
@@ -40,7 +44,8 @@ export interface Settings {
 
 export function createSettings(config: Config = {}): Settings {
   return {
-    storagePath: config.storagePath ?? '.coridis/experience/tools.json',
+    storagePath: config.storagePath ?? '.dsh/memory/tool-experience.json',
+    legacyPath: config.legacyPath ?? '.coridis/experience/tools.json',
     persist: config.persist ?? true,
     prompt: config.prompt ?? true,
     failureHint: config.failureHint ?? true,

@@ -14,7 +14,7 @@
 1. 对全部工具生效，不需要工具作者改代码；
 2. 经验可解释：每条提示都能追溯到调用次数、失败文本或耗时；
 3. 默认安全：不记录参数值与完整输出，失败文本先脱敏；
-4. 跨进程沉淀：经验写入 `.coridis/experience/tools.json`，下次启动继续使用；
+4. 跨进程沉淀：经验写入 `.dsh/memory/tool-experience.json`，下次启动继续使用；
 5. 有界：提示词段有工具数上限与字符预算，不挤占其他提示词。
 
 非目标：
@@ -46,7 +46,7 @@ ctx.tools.execute()
   因此可以在结果返回前追加一条历史提示；
 - **影响下一步**：`ctx.systemPrompt.section()` 注册的段会在每个 step 重新组装，
   经验段用 getter 读取实时数据，不需要重新注册；
-- **持久化**：走 `ctx.fs` 接缝，和会话日志一样放在 `.coridis/` 下。
+- **持久化**：走 `ctx.fs` 接缝，和搜索后端经验一起放在 `.dsh/` 下。
 
 不触碰 `packages/core/**`，也不需要新增服务。
 
@@ -105,31 +105,43 @@ interface ToolStats {
 ## 5. 持久化
 
 ```text
-.coridis/
-├── sessions/              # 会话日志（已有）
-└── experience/
-    └── tools.json         # 工具经验（本插件）
+.dsh/
+└── memory/
+    ├── tool-experience.json    # 工具经验（本插件）
+    └── search-backends.json    # 搜索后端经验（tool-web-search）
 ```
+
+`.dsh` 与 `.coridis` 的分工、文件格式和迁移策略见
+[`.dsh` 经验记忆](./dsh-memory.md)。
 
 写入策略：
 
-1. 启动时读取一次，文件不存在或损坏则从空经验开始；
+1. 启动时读取一次，文件不存在则从空经验开始；解析失败时同样从空开始，
+   但不覆盖原文件；
 2. 每次记录后把当前快照排进写队列，队列串行执行，避免并发调用用旧快照覆盖新快照；
-3. 写失败不打断工具调用：经验只是建议，不应成为新的失败点。
+3. 写失败不打断工具调用：经验只是建议，不应成为新的失败点；
+4. 文件带 `version`；读取到未知版本时只读不写，避免旧代码覆盖新格式。
 
-`.coridis/` 已被 git 忽略，经验不会进入仓库。
+旧版路径 `.coridis/experience/tools.json` 在新文件不存在时会被读入，并立即写到
+`.dsh/memory/tool-experience.json`；旧文件保留不动。
+
+`.dsh/` 已被 git 忽略，经验不会进入仓库。
 
 ## 6. 与搜索后端排序器的区别
 
-`tool-web-search` 的 `BackendRanker` 也在积累经验，但它只影响「向哪个后端请求」，
-不进入模型可见内容；本插件影响的是模型看到什么。两者互不依赖：
+`tool-web-search` 的后端经验也在 `.dsh` 中积累，但它只影响「向哪个后端请求」，
+不进入模型可见内容；本插件影响的是模型看到什么。两者互不依赖，各自维护自己的
+文件：
 
-| | BackendRanker | tool-experience |
+| | 搜索后端经验 | tool-experience |
 |---|---|---|
 | 范围 | 仅 `web_search` 的后端 | 全部工具 |
-| 数据 | 每次检索的质量分 | 成功率、失败文本、耗时、参数键 |
+| 数据 | 每次尝试的成功/失败、质量分、耗时 | 成功率、失败文本、耗时、参数键 |
 | 影响 | 下一次请求哪个后端 | 下一次提示词与失败结果 |
-| 持久化 | 进程内 | `.coridis/experience/tools.json` |
+| 持久化 | `.dsh/memory/search-backends.json` | `.dsh/memory/tool-experience.json` |
+
+具体工具的特有经验由该工具的插件维护，不要求通用插件理解工具输出：搜索后端
+质量只有 `tool-web-search` 能准确归因，因此那份经验也由它写入。
 
 ## 7. 配置
 
@@ -139,11 +151,13 @@ interface ToolStats {
 - id: tool-experience
   name: '@coridis/tool-experience'
   config:
-    storagePath: .coridis/experience/tools.json
+    storagePath: .dsh/memory/tool-experience.json
 ```
 
-其余字段见包 README。插件依赖 `tools`、`systemPrompt`、`fs`，因此装配位置必须在
-`fs-local` 之后；否则启动器逐行 `await ctx.plugin()` 会等待一个尚未加载的服务。
+其余字段见包 README。`legacyPath` 默认指向 `.coridis/experience/tools.json`，
+用于一次性迁移；不需要迁移时留空。插件依赖 `tools`、`systemPrompt`、`fs`，因此
+装配位置必须在 `fs-local` 之后；否则启动器逐行 `await ctx.plugin()` 会等待一个
+尚未加载的服务。
 
 ## 8. 取舍
 

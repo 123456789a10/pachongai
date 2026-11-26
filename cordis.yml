@@ -69,7 +69,7 @@
 - id: tool-experience
   name: '@coridis/tool-experience'
   config:
-    storagePath: .coridis/experience/tools.json
+    storagePath: .dsh/memory/tool-experience.json
 
 # ---- 采集 -----------------------------------------------------------------
 

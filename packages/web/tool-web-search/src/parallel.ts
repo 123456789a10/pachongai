@@ -1,14 +1,13 @@
 import type { WebSearchSource } from '@coridis/web'
 import type { SearchBackend, ParallelSearchResult, SearchFailure } from './types.js'
 import { mergeSources } from './utils/merge.js'
-import { resultQuality, type BackendRanker } from './ranking.js'
+import { resultQuality, type BackendOutcome, type BackendRanker } from './ranking.js'
 
 interface Success {
   readonly queryIndex: number
   readonly backend: string
   readonly sources: readonly WebSearchSource[]
   readonly truncated: boolean
-  readonly quality: number
 }
 
 interface Pair {
@@ -40,12 +39,13 @@ export async function searchWithPriority(
   const ordered = options.ranker ? options.ranker.order(backends) : backends
   const successes: Success[] = []
   const failures: SearchFailure[] = []
+  const outcomes: BackendOutcome[] = []
 
   if (options.ranker === undefined) {
     const pairs = queries.flatMap((query, queryIndex) =>
       ordered.map((backend) => ({ queryIndex, query, backend })),
     )
-    await collect(pairs, options.limit, signal, successes, failures)
+    await collect(pairs, options.limit, signal, successes, failures, outcomes)
   } else {
     const primary = await collect(
       queries.map((query, queryIndex) => ({ queryIndex, query, backend: ordered[0]! })),
@@ -53,6 +53,7 @@ export async function searchWithPriority(
       signal,
       successes,
       failures,
+      outcomes,
     )
 
     const escalate = queries
@@ -66,12 +67,13 @@ export async function searchWithPriority(
       const pairs = escalate.flatMap((queryIndex) =>
         ordered.slice(1).map((backend) => ({ queryIndex, query: queries[queryIndex]!, backend })),
       )
-      await collect(pairs, options.limit, signal, successes, failures)
+      await collect(pairs, options.limit, signal, successes, failures, outcomes)
     }
   }
 
+  // 取消的调用不计入经验：半途而废的结果不代表后端表现。
   if (signal.aborted) throw signal.reason ?? new Error('检索已取消')
-  for (const success of successes) options.ranker?.record(success.backend, success.quality)
+  for (const outcome of outcomes) options.ranker?.record(outcome)
 
   const rank = new Map(ordered.map((backend, index) => [backend.id, index]))
   const orderedSuccesses = [...successes].sort(
@@ -98,26 +100,38 @@ async function collect(
   signal: AbortSignal,
   successes: Success[],
   failures: SearchFailure[],
+  outcomes: BackendOutcome[],
 ): Promise<Collected> {
-  const settled = await Promise.allSettled(
+  const settled = await Promise.all(
     pairs.map(async (pair) => {
-      const result = await pair.backend.search(pair.query, limit, signal)
-      return { pair, result }
+      const startedAt = Date.now()
+      try {
+        const result = await pair.backend.search(pair.query, limit, signal)
+        return { pair, ok: true as const, result, ms: Date.now() - startedAt }
+      } catch (error) {
+        return { pair, ok: false as const, error, ms: Date.now() - startedAt }
+      }
     }),
   )
 
   const touched = new Set<number>()
   const scores = new Map<number, number>()
-  for (const [index, outcome] of settled.entries()) {
-    const pair = pairs[index]!
-    if (outcome.status === 'fulfilled') {
-      const quality = resultQuality(outcome.value.result.sources)
+  for (const outcome of settled) {
+    const { pair, ms } = outcome
+    if (outcome.ok) {
+      const quality = resultQuality(outcome.result.sources)
       successes.push({
         queryIndex: pair.queryIndex,
         backend: pair.backend.id,
-        sources: outcome.value.result.sources,
-        truncated: outcome.value.result.truncated,
+        sources: outcome.result.sources,
+        truncated: outcome.result.truncated,
+      })
+      outcomes.push({
+        backend: pair.backend.id,
+        ok: true,
         quality,
+        ms,
+        at: Date.now(),
       })
       touched.add(pair.queryIndex)
       scores.set(pair.queryIndex, Math.max(scores.get(pair.queryIndex) ?? 0, quality))
@@ -125,7 +139,14 @@ async function collect(
       failures.push({
         query: pair.query,
         backend: pair.backend.id,
-        message: describe(outcome.reason),
+        message: describe(outcome.error),
+      })
+      outcomes.push({
+        backend: pair.backend.id,
+        ok: false,
+        quality: 0,
+        ms,
+        at: Date.now(),
       })
     }
   }

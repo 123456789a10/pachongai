@@ -60,7 +60,8 @@ context 贡献服务、类型化事件与可回退的副作用。没有需要打
 变成下一次请求的上下文。
 
 `web` 的搜索 provider 现有 DeepSeek Search、Serper 与 Tavily，`tool-web-search`
-在运行时按检索质量排序这些后端；抓取 provider 有 DeepSeek Fetch 与无头 Chrome，
+在运行时按历史表现排序这些后端，并把成功/失败经验写入
+`.dsh/memory/search-backends.json`；抓取 provider 有 DeepSeek Fetch 与无头 Chrome，
 由 `fetchProvider` 选定。`web` 只负责注册与选择，本身不参与编排。
 
 ## 3. Turn / Step 流程

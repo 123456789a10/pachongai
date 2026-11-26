@@ -29,6 +29,7 @@
     "@deepseek-ai/cordis": "^4.0.5"
   },
   "dependencies": {
+    "@coridis/fs": "workspace:*",
     "@coridis/tools": "workspace:*",
     "@coridis/web": "workspace:*",
     "@deepseek-ai/schemastery": "^3.18.5"

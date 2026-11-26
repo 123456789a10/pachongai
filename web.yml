@@ -68,6 +68,11 @@
     timeoutMs: 30000
     quality: true
     qualityThreshold: 0.7
+    # 后端经验跨进程保存在 .dsh/memory/search-backends.json；
+    # 每 10 次检索抽一次最久未用的后端，避免新后端一直排不到前面。
+    memoryPath: .dsh/memory/search-backends.json
+    persist: true
+    exploreEvery: 10
 
 - id: tool-web
   name: '@coridis/tool-web'

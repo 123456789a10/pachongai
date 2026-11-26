@@ -28,7 +28,12 @@ export type { Config as ToolExperienceConfig }
 
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const settings = createSettings(config)
-  const store = new ExperienceStore(ctx.fs, settings.storagePath, settings.persist)
+  const store = new ExperienceStore(
+    ctx.fs,
+    settings.storagePath,
+    settings.legacyPath,
+    settings.persist,
+  )
   await store.whenReady()
 
   ctx.effect(

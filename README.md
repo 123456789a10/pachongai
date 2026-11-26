@@ -114,7 +114,7 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 | `@coridis/agent` | Definition | `agents` | Agent 接口（含 `setModel`）、注册表、`agent/*` 事件 |
 | `@coridis/agent-loop` | Driver | `agentLoop` | 认领输入 → 请求 → 工具 → 落 turn/step 事件 |
 | `@coridis/obs-event-bridge` | Observer | 注入 `tools` | 从 `llm/stream` 与工具钩子推导界面事件，不改内核 |
-| `@coridis/tool-experience` | Consumer | 注入 `tools`、`systemPrompt`、`fs` | 按工具沉淀调用经验，注入提示词并在重复失败时补充提示 |
+| `@coridis/tool-experience` | Consumer | 注入 `tools`、`systemPrompt`、`fs` | 按工具沉淀调用经验（`.dsh`），注入提示词并在重复失败时补充提示 |
 | `@coridis/llm` | Definition | `llm` | 适配器注册、`isAvailable`、`llm/stream` 瀑布 |
 | `@coridis/llm-openai-compatible` | Base | — | SSE 流式协议实现，供 provider 复用 |
 | `@coridis/llm-deepseek` | Provider | 注入 `llm` | DeepSeek 适配器 |
@@ -134,7 +134,7 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 | `@coridis/web-search-tavily` | Provider | 注入 `web` | Tavily 搜索 |
 | `@coridis/robots` | Service | `robots` | RFC 9309 获取、缓存与判定 |
 | `@coridis/tool-web` | Consumer | 注入 `tools`、`web`、`robots` | `web_fetch` |
-| `@coridis/tool-web-search` | Consumer | 注入 `tools`、`web` | `web_search`：按质量优先级编排后端、合并去重与失败归因 |
+| `@coridis/tool-web-search` | Consumer | 注入 `tools`、`web`；可选 `fs` | `web_search`：按经验优先级编排后端、合并去重、失败归因，经验存 `.dsh` |
 | `@coridis/tool-paginate` | Consumer | 注入 `tools`、`web`、`html`、`robots` | `crawl_pages` |
 | `@coridis/crawl-planner` | Consumer | 注入 `tools` | `plan_crawl` |
 
@@ -173,7 +173,7 @@ dsh --patch my.patch.yml   # 叠加覆盖层，可重复
 
 ## 测试
 
-171 个用例，按文件运行：
+180 个用例，按文件运行：
 
 ```bash
 node --import tsx --test tests/turn.spec.ts        # 内核
@@ -198,5 +198,6 @@ robots 合规、静态与渲染抓取、分页串联、来源追溯与导出；�
 
 - [架构说明](docs/architecture.md)
 - [工具经验插件设计](docs/tool-experience.md)
+- [`.dsh` 经验记忆](docs/dsh-memory.md)
 - [终端输出规范](docs/cli-output.md)
 - [Cordis 教程](docs/cordis-tutorial.md)

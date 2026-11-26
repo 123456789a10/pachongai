@@ -31,25 +31,64 @@ test('同主机、缺摘要都会压低质量分', () => {
   assert.ok(duplicated < 1)
 })
 
-test('排序器冷启动保持配置顺序，记录后按平均分调整', () => {
+test('冷启动保持配置顺序，记录后按质量分调整', () => {
   const ranker = new BackendRanker()
   const backends = [{ id: 'a' }, { id: 'b' }]
 
   assert.deepEqual(ranker.order(backends).map((backend) => backend.id), ['a', 'b'])
 
-  ranker.record('a', 0)
-  ranker.record('b', 1)
+  ranker.record({ backend: 'a', ok: true, quality: 0, ms: 10 })
+  ranker.record({ backend: 'b', ok: true, quality: 1, ms: 10 })
   assert.deepEqual(ranker.order(backends).map((backend) => backend.id), ['b', 'a'])
 })
 
-test('多次记录按指数移动平均平滑', () => {
-  const ranker = new BackendRanker(0.5)
+test('多次成功按指数移动平均平滑', () => {
+  const ranker = new BackendRanker({ alpha: 0.5 })
 
-  ranker.record('a', 0)
-  ranker.record('a', 1)
+  ranker.record({ backend: 'a', ok: true, quality: 0, ms: 10 })
+  ranker.record({ backend: 'a', ok: true, quality: 1, ms: 10 })
+  assert.equal(ranker.snapshot()['a']?.quality, 0.5)
+
+  ranker.record({ backend: 'a', ok: true, quality: 1, ms: 10 })
+  assert.equal(ranker.snapshot()['a']?.quality, 0.75)
+})
+
+test('失败按成功率拉低排序分，长期失败的后端下沉', () => {
+  const ranker = new BackendRanker()
+
+  ranker.record({ backend: 'a', ok: true, quality: 1, ms: 10 })
+  ranker.record({ backend: 'a', ok: false, quality: 0, ms: 10 })
   assert.equal(ranker.score('a'), 0.5)
 
-  ranker.record('a', 1)
-  assert.equal(ranker.score('a'), 0.75)
-  assert.equal(ranker.score('unseen'), 0)
+  ranker.record({ backend: 'b', ok: true, quality: 0.8, ms: 10 })
+  assert.deepEqual(
+    ranker.order([{ id: 'a' }, { id: 'b' }]).map((backend) => backend.id),
+    ['b', 'a'],
+  )
+})
+
+test('按探索周期把最久未用的后端提到首位', () => {
+  const ranker = new BackendRanker({ exploreEvery: 2 })
+  const backends = [{ id: 'a' }, { id: 'b' }]
+
+  ranker.record({ backend: 'a', ok: true, quality: 1, ms: 10, at: 200 })
+  ranker.record({ backend: 'b', ok: true, quality: 0.9, ms: 10, at: 100 })
+
+  assert.deepEqual(ranker.order(backends).map((backend) => backend.id), ['a', 'b'])
+  assert.deepEqual(ranker.order(backends).map((backend) => backend.id), ['b', 'a'])
+})
+
+test('快照可以恢复排序分与最后一次尝试时间', () => {
+  const original = new BackendRanker({ exploreEvery: 2 })
+  original.record({ backend: 'a', ok: true, quality: 1, ms: 20, at: 100 })
+  original.record({ backend: 'b', ok: false, quality: 0, ms: 20, at: 200 })
+
+  const restored = new BackendRanker({ exploreEvery: 2 })
+  restored.restore(original.snapshot())
+  assert.equal(restored.score('a'), 1)
+  assert.equal(restored.score('b'), 0)
+  assert.deepEqual(
+    restored.order([{ id: 'b' }, { id: 'a' }]).map((backend) => backend.id),
+    ['a', 'b'],
+  )
 })

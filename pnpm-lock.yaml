@@ -17,6 +17,9 @@ importers:
       '@coridis/crawl-planner':
         specifier: workspace:*
         version: link:packages/crawl/crawl-planner
+      '@coridis/fs':
+        specifier: workspace:*
+        version: link:packages/fs/fs
       '@coridis/fs-local':
         specifier: workspace:*
         version: link:packages/fs/fs-local
@@ -508,6 +511,9 @@ importers:
 
   packages/web/tool-web-search:
     dependencies:
+      '@coridis/fs':
+        specifier: workspace:*
+        version: link:../../fs/fs
       '@coridis/tools':
         specifier: workspace:*
         version: link:../../core/tools

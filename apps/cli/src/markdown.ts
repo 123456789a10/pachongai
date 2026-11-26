@@ -137,12 +137,12 @@ export function renderMarkdown(text: string, width: number): string[] {
     }
     const quote = /^>\s?(.*)$/u.exec(trimmed)
     if (quote) {
-      out.push(`${faint('│')} ${inline(quote[1] ?? '')}`)
+      out.push(`${faint('▎')} ${inline(quote[1] ?? '')}`)
       continue
     }
     const list = /^(\s*)[-*+]\s+(.*)$/u.exec(raw)
     if (list) {
-      out.push(`${list[1] ?? ''}• ${inline(list[2] ?? '')}`)
+      out.push(`${list[1] ?? ''}${teal('•')} ${inline(list[2] ?? '')}`)
       continue
     }
     out.push(inline(raw))

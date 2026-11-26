@@ -1,8 +1,9 @@
 /**
- * 终端着色、宽度计算与横幅（零依赖）。
+ * 终端着色、宽度计算与静态边框（零依赖）。
  *
- * 用「反显」（SGR 7）画色块，而不是写死背景色：反显会随终端主题翻转，
- * 深色终端上是浅底深字，浅色终端上是深底浅字，两边都不会糊。
+ * 版心统一：横幅、工具、回复与输入区共用一列宽度，视觉上是一条竖直的轴线。
+ * 边框全部是静态的——只包已经打印完的输出；输入区只用上下两条横线，
+ * 避免全屏 TUI 的光标定位与 resize 错位。
  *
  * @module @coridis/cli/theme
  */
@@ -18,32 +19,24 @@ export const teal = paint('38;5;36')
 export const blue = paint('38;5;33')
 export const green = paint('38;5;71')
 export const red = paint('38;5;167')
-export const dim = paint('38;5;245')
-export const faint = paint('38;5;242')
+/** 正文说明、次要信息。 */
+export const dim = paint('38;5;250')
+/** 边框、提示、摘要。 */
+export const faint = paint('38;5;244')
 export const bold = paint('1')
 /** 反显：切换前景/背景，随终端主题自适应。 */
 export const reverse = paint('7')
 
 let cachedWidth: number | undefined
-let cachedReplyWidth: number | undefined
 
-/** 横幅宽度：启动时测量一次并固定。 */
-export function frameWidth(): number {
+/** 版心宽度：所有卡片与输入区共用，启动时测量一次并固定。 */
+export function replyWidth(): number {
   if (cachedWidth === undefined) {
     // columns 在部分终端（script、某些 SSH 客户端）会报 0，必须用 || 兜底
-    const columns = process.stdout.columns || 60
-    cachedWidth = Math.max(24, Math.min(columns - 2, 72))
+    const columns = process.stdout.columns || 100
+    cachedWidth = Math.max(48, Math.min(columns - 2, 100))
   }
   return cachedWidth
-}
-
-/** 对话区宽度：比横幅宽，长回答与表格有更多空间。 */
-export function replyWidth(): number {
-  if (cachedReplyWidth === undefined) {
-    const columns = process.stdout.columns || 80
-    cachedReplyWidth = Math.max(40, Math.min(columns - 2, 110))
-  }
-  return cachedReplyWidth
 }
 
 /** 单个码点的显示宽度：CJK 与全角标点占两列。 */
@@ -69,45 +62,99 @@ export function displayWidth(text: string): number {
   return total
 }
 
-/** 补空格到指定列宽；超宽则按列截断（不会把汉字切一半）。 */
-export function padToWidth(text: string, width: number): string {
-  let out = ''
-  let used = 0
-  for (const char of text) {
-    const w = charWidth(char.codePointAt(0) ?? 0)
-    if (used + w > width) return `${out}…`
-    out += char
-    used += w
-  }
-  return out + ' '.repeat(Math.max(0, width - used))
+const ANSI = /\u001b\[[0-9;]*m/gu
+
+/** 去掉 ANSI 转义，只用于测量可见宽度。 */
+export function stripAnsi(text: string): string {
+  return text.replace(ANSI, '')
 }
 
-/**
- * 满宽反白色块，用于用户消息。
- *
- * 反显只覆盖真正打印出来的字符，所以必须补齐到整宽，否则色块是断的。
- */
-export function band(text: string): string {
-  const width = frameWidth()
-  const inner = padToWidth(`› ${text}`, width - 1)
-  return reverse(` ${inner}`)
-}
-
-/** 一条横线。 */
-export function rule(): string {
-  return faint('─'.repeat(frameWidth()))
+/** 可见宽度。 */
+export function visibleWidth(text: string): number {
+  return displayWidth(stripAnsi(text))
 }
 
 /** 启动横幅。 */
-export function renderBanner(status: string): string {
+export interface BannerInfo {
+  readonly session: string
+  readonly model: string
+  readonly cwd: string
+}
+
+/**
+ * 版心内的内容行；宽度不足时按可见宽度截断，超长参数不会顶破右边框。
+ * @param content - 可以带 ANSI 转义。
+ */
+export function boxLine(content: string, width = replyWidth()): string {
+  const inner = width - 4
+  const body = visibleWidth(content) > inner ? truncateWidth(content, inner) : content
+  return `${faint('│')} ${body}${' '.repeat(Math.max(0, inner - visibleWidth(body)))} ${faint('│')}`
+}
+
+/**
+ * 顶部边框，标题靠左、附注靠右。
+ * @param title - 已上色的标题，函数不再包 bold，避免嵌套转义互相抵消。
+ * @param aside - 右侧附注；放不下时整段丢弃。
+ */
+export function boxTop(title: string, width = replyWidth(), aside = ''): string {
+  const label = ` ${title} `
+  const labelWidth = visibleWidth(label)
+  const asideLabel = aside ? ` ${aside} ` : ''
+  const asideWidth = aside ? visibleWidth(asideLabel) + 1 : 0
+  const fill = width - 2 - labelWidth - asideWidth - 1
+  if (fill < 1 && aside) return boxTop(title, width)
+  return [
+    faint('╭─'),
+    label,
+    faint('─'.repeat(Math.max(0, fill))),
+    aside ? faint(`${asideLabel}─`) : '',
+    faint('╮'),
+  ].join('')
+}
+
+/**
+ * 底部边框，可在右下角带一段附注。
+ * @param note - 纯文本附注，例如折叠摘要。
+ */
+export function boxBottom(note = '', width = replyWidth()): string {
+  const text = note ? truncateWidth(note, Math.max(0, width - 8)) : ''
+  if (!text) return faint(`╰${'─'.repeat(Math.max(0, width - 2))}╯`)
+  const label = ` ${text} `
+  const fill = Math.max(0, width - visibleWidth(label) - 3)
+  return `${faint('╰')}${faint('─'.repeat(fill))}${faint(label)}${faint('─╯')}`
+}
+
+/**
+ * 静态输出边框。
+ * @param title - 已上色的标题。
+ * @param lines - 正文行；过长时按显示宽度自动换行。
+ * @param width - 边框总宽度。
+ * @param aside - 右上角附注。
+ */
+export function box(title: string, lines: readonly string[], width = replyWidth(), aside = ''): string {
+  const inner = width - 4
+  const body = lines.flatMap((line) => wrapText(line, inner).map((part) => boxLine(part, width)))
+  return [boxTop(title, width, aside), ...body, boxBottom('', width)].join('\n')
+}
+
+/** 启动横幅：一张卡片，词标在标题栏，会话信息在正文。 */
+export function renderBanner(info: BannerInfo): string {
+  const width = replyWidth()
+  const row = (label: string, value: string): string => `${dim(label)}  ${value}`
   return [
     '',
-    `  ${teal('▌')} ${bold('dsh')} ${faint('0.1')}   ${dim('插件式采集 agent')}`,
-    `  ${faint('─'.repeat(Math.max(0, replyWidth() - 2)))}`,
-    `  ${dim(status)}`,
-    `  ${faint('/help 命令 · /model 切换 · /history 历史')}`,
-    `  ${faint('/trace 轨迹 · Ctrl+C 取消 · 文件可拖入')}`,
-    '',
+    boxTop(`${teal('▌')} ${bold('dsh 0.1')}`, width, '插件式采集 agent'),
+    boxLine('', width),
+    boxLine(row('会话', info.session), width),
+    boxLine(row('模型', info.model), width),
+    boxLine(row('目录', truncateWidth(info.cwd, Math.max(8, width - 12))), width),
+    boxLine('', width),
+    boxLine(
+      `${blue('/help')} 命令   ${blue('/model')} 切换   ${blue('/history')} 历史   ${blue('/trace')} 轨迹`,
+      width,
+    ),
+    boxLine(faint('Ctrl+C 取消 · 文件可直接拖入 · @ 补全路径'), width),
+    boxBottom('', width),
   ].join('\n')
 }
 
@@ -126,9 +173,9 @@ export function interactiveFrame(): boolean {
   return Boolean(process.stdout.isTTY)
 }
 
-/** 输入提示符：一个反显的小方块，表示「在这里输入」。 */
+/** 输入提示符：一个主色箭头，和回复里的 `✻` 区分开。 */
 export function promptMark(): string {
-  return `${reverse(' › ')} `
+  return `${teal(bold('›'))} `
 }
 
 /** 助手回复前缀。 */
@@ -154,18 +201,6 @@ export function failureMark(message: string): string {
 /** 提示行。 */
 export function hint(text: string): string {
   return faint(`  ${text}`)
-}
-
-/** 清空当前行并把光标移回行首，用于把回显的输入换成色块。 */
-export function clearLine(): string {
-  return ENABLED ? '\r\u001b[2K' : ''
-}
-
-const ANSI = /\u001b\[[0-9;]*m/gu
-
-/** 去掉 ANSI 转义，只用于测量可见宽度。 */
-export function stripAnsi(text: string): string {
-  return text.replace(ANSI, '')
 }
 
 const ANSI_TOKEN = /\u001b\[[0-9;]*m|./gu
@@ -213,43 +248,21 @@ export function wrapText(text: string, width: number): string[] {
   return lines
 }
 
-/** 按显示宽度截断并补省略号；用于不经过边框的单行输出。 */
+/** 按显示宽度截断并补省略号；ANSI 转义不占宽度，截断后补 reset。 */
 export function truncateWidth(text: string, width: number): string {
   if (width <= 0) return ''
-  if (displayWidth(text) <= width) return text
+  if (visibleWidth(text) <= width) return text
   let out = ''
   let used = 0
-  for (const char of text) {
-    const size = charWidth(char.codePointAt(0) ?? 0)
-    if (used + size > width - 1) break
-    out += char
+  for (const token of text.match(ANSI_TOKEN) ?? []) {
+    if (token.startsWith('\u001b[')) {
+      out += token
+      continue
+    }
+    const size = charWidth(token.codePointAt(0) ?? 0)
+    if (used + size > width - 1) return `${out}\u001b[0m…`
+    out += token
     used += size
   }
-  return `${out}…`
-}
-
-/** 补空格到指定显示宽度；超出时截断并加省略号。 */
-function padVisible(text: string, width: number): string {
-  const visible = displayWidth(stripAnsi(text))
-  if (visible <= width) return text + ' '.repeat(width - visible)
-  return `${padToWidth(stripAnsi(text), width - 1)}`
-}
-
-/**
- * 静态输出边框。只包内容，不包输入行，因此不需要光标定位。
- * @param title - 左上角标题。
- * @param lines - 正文行；过长时按显示宽度自动换行。
- * @param width - 边框总宽度，默认横幅宽度。
- */
-export function box(title: string, lines: readonly string[], width = frameWidth()): string {
-  const inner = width - 4
-  const label = ` ${title} `
-  const fill = Math.max(0, width - 3 - displayWidth(stripAnsi(label)))
-  const top = `${faint('╭─')}${bold(label)}${faint('─'.repeat(fill))}${faint('╮')}`
-
-  const body = lines.flatMap((line) =>
-    wrapText(line, inner).map((part) => `${faint('│')} ${padVisible(truncateWidth(part, inner), inner)} ${faint('│')}`),
-  )
-  const bottom = faint(`╰${'─'.repeat(Math.max(0, width - 2))}╯`)
-  return [top, ...body, bottom].join('\n')
+  return `${out}\u001b[0m…`
 }

@@ -8,7 +8,19 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@coridis/obs-event-bridge'
-import { bold, dim, displayWidth, faint, green, red, replyWidth, teal, truncateWidth } from './theme.js'
+import {
+  bold,
+  boxBottom,
+  boxLine,
+  boxTop,
+  dim,
+  faint,
+  green,
+  red,
+  replyWidth,
+  teal,
+  truncateWidth,
+} from './theme.js'
 
 export interface ToolTrace {
   readonly id: string
@@ -95,33 +107,28 @@ function firstLine(text: string, max: number): string {
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`
 }
 
-/** 一轮工具轨迹的顶部边框。 */
+/** 工具轨迹卡的顶部边框。 */
 export function formatTraceOpen(): string {
-  return `  ${faint('╭─')} ${faint('工具')}`
+  return boxTop(bold('工具'), replyWidth())
 }
 
-/** 工具开始执行的实时行；参数按对话区宽度截断。 */
+/** 工具开始执行的实时行；参数由边框按版心宽度截断。 */
 export function formatToolStart(tool: ToolTrace): string {
-  const head = `● ${tool.name} `
-  const room = Math.max(8, replyWidth() - 4 - displayWidth(head))
-  const args = truncateWidth(compactJson(tool.args, 400), room)
-  return `  ${faint('│')} ${teal('●')} ${bold(tool.name)} ${dim(args)}`
+  return boxLine(`${teal('●')} ${bold(tool.name)} ${dim(compactJson(tool.args, 400))}`)
 }
 
-/** 工具结束的实时行；结果按对话区宽度截断。 */
+/** 工具结束的实时行；结果由边框按版心宽度截断。 */
 export function formatToolEnd(tool: ToolTrace): string {
   const mark = tool.isError ? red('✗') : green('✓')
   const seconds = tool.durationMs === undefined ? '' : ` ${(tool.durationMs / 1000).toFixed(1)}s`
-  const head = `${tool.name}${seconds}`
-  const room = replyWidth() - 9 - displayWidth(head)
-  const flat = tool.result?.replace(/\s+/gu, ' ').trim() ?? ''
-  const tail = flat.length > 0 && room > 1 ? ` · ${truncateWidth(flat, room)}` : ''
-  return `  ${faint('│')} ${mark} ${bold(tool.name)}${faint(seconds)}${dim(tail)}`
+  const preview = tool.result?.replace(/\s+/gu, ' ').trim() ?? ''
+  const tail = preview ? `${faint(' · ')}${dim(preview)}` : ''
+  return boxLine(`${mark} ${bold(tool.name)}${faint(seconds)}${tail}`)
 }
 
-/** 折叠摘要行，闭合工具轨迹的竖线。 */
-export function formatTraceHint(trace: TurnTrace): string {
-  return `  ${faint('╰─')} ${faint(`trace · ${traceSummary(trace)} · /trace 展开`)}`
+/** 工具轨迹卡的底边，右下角带折叠摘要。 */
+export function formatTraceClose(trace: TurnTrace): string {
+  return boxBottom(`${traceSummary(trace)} · /trace 展开`)
 }
 
 /** 折叠摘要：步数、工具数与耗时。 */
@@ -138,9 +145,11 @@ export function formatTraceBody(trace: TurnTrace): string[] {
   trace.tools.forEach((tool, position) => {
     const mark = tool.isError ? red('✗') : green('✓')
     const seconds = tool.durationMs === undefined ? '' : ` · ${(tool.durationMs / 1000).toFixed(1)}s`
-    lines.push(`  ${position + 1}. ${mark} ${bold(tool.name)}${faint(seconds)}`)
-    lines.push(`     ${faint('参数')} ${dim(compactJson(tool.args, 120))}`)
-    if (tool.result) lines.push(`     ${faint('结果')} ${dim(firstLine(tool.result, 160))}`)
+    lines.push(`${position + 1}. ${mark} ${bold(tool.name)}${faint(seconds)}`)
+    lines.push(`   ${faint('参数')} ${dim(truncateWidth(compactJson(tool.args, 200), replyWidth() - 12))}`)
+    if (tool.result) {
+      lines.push(`   ${faint('结果')} ${dim(truncateWidth(firstLine(tool.result, 400), replyWidth() - 12))}`)
+    }
   })
   return lines
 }
@@ -159,7 +168,7 @@ export function formatHistoryList(turns: readonly TurnRecord[]): string {
   if (turns.length === 0) return '还没有对话历史。'
   return turns
     .map((turn, index) =>
-      `  ${index + 1}. ${firstLine(turn.user, 36)}  ${faint(`· ${traceSummary(turn.trace)}`)}`)
+      `${index + 1}. ${firstLine(turn.user, 36)}  ${faint(`· ${traceSummary(turn.trace)}`)}`)
     .join('\n')
 }
 

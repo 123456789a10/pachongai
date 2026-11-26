@@ -2,12 +2,15 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   box,
+  boxBottom,
+  boxLine,
+  boxTop,
   displayWidth,
-  frameWidth,
   inputClose,
   inputOpen,
   replyWidth,
   stripAnsi,
+  truncateWidth,
   wrapText,
 } from '../apps/cli/src/theme.ts'
 
@@ -28,18 +31,49 @@ test('wrapText 忽略 ANSI 转义宽度，并在换行处补 reset', () => {
   assert.deepEqual(lines.map((line) => stripAnsi(line)), ['abc', 'def'])
 })
 
-test('对话区比横幅宽', () => {
-  assert.ok(replyWidth() > frameWidth())
-})
-
-test('输入区上下边框与对话区同宽', () => {
+test('输入区上下边框与版心同宽', () => {
   assert.equal(displayWidth(stripAnsi(inputOpen())), replyWidth())
   assert.equal(displayWidth(stripAnsi(inputClose())), replyWidth())
 })
 
+test('truncateWidth 不把 ANSI 转义算进宽度', () => {
+  const text = '\u001b[32mabcdefghij\u001b[0m'
+  const cut = truncateWidth(text, 5)
+  assert.equal(displayWidth(stripAnsi(cut)), 5)
+  assert.ok(cut.endsWith('…'))
+  assert.ok(cut.includes('\u001b[0m'))
+})
+
 test('box 的每一行可见宽度一致', () => {
-  const width = frameWidth()
+  const width = replyWidth()
   const lines = box('标题', ['中文内容', 'second line']).split('\n')
   assert.equal(lines.length, 4)
   for (const line of lines) assert.equal(displayWidth(stripAnsi(line)), width)
+})
+
+test('boxTop 的附注靠右，放不下时丢弃', () => {
+  const width = 40
+  const top = boxTop('标题', width, 'deepseek-chat')
+  assert.equal(displayWidth(stripAnsi(top)), width)
+  assert.ok(stripAnsi(top).includes('deepseek-chat'))
+  assert.ok(stripAnsi(top).endsWith('╮'))
+
+  const narrow = boxTop('标题', 20, '一个很长很长很长很长的附注')
+  assert.equal(displayWidth(stripAnsi(narrow)), 20)
+  assert.ok(!stripAnsi(narrow).includes('附注'))
+})
+
+test('boxBottom 的附注靠右且不超宽', () => {
+  const width = 40
+  const bottom = boxBottom('2 步 · 1 个工具', width)
+  assert.equal(displayWidth(stripAnsi(bottom)), width)
+  assert.ok(stripAnsi(bottom).includes('1 个工具'))
+  assert.ok(stripAnsi(bottom).endsWith('─╯'))
+})
+
+test('boxLine 超宽内容被截断到版心内', () => {
+  const width = 32
+  const line = boxLine(`https://example.com/${'x'.repeat(80)}`, width)
+  assert.equal(displayWidth(stripAnsi(line)), width)
+  assert.ok(stripAnsi(line).endsWith(' │'))
 })

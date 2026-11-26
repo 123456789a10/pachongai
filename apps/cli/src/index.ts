@@ -20,15 +20,20 @@ import { completePath, describeAttachments, extractAttachments } from './attachm
 import { loadEnv } from './env.js'
 import {
   attachmentNote,
+  blue,
+  bold,
   box,
   failureMark,
+  faint,
   hint,
   inputClose,
   inputOpen,
   interactiveFrame,
   promptMark,
+  red,
   renderBanner,
   replyWidth,
+  teal,
 } from './theme.js'
 import { renderMarkdown } from './markdown.js'
 import {
@@ -37,9 +42,10 @@ import {
   formatToolEnd,
   formatToolStart,
   formatTraceBody,
-  formatTraceHint,
+  formatTraceClose,
   formatTraceOpen,
   formatTurnRecord,
+  traceSummary,
   type TurnRecord,
   type TurnTrace,
 } from './trace.js'
@@ -358,9 +364,15 @@ export async function main(argv: readonly string[]): Promise<void> {
 
   const showReply = (answer: string, trace: TurnTrace): void => {
     const width = replyWidth()
-    console.log(box('回复', renderMarkdown(answer, width - 4), width))
-    console.log(formatTraceHint(trace))
-    console.log('')
+    // 交互模式下实时轨迹卡还开着，这里收束它；单个 prompt 不打印卡片
+    if (liveTrace && trace.tools.length > 0) {
+      console.log(formatTraceClose(trace))
+      console.log('')
+    }
+    const seconds = ((trace.endedAt - trace.startedAt) / 1000).toFixed(1)
+    const model = ctx.agents.findBySession(session.id)?.model
+    const aside = [model, `${seconds}s`].filter(Boolean).join(' · ')
+    console.log(box(`${teal('✻')} ${bold('回复')}`, renderMarkdown(answer, width - 4), width, aside))
   }
 
   // 单次执行：跑完即退，供脚本与 CI 使用
@@ -391,7 +403,14 @@ export async function main(argv: readonly string[]): Promise<void> {
     completer: (line: string) => completePath(line, process.cwd()),
   })
   const provider = ctx.llm.defaultProvider
-  console.log(renderBanner(`会话 ${session.id.slice(0, 8)} · ${provider} · 就绪`))
+  const configured = rows.find((row) => row.id === 'agent-loop')?.config?.['defaultModel']
+  console.log(
+    renderBanner({
+      session: session.id.slice(0, 8),
+      model: typeof configured === 'string' ? configured : provider,
+      cwd: process.cwd(),
+    }),
+  )
   liveTrace = true
 
   // 交互模式下带了首轮消息：先答一条，再进循环
@@ -404,6 +423,8 @@ export async function main(argv: readonly string[]): Promise<void> {
     }
   }
   for (;;) {
+    // 输入区前统一空一行：横幅、回复与命令输出的收尾都由这一处负责
+    console.log('')
     process.stdout.write(`${inputOpen()}\n`)
     const bottom = inputClose()
     let answered = false
@@ -432,7 +453,8 @@ export async function main(argv: readonly string[]): Promise<void> {
 
     if (interactiveFrame()) {
       process.stdin.off('keypress', paintBottom)
-      process.stdout.write('\n')
+      // 回车后光标还停在输入行：第一个 LF 跨过底边，第二个 LF 才是输出起点
+      process.stdout.write('\n\n')
     } else {
       console.log(bottom)
     }
@@ -449,20 +471,27 @@ export async function main(argv: readonly string[]): Promise<void> {
       const current = ctx.agents.findBySession(session.id)
 
       if (command === '/help') {
-        console.log([
-          hint('命令：'),
-          hint('  /model [编号]        列出模型，或按编号切换'),
-          hint('  /history [轮次]      列出历史对话，或展开某一轮'),
-          hint('  /trace [轮次|all]    展开工具轨迹'),
-          hint('  /exit                退出'),
-          hint('其余输入直接作为任务；Ctrl+C 取消当前任务。'),
-        ].join('\n'))
+        console.log(
+          box(
+            bold('命令'),
+            [
+              `${blue('/model')} [编号]      列出模型，或按编号切换`,
+              `${blue('/history')} [轮次]    列出历史对话，或展开某一轮`,
+              `${blue('/trace')} [轮次|all]  展开工具轨迹`,
+              `${blue('/exit')}             退出`,
+              '',
+              faint('其余输入直接作为任务；Ctrl+C 取消当前任务。'),
+            ],
+            replyWidth(),
+            'dsh 0.1',
+          ),
+        )
         continue
       }
 
       if (command === '/history') {
         if (argument === undefined) {
-          console.log(box('历史对话', [formatHistoryList(turns)], replyWidth()))
+          console.log(box(bold('历史对话'), [formatHistoryList(turns)], replyWidth()))
           continue
         }
         const index = Number(argument)
@@ -471,7 +500,7 @@ export async function main(argv: readonly string[]): Promise<void> {
           console.log(failureMark(`没有第 ${argument} 轮对话`))
           continue
         }
-        console.log(box('对话', [formatTurnRecord(turn, index)], replyWidth()))
+        console.log(box(bold(`第 ${index} 轮`), [formatTurnRecord(turn, index)], replyWidth()))
         continue
       }
 
@@ -482,7 +511,9 @@ export async function main(argv: readonly string[]): Promise<void> {
         }
         if (argument === 'all') {
           turns.forEach((turn, index) => {
-            console.log(box(`第 ${index + 1} 轮 · 工具轨迹`, formatTraceBody(turn.trace), replyWidth()))
+            console.log(
+              box(bold(`第 ${index + 1} 轮`), formatTraceBody(turn.trace), replyWidth(), traceSummary(turn.trace)),
+            )
             console.log('')
           })
           continue
@@ -493,19 +524,24 @@ export async function main(argv: readonly string[]): Promise<void> {
           console.log(failureMark(`没有第 ${argument} 轮对话`))
           continue
         }
-        console.log(box(`第 ${index} 轮 · 工具轨迹`, formatTraceBody(turn.trace), replyWidth()))
+        console.log(
+          box(bold(`第 ${index} 轮`), formatTraceBody(turn.trace), replyWidth(), traceSummary(turn.trace)),
+        )
         continue
       }
 
       if (command === '/model') {
         const chosen = parseModelSelection(line, entries)
         if (!chosen) {
-          entries.forEach((entry, index) => {
+          const lines = entries.map((entry, index) => {
             const isCurrent = current?.provider === entry.provider && current.model === entry.model
             const usable = ctx.llm.isAvailable(entry.provider)
-            const marks = [isCurrent ? '当前' : '', usable ? '' : '缺凭据'].filter(Boolean).join(' · ')
-            console.log(hint(`${index + 1}. ${entry.provider} / ${entry.model}${marks ? `   ${marks}` : ''}`))
+            const marks = [isCurrent ? teal('当前') : '', usable ? '' : red('缺凭据')]
+              .filter(Boolean)
+              .join('  ')
+            return `${index + 1}. ${entry.provider} / ${entry.model}${marks ? `   ${marks}` : ''}`
           })
+          console.log(box(bold('模型'), lines, replyWidth(), `${providers.length} 个 provider`))
           console.log(hint('用 /model <编号> 切换，也可 /model <provider> <model> 直接指定'))
           continue
         }

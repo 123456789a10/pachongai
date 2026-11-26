@@ -4,7 +4,7 @@
 #
 # 角色对应关系：
 #   Service Definition  @coridis/session  @coridis/tools  system-prompt  agent  llm  web
-#   Provider            llm-deepseek  fs-local  web-fetch-deepseek  web-search  web-search-serper  web-search-tavily
+#   Provider            llm-anthropic  fs-local  web-fetch-deepseek  web-search  web-search-serper  web-search-tavily
 #   Consumer            tool-fs  tool-web
 #   Driver              agent-loop
 
@@ -29,7 +29,7 @@
   name: '@coridis/agent-loop'
   config:
     maxParallelToolCalls: 4
-    defaultModel: deepseek-flash
+    defaultModel: deepseek-v4.1-flash
 
 - id: event-bridge
   name: '@coridis/obs-event-bridge'
@@ -38,13 +38,16 @@
 
 - id: llm
   name: '@coridis/llm'
-
-- id: llm-deepseek
-  name: '@coridis/llm-deepseek'
   config:
-    apiKeyEnv: DEEPSEEK_API_KEY
-    baseUrlEnv: DEEPSEEK_BASE_URL
-    defaultModel: deepseek-flash
+    defaultProvider: anthropic
+
+# 对话模型走中转的 Anthropic 兼容接口；搜索与抓取仍读 DEEPSEEK_* 官方凭据。
+- id: llm-anthropic
+  name: '@coridis/llm-anthropic'
+  config:
+    apiKeyEnv: ANTHROPIC_RELAY_API_KEY
+    baseUrlEnv: ANTHROPIC_RELAY_BASE_URL
+    defaultModel: deepseek-v4.1-flash
 
 - id: llm-doubao
   name: '@coridis/llm-doubao'

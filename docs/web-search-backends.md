@@ -367,7 +367,7 @@ Web 能力，包括搜索与抓取。
 - [web-search-serper](../packages/web/web-search-serper/README.md)
 - [web-search-tavily](../packages/web/web-search-tavily/README.md)
 
-环境变量：
+环境变量（只影响搜索与抓取）：
 
 ```bash
 DEEPSEEK_API_KEY=...
@@ -375,6 +375,10 @@ DEEPSEEK_BASE_URL=https://api.deepseek.com
 SERPER_API_KEY=      # 可选
 TAVILY_API_KEY=      # 可选
 ```
+
+对话模型走 `llm-anthropic` 的 `ANTHROPIC_RELAY_API_KEY` /
+`ANTHROPIC_RELAY_BASE_URL`，与这里的 `DEEPSEEK_*` 互不影响；切换对话端点不会
+改变搜索与抓取的目标地址。
 
 `web` 的 `searchProvider` 只决定 `ctx.web.search()` 的默认后端，与 `web_search`
 的多后端编排无关；`web_search` 直接读 `ctx.web.searchProviders()`，自己决定向谁请求。

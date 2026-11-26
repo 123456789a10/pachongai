@@ -245,6 +245,7 @@ export function printUsage(): void {
 
 /** 常见模型 id。方舟的 id 带日期后缀，会随版本迭代，用 `/model` 选比记 id 可靠。 */
 export const MODEL_CATALOG: Record<string, readonly string[]> = {
+  anthropic: ['deepseek-v4.1-flash', 'deepseek-v4-pro', 'glm-5.3-flash', 'glm-5.3'],
   deepseek: ['deepseek-flash', 'deepseek-v4-pro'],
   doubao: ['doubao-seed-2-1-pro-260915', 'doubao-seed-2-1-turbo-260628'],
 }

@@ -32,6 +32,9 @@ importers:
       '@coridis/llm':
         specifier: workspace:*
         version: link:packages/llm/llm
+      '@coridis/llm-anthropic':
+        specifier: workspace:*
+        version: link:packages/providers/llm-anthropic
       '@coridis/llm-deepseek':
         specifier: workspace:*
         version: link:packages/providers/llm-deepseek
@@ -140,6 +143,9 @@ importers:
       '@coridis/llm':
         specifier: workspace:*
         version: link:../../packages/llm/llm
+      '@coridis/llm-anthropic':
+        specifier: workspace:*
+        version: link:../../packages/providers/llm-anthropic
       '@coridis/llm-deepseek':
         specifier: workspace:*
         version: link:../../packages/providers/llm-deepseek
@@ -449,6 +455,19 @@ importers:
       '@coridis/tools':
         specifier: workspace:*
         version: link:../../core/tools
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
+  packages/providers/llm-anthropic:
+    dependencies:
+      '@coridis/llm':
+        specifier: workspace:*
+        version: link:../../llm/llm
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ^4.0.5

@@ -14,6 +14,12 @@ test('未知 provider 不产生条目', () => {
   assert.deepEqual(catalogEntries(['someone']), [])
 })
 
+test('中转 provider 的模型可以按编号选择', () => {
+  const entries = catalogEntries(['anthropic'])
+  assert.deepEqual(entries[0], { provider: 'anthropic', model: 'deepseek-v4.1-flash' })
+  assert.equal(entries.length, MODEL_CATALOG['anthropic']!.length)
+})
+
 test('/model <编号> 按序号选中', () => {
   assert.deepEqual(parseModelSelection('/model 2', ENTRIES), { provider: 'deepseek', model: 'deepseek-v4-pro' })
   assert.deepEqual(parseModelSelection('/model 3', ENTRIES), {

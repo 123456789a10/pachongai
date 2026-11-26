@@ -4,8 +4,13 @@
 
 | 目录 | provider 名 | 默认地址 | 凭据变量 |
 |---|---|---|---|
+| `llm-anthropic` | `anthropic` | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` |
 | `llm-deepseek` | `deepseek` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
 | `llm-doubao` | `doubao` | `https://ark.cn-beijing.volces.com/api/v3` | `ARK_API_KEY` |
+
+`llm-anthropic` 实现 Anthropic Messages API（`POST /v1/messages`），与 OpenAI 兼容
+适配器不共用协议基类；它默认启用并指向中转，`llm-deepseek` 保留为可选的官方
+DeepSeek 对话后端，默认装配不加载。
 
 ## 为什么和 `packages/llm/` 分开
 
@@ -33,8 +38,9 @@
 
 5. 补依赖声明：根 `package.json` 的 `devDependencies` 与 `apps/cli/package.json` 的 `dependencies`
 
-如果该厂协议**不兼容** OpenAI（比如报文结构不同、鉴权要签名），那就不该复用
-`llm-openai-compatible`，而要在自己的包里实现 `LlmAdapter` 接口。
+如果该厂协议**不兼容** OpenAI（比如报文结构不同、鉴权要签名），那就不要复用
+`llm-openai-compatible`，而在自己的包里实现 `LlmAdapter` 接口。Anthropic 兼容
+服务可以复制 `llm-anthropic`，它已经处理了系统提示、`tool_use` 与流式事件。
 
 ## 启用哪一个
 

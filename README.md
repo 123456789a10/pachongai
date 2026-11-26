@@ -32,8 +32,16 @@ dsh --help                # 用法
 凭据只从环境变量读取。`.env` 会被自动加载（当前目录 → 仓库根，已存在的环境变量优先）：
 
 ```bash
+# 对话模型：中转的 Anthropic 兼容接口
+echo 'ANTHROPIC_RELAY_API_KEY=sk-xxx' >> .env
+echo 'ANTHROPIC_RELAY_BASE_URL=http://8.148.145.113:3000' >> .env
+
+# 仅 web_search / web_fetch 使用 DeepSeek 官方接口
 echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 ```
+
+对话模型默认走 `llm-anthropic`，`baseUrlEnv` 可指向任意 Anthropic 兼容端点；
+搜索与抓取不读取 `ANTHROPIC_RELAY_*`，仍使用 `DEEPSEEK_*`。
 
 `web_search` 还可选用 Serper 与 Tavily：填写 `SERPER_API_KEY` / `TAVILY_API_KEY`
 后对应后端才参与检索，未填写的保持注册但不参与。
@@ -74,7 +82,8 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
     │   ├── llm/                  # ctx.llm：适配器接缝与流式词汇
     │   └── llm-openai-compatible/# OpenAI 兼容协议的 SSE 实现（基类）
     ├── providers/
-    │   ├── llm-deepseek/         # DeepSeek 适配器
+    │   ├── llm-anthropic/        # Anthropic Messages 适配器（默认对话后端，可指向中转）
+    │   ├── llm-deepseek/         # DeepSeek 适配器（可选，默认装配不启用）
     │   └── llm-doubao/           # 豆包（火山方舟）适配器
     ├── fs/
     │   ├── fs/                   # ctx.fs：文件系统接缝
@@ -117,7 +126,8 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 | `@coridis/tool-experience` | Consumer | 注入 `tools`、`systemPrompt`、`fs` | 按工具沉淀调用经验（`.dsh`），注入提示词并在重复失败时补充提示 |
 | `@coridis/llm` | Definition | `llm` | 适配器注册、`isAvailable`、`llm/stream` 瀑布 |
 | `@coridis/llm-openai-compatible` | Base | — | SSE 流式协议实现，供 provider 复用 |
-| `@coridis/llm-deepseek` | Provider | 注入 `llm` | DeepSeek 适配器 |
+| `@coridis/llm-anthropic` | Provider | 注入 `llm` | Anthropic Messages API；默认对话后端，可指向中转 |
+| `@coridis/llm-deepseek` | Provider | 注入 `llm` | DeepSeek OpenAI 兼容适配器；默认装配不启用 |
 | `@coridis/llm-doubao` | Provider | 注入 `llm` | 豆包（火山方舟）适配器 |
 | `@coridis/fs` | Definition | `fs` | 路径身份、有界读取、原子写入契约 |
 | `@coridis/fs-local` | Provider | 提供 `fs` | 宿主机文件系统实现 |
@@ -173,7 +183,7 @@ dsh --patch my.patch.yml   # 叠加覆盖层，可重复
 
 ## 测试
 
-180 个用例，按文件运行：
+185 个用例，按文件运行：
 
 ```bash
 node --import tsx --test tests/turn.spec.ts        # 内核
@@ -182,7 +192,8 @@ node --import tsx --test tests/planner.spec.ts     # 需求解析
 node --import tsx --test tests/robots.spec.ts      # 合规判定
 ```
 
-真实联调需要 `.env` 里的 `DEEPSEEK_API_KEY`：
+真实搜索/抓取联调需要 `.env` 里的 `DEEPSEEK_API_KEY`；默认对话联调需要
+`ANTHROPIC_RELAY_*`：
 
 ```bash
 node --env-file=.env --import tsx --test tests/live.spec.ts

@@ -46,16 +46,20 @@ test('版心与输入区宽度随终端列数变化', () => {
     assert.equal(displayWidth(stripAnsi(inputOpen())), 60)
 
     Object.defineProperty(process.stdout, 'columns', { value: 140, configurable: true })
-    assert.equal(replyWidth(), 100)
+    assert.equal(replyWidth(), 138)
     assert.equal(displayWidth(stripAnsi(inputOpen())), 140)
+
+    // 超宽终端仍收在 160 列，避免长行难读
+    Object.defineProperty(process.stdout, 'columns', { value: 240, configurable: true })
+    assert.equal(replyWidth(), 160)
   } finally {
     Object.defineProperty(process.stdout, 'columns', { value: columns, configurable: true })
   }
 })
 
 test('提交后保留输入框，空输入清掉整块', () => {
-  assert.equal(inputCollapse('你好'), '\n\n')
-  assert.equal(inputCollapse('中'.repeat(80)), '\n\n')
+  assert.equal(inputCollapse('你好'), '\n')
+  assert.equal(inputCollapse('中'.repeat(80)), '\n')
   assert.equal(inputCollapse('   '), '\r\u001b[2A\r\u001b[J')
 })
 

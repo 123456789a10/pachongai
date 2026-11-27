@@ -125,6 +125,41 @@ test('url 缺少 {page} 时给出明确提示', async () => {
   assert.match(result.content, /必须包含 \{page\}/)
 })
 
+test('没有渲染后端时自动退回默认后端，不因缺 chrome 失败', async () => {
+  const { server, base } = await startServer()
+  try {
+    const ctx = await setup()
+    const [result] = await crawl(ctx, {
+      url: `${base}/list?page={page}`,
+      item_selector: '.list li',
+      fields: FIELDS,
+      max_pages: 1,
+      format: 'json',
+    })
+    assert.equal(result.isError, undefined, result.content)
+    assert.equal(JSON.parse(result.content).length, ROWS_PER_PAGE)
+  } finally {
+    server.close()
+  }
+})
+
+test('显式指定的后端不可用时报错，不静默改用其他后端', async () => {
+  const { server, base } = await startServer()
+  try {
+    const ctx = await setup()
+    const [result] = await crawl(ctx, {
+      url: `${base}/list?page={page}`,
+      item_selector: '.list li',
+      provider: 'chrome',
+      max_pages: 1,
+    })
+    assert.equal(result.isError, true)
+    assert.match(result.content, /chrome/)
+  } finally {
+    server.close()
+  }
+})
+
 test('页码步长为 2 时跳过奇数页', async () => {
   const { server, base } = await startServer()
   try {

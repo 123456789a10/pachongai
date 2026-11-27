@@ -56,7 +56,7 @@ export function apply(ctx: Context, config: Config): void {
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '抓取一个网页并返回正文。默认由 DeepSeek Fetch API 抓取并返回 Markdown；指定 provider=chrome 可用本机 Chrome 渲染 JavaScript 页面。命中 robots.txt 禁止时不会发起请求。',
+            '抓取一个网页并返回正文。默认由 DeepSeek Fetch API 抓取并返回 Markdown；该后端拒绝或抓不到时，可改用 provider=chrome 让本机 Chrome 渲染后返回 HTML。命中 robots.txt 禁止时不会发起请求。',
           parameters: {
             type: 'object',
             properties: {

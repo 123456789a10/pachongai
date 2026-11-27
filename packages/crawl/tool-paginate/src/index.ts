@@ -99,12 +99,33 @@ export function apply(ctx: Context, config: Config): void {
   const delayMs = config.delayMs ?? 0
   const maxRows = config.maxRows ?? 5_000
 
+  /**
+   * 分页抽取依赖 CSS 选择器，需要 HTML，而默认抓取后端通常返回 Markdown。
+   * 因此先试本机渲染后端；只有在它没注册 / 不可用时才退回装配里的默认后端。
+   */
+  const fetchPage = async (
+    url: string,
+    requested: string | undefined,
+    signal: AbortSignal,
+  ): Promise<Awaited<ReturnType<typeof ctx.web.fetch>>> => {
+    if (requested) return await ctx.web.fetch({ url, provider: requested }, signal)
+    try {
+      return await ctx.web.fetch({ url, provider: 'chrome' }, signal)
+    } catch (error) {
+      const code = (error as { code?: string }).code
+      if (code === 'WEB_PROVIDER_CONFIGURED_MISSING' || code === 'WEB_PROVIDER_CONFIGURED_UNAVAILABLE') {
+        return await ctx.web.fetch({ url }, signal)
+      }
+      throw error
+    }
+  }
+
   ctx.effect(() =>
     ctx.tools.register(
       defineTool<Args, string>({
         name: 'crawl_pages',
         description:
-          '按分页规则连续抓取多页并汇总成一张表。url 含 {page} 时按页码自增翻页；page.mode=next 时跟随下一页链接。每页先过 robots.txt，每行自动附带 _source_url 与 _fetched_at。',
+          '按分页规则连续抓取多页并汇总成一张表。优先用本机 Chrome 渲染取 HTML，因此可按 CSS 选择器抽取；没有 Chrome 时退回默认抓取后端。url 含 {page} 时按页码自增翻页，page.mode=next 时跟随下一页链接。每页先过 robots.txt，每行自动附带 _source_url 与 _fetched_at。',
         parameters: {
           type: 'object',
           properties: {
@@ -130,7 +151,11 @@ export function apply(ctx: Context, config: Config): void {
             },
             max_pages: { type: 'number', description: '最多翻多少页，受工具上限约束' },
             delay_ms: { type: 'number', description: '页间间隔（ms），不会低于 robots 的 Crawl-delay' },
-            provider: { type: 'string', description: '抓取后端：http 或 chrome' },
+            provider: {
+              type: 'string',
+              description:
+                '抓取后端；省略时优先 chrome（返回 HTML 供 CSS 选择器抽取），不可用才退回默认后端',
+            },
             format: { type: 'string', description: 'tsv（默认）或 json' },
             plan: {
               type: 'object',
@@ -217,7 +242,7 @@ export function apply(ctx: Context, config: Config): void {
               break
             }
 
-            const page = await ctx.web.fetch({ url: pageUrl, provider: args.provider }, exec.signal)
+            const page = await fetchPage(pageUrl, args.provider, exec.signal)
             visited += 1
             const result = await ctx.html.query({
               html: page.text,
@@ -245,7 +270,7 @@ export function apply(ctx: Context, config: Config): void {
               break
             }
             if (result.total === 0) {
-              stopped = `第 ${index + 1} 页没有命中条目，停止`
+              stopped = `第 ${index + 1} 页没有命中条目，停止；请确认 item_selector 是否匹配渲染后的 DOM，可先用 web_fetch 的 provider=chrome 查看页面结构`
               break
             }
 

@@ -248,7 +248,7 @@ export function printUsage(): void {
 
 /** 常见模型 id。方舟的 id 带日期后缀，会随版本迭代，用 `/model` 选比记 id 可靠。 */
 export const MODEL_CATALOG: Record<string, readonly string[]> = {
-  anthropic: ['deepseek-v4.1-flash', 'deepseek-v4-pro', 'glm-5.3-flash', 'glm-5.3'],
+  anthropic: ['deepseek-v4.1-flash', 'deepseek-v4-pro', 'glm-5.3', 'kimi-k3.1-pro'],
   deepseek: ['deepseek-flash', 'deepseek-v4-pro'],
   doubao: ['doubao-seed-2-1-pro-260915', 'doubao-seed-2-1-turbo-260628'],
 }
@@ -366,24 +366,39 @@ export async function main(argv: readonly string[]): Promise<void> {
 
     const before = session.events.length
     const startedAt = Date.now()
-    recorder.reset()
-    await ctx.agentLoop.submit(session.id, note ? `${note}\n\n${text}` : text)
+    const since = (): TurnTrace =>
+      recorder.snapshot(
+        session.events.slice(before).filter((event) => event.type === 'step/start').length,
+        startedAt,
+      )
+    const lastAnswer = (fallback: string): string => {
+      const last = [...session.events].reverse().find((event) => event.type === 'assistant/message')
+      return ((last?.data as { text?: string } | undefined)?.text ?? '').trim() || fallback
+    }
 
-    const steps = session.events.slice(before).filter((event) => event.type === 'step/start').length
-    const trace = recorder.snapshot(steps, startedAt)
-    const last = [...session.events].reverse().find((event) => event.type === 'assistant/message')
-    const answer = ((last?.data as { text?: string } | undefined)?.text ?? '').trim() || '(没有回复)'
-    turns.push({ user: text, answer, trace })
-    return { answer, trace }
+    recorder.reset()
+    let recorded = false
+    try {
+      await ctx.agentLoop.submit(session.id, note ? `${note}\n\n${text}` : text)
+
+      const trace = since()
+      const answer = lastAnswer('(没有回复)')
+      turns.push({ user: text, answer, trace })
+      recorded = true
+      return { answer, trace }
+    } finally {
+      // 失败时也要收束实时轨迹卡，并让这一轮进入历史，否则 Shift+Tab 与 /history 都找不到它
+      const settled = since()
+      if (!recorded) turns.push({ user: text, answer: lastAnswer('(本轮中断)'), trace: settled })
+      if (liveTrace && settled.tools.length > 0) {
+        console.log(formatTraceClose(settled))
+        console.log('')
+      }
+    }
   }
 
   const showReply = (answer: string, trace: TurnTrace): void => {
     const width = replyWidth()
-    // 交互模式下实时轨迹卡还开着，这里收束它；单个 prompt 不打印卡片
-    if (liveTrace && trace.tools.length > 0) {
-      console.log(formatTraceClose(trace))
-      console.log('')
-    }
     const seconds = ((trace.endedAt - trace.startedAt) / 1000).toFixed(1)
     const model = ctx.agents.findBySession(session.id)?.model
     const aside = [model, `${seconds}s`].filter(Boolean).join(' · ')
@@ -584,7 +599,7 @@ export async function main(argv: readonly string[]): Promise<void> {
       break
     }
 
-    // 提交后保留输入框：回车后光标停在底边框，向下让出两行给回复
+    // 提交后保留输入框：回车后光标停在底边框，换一行直接开始回复
     process.stdout.write(interactiveFrame() ? inputCollapse(input) : `${inputClose()}\n`)
     const line = input.trim()
 

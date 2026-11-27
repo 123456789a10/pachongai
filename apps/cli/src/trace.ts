@@ -128,7 +128,7 @@ export function formatToolEnd(tool: ToolTrace): string {
 
 /** 工具轨迹卡的底边，右下角带折叠摘要与展开入口。 */
 export function formatTraceClose(trace: TurnTrace): string {
-  return boxBottom(`${traceSummary(trace)} · Shift+Tab 展开`)
+  return boxBottom(`${traceSummary(trace)} · ⇥ Shift+Tab 展开`)
 }
 
 /** 折叠摘要：步数、工具数与耗时。 */

@@ -34,7 +34,7 @@ dsh --help                # 用法
 ```bash
 # 对话模型：中转的 Anthropic 兼容接口
 echo 'ANTHROPIC_RELAY_API_KEY=sk-xxx' >> .env
-echo 'ANTHROPIC_RELAY_BASE_URL=http://8.148.145.113:3000' >> .env
+echo 'ANTHROPIC_RELAY_BASE_URL=http://127.0.0.1:3100' >> .env
 
 # 仅 web_search / web_fetch 使用 DeepSeek 官方接口
 echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
@@ -59,7 +59,7 @@ Anthropic 兼容端点；搜索与抓取不读取 `ANTHROPIC_RELAY_*`，仍使�
 | `Ctrl+C` | 取消当前任务，再按一次退出 |
 
 回答按轻量 Markdown 渲染：标题、强调、列表与代码会去掉原始标记；表格过宽时
-自动转为逐行卡片。横幅、工具轨迹与回复共用一列版心，最多 100 列；输入区上下
+自动转为逐行卡片。横幅、工具轨迹与回复共用一列版心，最多 160 列；输入区上下
 横线铺满终端宽度，提交后保留输入框，回复从框下方开始。`/model` 与 `/history`
 用方向键选择、Esc 取消；缩放终端后新输出会按新列数重排。
 
@@ -184,7 +184,7 @@ dsh --patch my.patch.yml   # 叠加覆盖层，可重复
 
 ## 测试
 
-191 个用例，按文件运行：
+194 个用例，按文件运行：
 
 ```bash
 node --import tsx --test tests/turn.spec.ts        # 内核

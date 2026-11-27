@@ -404,6 +404,18 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
 以 `web_fetch` 为入口的抓取由 `web.fetchProvider` 选定：只注册一个可用抓取后端时
 自动使用它，注册多个时必须显式配置。
 
+两个抓取后端的输出形态不同，按用途挑：
+
+| 后端 | id | 返回 | 适用 |
+|---|---|---|---|
+| DeepSeek Fetch API | `deepseek-fetch-api` | 页面 Markdown | 直接读正文、给模型总结 |
+| 本机无头 Chrome | `chrome` | 渲染后的 HTML | 需要 CSS 选择器抽取、依赖 JS 的页面 |
+
+`crawl_pages` 依赖 CSS 选择器，因此省略 `provider` 时会先试 `chrome`，只有在它没注册
+或不可用时才退回 `web.fetchProvider` 的默认值；显式传 `provider` 时以传参为准，
+指定的后端不可用会直接报错，不静默改用别的后端。
+Markdown 不是 DOM，按选择器抽取基本不会命中，工具结果会提示这一点。
+
 `tool-web-search` 的配置：
 
 | 字段 | 默认值 | 说明 |

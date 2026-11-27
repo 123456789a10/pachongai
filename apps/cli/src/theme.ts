@@ -34,7 +34,7 @@ export const reverse = paint('7')
 export function replyWidth(): number {
   // columns 在部分终端（script、某些 SSH 客户端）会报 0，必须用 || 兜底
   const columns = process.stdout.columns || 100
-  return Math.max(24, Math.min(columns - 2, 100))
+  return Math.max(24, Math.min(columns - 2, 160))
 }
 
 /** 输入区横线宽度：铺满终端，非 TTY 时退回版心宽度。 */
@@ -172,11 +172,11 @@ export function inputClose(): string {
 }
 
 /**
- * 提交后保留输入框：回车后光标停在底边框，向下让出两行给回复。
+ * 提交后保留输入框：回车后光标停在底边框，换一行直接开始回复。
  * 空输入没有内容可留，直接清掉整块。
  */
 export function inputCollapse(text: string): string {
-  if (text.trim()) return '\n\n'
+  if (text.trim()) return '\n'
   // 空白输入也要按真实行数回退，避免长串空格只清掉一行
   const rows = Math.max(1, Math.ceil((visibleWidth(promptMark()) + displayWidth(text)) / inputWidth()))
   return `\r\u001b[${rows + 1}A\r\u001b[J`

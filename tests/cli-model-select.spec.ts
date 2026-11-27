@@ -20,6 +20,15 @@ test('中转 provider 的模型可以按编号选择', () => {
   assert.equal(entries.length, MODEL_CATALOG['anthropic']!.length)
 })
 
+test('中转清单与中转支持的四个模型一致', () => {
+  assert.deepEqual(MODEL_CATALOG['anthropic'], [
+    'deepseek-v4.1-flash',
+    'deepseek-v4-pro',
+    'glm-5.3',
+    'kimi-k3.1-pro',
+  ])
+})
+
 test('/model <编号> 按序号选中', () => {
   assert.deepEqual(parseModelSelection('/model 2', ENTRIES), { provider: 'deepseek', model: 'deepseek-v4-pro' })
   assert.deepEqual(parseModelSelection('/model 3', ENTRIES), {

@@ -39,6 +39,7 @@ import {
   teal,
   visibleWidth,
 } from './theme.js'
+import { formatCommandHints, matchCommands } from './commands.js'
 import { renderMarkdown } from './markdown.js'
 import {
   createTraceRecorder,
@@ -512,10 +513,18 @@ export async function main(argv: readonly string[]): Promise<void> {
       const totalRows = Math.max(1, Math.ceil((visibleWidth(promptMark()) + displayWidth(rl.line)) / columns))
       // 从光标所在输入行移到末行下方；至少下一行，避免把底边画在输入行上
       const down = Math.max(1, totalRows - rows)
+      const hints = matchCommands(rl.line)
+      const lines = hints.length > 0 ? formatCommandHints(hints, replyWidth()) : []
+
+      // 先在原地向下挤出行、再原样退回：贴底时这一步会滚动屏幕，
+      // 内容与光标一起上移，回退后位置不变，但下方已腾出提示所需行数。
+      if (lines.length > 0) process.stdout.write(`${'\n'.repeat(lines.length)}\u001b[${lines.length}A`)
+
+      // 清到屏幕末尾：上次残留的提示行也一并抹掉
       process.stdout.write(`\u001b[${down}B\r\u001b[2K\u001b[J`)
       process.stdout.write(`${inputClose()}\n`)
-      // 画完底边并换行后，相对上移 down + 1 行正好回到原光标
-      process.stdout.write(`\u001b[${down + 1}A\r`)
+      for (const line of lines) process.stdout.write(`${line}\n`)
+      process.stdout.write(`\u001b[${down + 1 + lines.length}A\r`)
       if (cols > 0) process.stdout.write(`\u001b[${cols}C`)
     }
 

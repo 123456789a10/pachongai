@@ -54,6 +54,7 @@ Anthropic 兼容端点；搜索与抓取不读取 `ANTHROPIC_RELAY_*`，仍使�
 | `/history` | 打开历史菜单，方向键选择，Enter 展开 |
 | `Shift+Tab` | 在输入区上方展开最近一轮工具轨迹 |
 | `/help` | 命令说明 |
+| 输入 `/` | 输入框下方实时列出命中的命令，边打字边模糊收窄 |
 | 拖入文件 | 终端会把路径粘进来，程序识别为附件 |
 | `@` + Tab | 路径补全 |
 | `Ctrl+C` | 取消当前任务，再按一次退出 |
@@ -184,7 +185,7 @@ dsh --patch my.patch.yml   # 叠加覆盖层，可重复
 
 ## 测试
 
-194 个用例，按文件运行：
+203 个用例，按文件运行：
 
 ```bash
 node --import tsx --test tests/turn.spec.ts        # 内核

@@ -403,6 +403,7 @@ export async function main(argv: readonly string[]): Promise<void> {
     const model = ctx.agents.findBySession(session.id)?.model
     const aside = [model, `${seconds}s`].filter(Boolean).join(' · ')
     console.log(box(`${teal('✻')} ${bold('回复')}`, renderMarkdown(answer, width - 4), width, aside))
+    console.log('')
   }
 
   // 单次执行：跑完即退，供脚本与 CI 使用
@@ -494,8 +495,7 @@ export async function main(argv: readonly string[]): Promise<void> {
     }
   }
   for (;;) {
-    // 输入区前统一空一行：横幅、回复与命令输出的收尾都由这一处负责
-    console.log('')
+    // 空行由各段输出自己收尾：横幅、回复卡与命令卡结尾都留一行，单行提示紧贴输入区
     let topWidth = inputWidth()
     // 顶边之后多走一行再退回来：贴边时先把屏幕向上挤一行，给输入行和底边留出位置
     process.stdout.write(`${inputOpen()}${interactiveFrame() ? '\r\n\n\u001b[1A\r' : '\n'}`)
@@ -628,6 +628,7 @@ export async function main(argv: readonly string[]): Promise<void> {
             'dsh 0.1',
           ),
         )
+        console.log('')
         continue
       }
 
@@ -646,9 +647,11 @@ export async function main(argv: readonly string[]): Promise<void> {
             if (picked === undefined) continue
             const index = picked + 1
             console.log(box(bold(`第 ${index} 轮`), [formatTurnRecord(turns[picked]!, index)], replyWidth()))
+            console.log('')
             continue
           }
           console.log(box(bold('历史对话'), [formatHistoryList(turns)], replyWidth()))
+          console.log('')
           continue
         }
         const index = Number(argument)
@@ -658,6 +661,7 @@ export async function main(argv: readonly string[]): Promise<void> {
           continue
         }
         console.log(box(bold(`第 ${index} 轮`), [formatTurnRecord(turn, index)], replyWidth()))
+        console.log('')
         continue
       }
 
@@ -703,6 +707,7 @@ export async function main(argv: readonly string[]): Promise<void> {
         })
         console.log(box(bold('模型'), lines, replyWidth(), `${providers.length} 个 provider`))
         console.log(hint('非交互环境：用 /model <编号> 或 /model <provider> <model> 切换'))
+        console.log('')
         continue
       }
 

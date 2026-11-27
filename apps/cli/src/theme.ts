@@ -145,7 +145,6 @@ export function renderBanner(info: BannerInfo): string {
   const width = replyWidth()
   const row = (label: string, value: string): string => `${dim(label)}  ${value}`
   return [
-    '',
     boxTop(`${teal('▌')} ${bold('dsh 0.1')}`, width, '插件式采集 agent'),
     boxLine('', width),
     boxLine(row('会话', info.session), width),

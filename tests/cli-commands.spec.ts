@@ -53,3 +53,16 @@ test('提示行命令名对齐，且不超过给定宽度', () => {
 test('空列表不产生提示行', () => {
   assert.deepEqual(formatCommandHints([], 60), [])
 })
+
+test('选中项带 ❯ 前缀，其余行缩进对齐', () => {
+  const lines = formatCommandHints(matchCommands('/h'), 60, 1).map((line) => stripAnsi(line))
+  assert.ok(lines[1]!.startsWith('❯ /history'))
+  assert.ok(lines[0]!.startsWith('  /help'))
+  // 命令名仍在同一列：前缀与缩进都是两列
+  assert.equal(lines[0]!.indexOf('/'), lines[1]!.indexOf('/'))
+})
+
+test('未指定选中项时所有行都不带标记', () => {
+  const lines = formatCommandHints(matchCommands('/h'), 60)
+  for (const line of lines) assert.ok(!stripAnsi(line).includes('❯'))
+})

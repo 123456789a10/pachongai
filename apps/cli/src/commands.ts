@@ -7,7 +7,7 @@
  * @module @coridis/cli/commands
  */
 
-import { blue, faint, truncateWidth, visibleWidth } from './theme.js'
+import { blue, faint, reverse, stripAnsi, truncateWidth, visibleWidth } from './theme.js'
 
 export interface CommandItem {
   readonly name: string
@@ -55,14 +55,26 @@ export function matchCommands(line: string, limit = 6): CommandItem[] {
     .map((entry) => entry.item)
 }
 
-/** 提示行：命令名对齐成一列，说明按剩余宽度截断。 */
-export function formatCommandHints(items: readonly CommandItem[], width: number): string[] {
+/**
+ * 提示行：命令名对齐成一列，说明按剩余宽度截断。
+ * @param active - 选中项下标；-1 表示尚未选中，全部按普通行渲染。
+ */
+export function formatCommandHints(
+  items: readonly CommandItem[],
+  width: number,
+  active = -1,
+): string[] {
   if (items.length === 0) return []
   const nameWidth = Math.max(...items.map((item) => visibleWidth(item.name)))
-  return items.map((item) => {
+  return items.map((item, index) => {
     const pad = ' '.repeat(Math.max(0, nameWidth - visibleWidth(item.name)))
-    const head = `  ${blue(item.name)}${pad}  `
+    const mark = index === active ? '❯ ' : '  '
+    const head = `${mark}${blue(item.name)}${pad}  `
     const room = Math.max(0, width - visibleWidth(head))
-    return `${head}${faint(room > 0 ? truncateWidth(item.description, room) : '')}`
+    const line = `${head}${faint(room > 0 ? truncateWidth(item.description, room) : '')}`
+    // 选中行整行反显；反显期间不能再嵌前景色，否则内层 reset 会把反显提前关掉
+    if (index !== active) return line
+    const plain = stripAnsi(line)
+    return reverse(`${plain}${' '.repeat(Math.max(0, width - visibleWidth(plain)))}`)
   })
 }

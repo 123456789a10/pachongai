@@ -504,8 +504,12 @@ export async function main(argv: readonly string[]): Promise<void> {
     rl.once('line', () => {
       answered = true
     })
+    // 提示里当前高亮的行；列表出现时默认落在第一项，Enter 直接采用
+    let hintIndex = 0
+    // 方向键已被提示列表消费，keypress 监听不必再画一遍
+    let hintPainted = false
 
-    // 底边画在最后一行输入下面：先移到末行，清掉旧底边，画完再回到原光标。
+    // 提示行画在输入行与下边框之间，清单和输入框是同一块，视觉上没有额外的空档。
     // \n 贴边时会滚屏，因此只用相对位移回位，不保存绝对坐标。
     const paintBottom = (): void => {
       const { cols, rows } = rl.getCursorPos()
@@ -514,17 +518,17 @@ export async function main(argv: readonly string[]): Promise<void> {
       // 从光标所在输入行移到末行下方；至少下一行，避免把底边画在输入行上
       const down = Math.max(1, totalRows - rows)
       const hints = matchCommands(rl.line)
-      const lines = hints.length > 0 ? formatCommandHints(hints, replyWidth()) : []
+      const lines = hints.length > 0 ? formatCommandHints(hints, replyWidth(), hintIndex) : []
+      const block = lines.length + 1
 
-      // 先在原地向下挤出行、再原样退回：贴底时这一步会滚动屏幕，
-      // 内容与光标一起上移，回退后位置不变，但下方已腾出提示所需行数。
+      // 下方只预留了一行给底边，提示要几行就先挤出几行：
+      // 贴底时这一步会滚屏，内容与光标一起上移，回退后位置不变。
       if (lines.length > 0) process.stdout.write(`${'\n'.repeat(lines.length)}\u001b[${lines.length}A`)
 
       // 清到屏幕末尾：上次残留的提示行也一并抹掉
       process.stdout.write(`\u001b[${down}B\r\u001b[2K\u001b[J`)
-      process.stdout.write(`${inputClose()}\n`)
-      for (const line of lines) process.stdout.write(`${line}\n`)
-      process.stdout.write(`\u001b[${down + 1 + lines.length}A\r`)
+      process.stdout.write(`${[...lines, inputClose()].join('\n')}\r`)
+      process.stdout.write(`\u001b[${down + block - 1}A\r`)
       if (cols > 0) process.stdout.write(`\u001b[${cols}C`)
     }
 
@@ -569,7 +573,64 @@ export async function main(argv: readonly string[]): Promise<void> {
         return
       }
       if (key.name === 'return' || key.name === 'enter') return
+      // 提示列表已消费的上下键由它自己重绘，这里跳过以免画两遍
+      if (hintPainted && (key.name === 'up' || key.name === 'down')) {
+        hintPainted = false
+        return
+      }
       paintBottom()
+    }
+
+    // 提示列表的选择：上下键在命中项之间移动，Enter 采用选中命令。
+    // 上下键本来归 readline 做历史导航，只能换掉它的按键入口再转发其余按键。
+    // Node 26 的 readline/promises 把入口放在 Symbol(_ttyWrite) 上，没有字符串别名；
+    // line / cursor 在类型上是只读的，运行时可以直接写，写完后 _refreshLine 会重画。
+    const raw = rl as unknown as {
+      line: string
+      cursor: number
+      [key: symbol]: unknown
+    }
+    const interceptKeys = (): (() => void) => {
+      const proto = Object.getPrototypeOf(Object.getPrototypeOf(rl)) as object
+      const symbol = (name: string): symbol | undefined =>
+        Object.getOwnPropertySymbols(proto).find((item) => String(item) === `Symbol(${name})`)
+      const writeKey = symbol('_ttyWrite')
+      const refreshKey = symbol('_refreshLine')
+      if (!writeKey || !refreshKey) return () => {}
+      const forward = raw[writeKey] as (str: string, key?: { name?: string }) => void
+      const refresh = (): void => {
+        ;(raw[refreshKey] as () => void).call(rl)
+      }
+
+      raw[writeKey] = (str: string, key?: { name?: string }): void => {
+        const hints = matchCommands(rl.line)
+        const name = key?.name
+        if (hints.length > 0 && (name === 'up' || name === 'down')) {
+          const step = name === 'down' ? 1 : -1
+          hintIndex = (hintIndex + step + hints.length) % hints.length
+          paintBottom()
+          hintPainted = true
+          return
+        }
+        if (hints.length > 0 && (name === 'return' || name === 'enter')) {
+          const picked = hints[Math.min(hintIndex, hints.length - 1)]?.name
+          hintIndex = 0
+          if (picked) {
+            raw.line = picked
+            raw.cursor = picked.length
+            refresh()
+          }
+          forward.call(rl, str, key)
+          return
+        }
+        // 其余按键都会改动输入，命中列表随之变化，高亮回到第一项
+        hintIndex = 0
+        forward.call(rl, str, key)
+      }
+
+      return () => {
+        raw[writeKey] = forward
+      }
     }
 
     // 终端缩放后重绘输入区：上移到旧顶边，清掉整块再按新宽度画回来。
@@ -585,11 +646,13 @@ export async function main(argv: readonly string[]): Promise<void> {
       paintBottom()
     }
 
+    let restoreKeys: (() => void) | undefined
     const question = rl.question(promptMark()).catch(() => null)
     if (interactiveFrame()) {
       paintBottom()
       process.stdin.on('keypress', onKey)
       process.stdout.on('resize', redraw)
+      restoreKeys = interceptKeys()
     }
 
     // question 在 stdin 已经关闭时不会返回；与 close 事件竞争，读完了就退出
@@ -599,6 +662,7 @@ export async function main(argv: readonly string[]): Promise<void> {
     ])
 
     if (interactiveFrame()) {
+      restoreKeys?.()
       process.stdin.off('keypress', onKey)
       process.stdout.off('resize', redraw)
     }

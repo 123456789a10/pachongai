@@ -609,7 +609,8 @@ export async function main(argv: readonly string[]): Promise<void> {
     }
 
     // 提交后保留输入框：回车后光标停在底边框，换一行直接开始回复
-    process.stdout.write(interactiveFrame() ? inputCollapse(input) : `${inputClose()}\n`)
+    // 若底下还挂着命令提示，输出会落在提示行上，先把提示区清干净
+    process.stdout.write(interactiveFrame() ? `${inputCollapse(input)}\u001b[J` : `${inputClose()}\n`)
     const line = input.trim()
 
     if (!line) continue

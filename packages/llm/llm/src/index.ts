@@ -54,6 +54,28 @@ export interface LlmRequest {
   readonly reasoningEffort?: string
 }
 
+/**
+ * 把异常连同 `cause` 链渲染成一行可读文本。
+ *
+ * undici 在拿到任何 HTTP 响应之前失败时只抛 `TypeError: fetch failed`，
+ * 真正的 DNS、连接重置或超时原因留在 `cause` 里；只显示外层消息会让用户
+ * 无从排查。这里只用于诊断展示，调用方不得解析返回的文本。
+ */
+export function describeError(value: unknown, depth = 0): string {
+  if (!(value instanceof Error)) {
+    try {
+      return String(value)
+    } catch {
+      return '不可渲染的异常'
+    }
+  }
+  const head = value.message || value.name
+  const cause = value.cause
+  if (cause === undefined || cause === null || depth >= 4) return head
+  const tail = describeError(cause, depth + 1)
+  return tail === head ? head : `${head}: ${tail}`
+}
+
 /** 流式帧。`finish` 是每次流的最后一个帧。 */
 export type LlmStreamChunk =
   | { readonly type: 'text-delta'; readonly text: string }
@@ -110,9 +132,20 @@ export default class LlmRuntime extends Service {
     if (!adapter) {
       throw new Error(`coridis/llm: 没有 provider ${provider}`)
     }
-    return this.ctx.waterfall('llm/stream', { ...request, provider }, signal, () =>
+    const inner = this.ctx.waterfall('llm/stream', { ...request, provider }, signal, () =>
       adapter.stream({ ...request, provider }, signal),
     )
+    // 取第一个帧之前就可能抛出（DNS、连接拒绝、TLS 失败），且信号已中止时
+    // 抛出的只是取消，不是故障：这两种情况都原样透传，不套一层错误。
+    if (signal.aborted) return inner
+    return (async function* () {
+      try {
+        yield* inner
+      } catch (error) {
+        if (signal.aborted || !(error instanceof Error) || error.cause === undefined) throw error
+        throw new Error(describeError(error), { cause: error })
+      }
+    })()
   }
 
   /** 当前已注册的 provider id；供测试与诊断使用。 */

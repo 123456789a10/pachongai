@@ -110,6 +110,15 @@ turn 以失败结束。
 - `serial`：按注册顺序等待。
 - `bail`：第一个返回值终止链。
 
+### 模型请求失败的可诊断性
+
+适配器在拿到第一个流式帧之前就可能抛出（DNS 解析失败、连接被拒、TLS 失败）。
+undici 此时只给出 `TypeError: fetch failed`，真正原因在其 `cause` 上。
+`ctx.llm.stream` 会把这类异常的 `cause` 链渲染进 `message`，例如
+`fetch failed: getaddrinfo ENOTFOUND relay.example`，否则界面只能显示一句无信息的
+`fetch failed`。信号已中止时抛出的是取消而非故障，不套这层包装；渲染文本只用于
+诊断展示，调用方应继续按异常类型与状态判断，不解析该文本。
+
 ## 5. 包依赖规则
 
 1. Consumer 依赖 Definition 包，不依赖具体 Provider。

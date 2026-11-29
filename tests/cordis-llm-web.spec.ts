@@ -121,8 +121,59 @@ test('Cordis 装配：web_search -> llm 请求（离线）', async () => {
   assert.equal(ctx.research, undefined, 'dispose 后服务应注销')
 })
 
-const enabled = Boolean(process.env.DEEPSEEK_API_KEY)
+test('适配器在首个帧前抛出网络错误时，异常信息包含 cause 链', async () => {
+  const ctx = new Context()
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'broken' })
+  ctx.llm.registerAdapter({
+    provider: 'broken',
+    async *stream() {
+      // 模拟 undici 在无响应时的抛出形态：外层只有「fetch failed」，
+      // 真正原因放在 cause。
+      const cause = new Error('getaddrinfo ENOTFOUND relay.example')
+      throw new TypeError('fetch failed', { cause })
+    },
+  })
 
+  const signal = new AbortController().signal
+  await assert.rejects(
+    async () => {
+      for await (const _chunk of ctx.llm.stream(
+        { provider: 'broken', model: 'm', messages: [] },
+        signal,
+      )) void _chunk
+    },
+    (error: Error) => {
+      assert.match(error.message, /fetch failed: getaddrinfo ENOTFOUND relay\.example/)
+      assert.equal((error.cause as Error | undefined)?.message, 'fetch failed')
+      return true
+    },
+  )
+})
+
+test('取消导致的抛出不包装成故障', async () => {
+  const ctx = new Context()
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'hang' })
+  const controller = new AbortController()
+  ctx.llm.registerAdapter({
+    provider: 'hang',
+    async *stream(_request, signal) {
+      await new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('aborted by test')))
+        void resolve
+      })
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+
+  const iterator = ctx.llm.stream({ provider: 'hang', model: 'm', messages: [] }, controller.signal)
+  const reading = (async () => {
+    for await (const _chunk of iterator) void _chunk
+  })()
+  controller.abort()
+  await assert.rejects(reading, /aborted by test/)
+})
+
+const enabled = Boolean(process.env.DEEPSEEK_API_KEY)
 test(
   '真实 DeepSeek：web_search -> llm 请求',
   { skip: enabled ? false : '未配置 DEEPSEEK_API_KEY', timeout: 120_000 },

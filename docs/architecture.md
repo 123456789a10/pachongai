@@ -90,6 +90,12 @@ turn/end
 `cancel()` 会 abort 当前的 AbortController，正在进行的请求与工具都会中断，
 turn 以失败结束。
 
+内核的 `LoopAgent.send()` 把每轮串在同一条 promise 链上，且失败后不重置它：
+某轮一旦抛出（取消或网络失败），该会话的句柄永久停在失败态，后续 `submit`
+只会重放旧异常，不再发起请求。内核只读，启动器因此在下一次提交前把失败句柄
+移出 `AgentRegistry`，让 `submit` 为同一会话新建句柄；历史保存在 session 日志里，
+新句柄不丢上下文。见 `docs/cli-output.md` 的「取消与续接」。
+
 ## 4. 事件域
 
 | 域 | 事件 | 用途 |

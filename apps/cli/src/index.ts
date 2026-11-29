@@ -11,6 +11,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type {} from '@coridis/session'
 import type {} from '@coridis/agent-loop'
 import type {} from '@coridis/llm'
+import type { Agent } from '@coridis/agent'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
@@ -69,6 +70,9 @@ export interface CliOptions {
   /** prompt 待执行的任务，或 chat 的首轮消息。 */
   readonly message?: string
 }
+
+/** 用户主动取消的本轮，不是故障：调用方据此跳过错误提示。 */
+export class CancelledTurn extends Error {}
 
 /** 组合文件里的一行插件声明。 */
 export interface PluginRow {
@@ -243,7 +247,7 @@ export function printUsage(): void {
 
 交互模式：
   /model、/history 用方向键选择，Enter 确认
-  Shift+Tab 展开最近一轮工具轨迹；Ctrl-C 取消当前任务。
+  Shift+Tab 展开最近一轮工具轨迹；Ctrl-C 取消当前任务，再按一次退出。
   文件可直接拖入终端，或用 @ 补全路径。`)
 }
 
@@ -334,12 +338,15 @@ export async function main(argv: readonly string[]): Promise<void> {
 
   // Ctrl-C 先取消当前 turn，再按一次才退出（PRD FR-062：人工终止）
   let interrupted = false
-  process.on('SIGINT', () => {
+  const liveAgent = (): Agent | undefined => {
     const agent = ctx.agents.findBySession(session.id)
+    return agent?.status === 'running' ? agent : undefined
+  }
+  process.on('SIGINT', () => {
+    const agent = liveAgent()
     if (agent && !interrupted) {
       interrupted = true
       agent.cancel()
-      console.log('\n[已取消当前任务，再按一次 Ctrl-C 退出]')
       return
     }
     console.log('\n已退出。')
@@ -360,6 +367,21 @@ export async function main(argv: readonly string[]): Promise<void> {
     },
   })
 
+  /**
+   * 内核的 `LoopAgent.send()` 把每一轮串在一条 promise 链上且失败后不再清理：
+   * 某轮一旦抛错（取消或网络失败），这条链永久处于拒绝态，之后每次 submit
+   * 都会立刻重放旧错误、不再真的发起请求。内核只读，只能在启动器侧绕过：
+   * 把已失败的句柄从注册表移出，下一次 submit 会为同一会话新建句柄；历史
+   * 存在 session 日志里，新句柄不会丢上下文。
+   */
+  const retireFailedAgent = (): void => {
+    const failed = ctx.agents.findBySession(session.id)
+    if (failed?.status !== 'failed') return
+    const internal = (ctx.agents as unknown as { agents?: unknown }).agents
+    if (!(internal instanceof Map)) return
+    internal.delete(failed.id)
+  }
+
   const reply = async (text: string): Promise<{ answer: string; trace: TurnTrace }> => {
     interrupted = false
     const { files, note } = extractAttachments(text, process.cwd())
@@ -378,23 +400,34 @@ export async function main(argv: readonly string[]): Promise<void> {
     }
 
     recorder.reset()
-    let recorded = false
     try {
+      retireFailedAgent()
       await ctx.agentLoop.submit(session.id, note ? `${note}\n\n${text}` : text)
 
       const trace = since()
       const answer = lastAnswer('(没有回复)')
       turns.push({ user: text, answer, trace })
-      recorded = true
-      return { answer, trace }
-    } finally {
-      // 失败时也要收束实时轨迹卡，并让这一轮进入历史，否则 Shift+Tab 与 /history 都找不到它
       const settled = since()
-      if (!recorded) turns.push({ user: text, answer: lastAnswer('(本轮中断)'), trace: settled })
       if (liveTrace && settled.tools.length > 0) {
         console.log(formatTraceClose(settled))
         console.log('')
       }
+      return { answer, trace }
+    } catch (error) {
+      // 失败时也要收束实时轨迹卡，并让这一轮进入历史，否则 Shift+Tab 与 /history 都找不到它
+      const settled = since()
+      turns.push({ user: text, answer: lastAnswer('(本轮中断)'), trace: settled })
+      if (liveTrace && settled.tools.length > 0) {
+        console.log(formatTraceClose(settled))
+        console.log('')
+      }
+      // 用户主动取消不算故障：轨迹框已经收束，再报一次错误只会重复。
+      if (interrupted) {
+        console.log(hint('已取消本轮，再按一次 Ctrl-C 退出。'))
+        console.log('')
+        throw new CancelledTurn('本轮已取消')
+      }
+      throw error
     }
   }
 
@@ -492,7 +525,7 @@ export async function main(argv: readonly string[]): Promise<void> {
       const { answer, trace } = await reply(message)
       showReply(answer, trace)
     } catch (error) {
-      console.log(failureMark((error as Error).message))
+      if (!(error instanceof CancelledTurn)) console.log(failureMark((error as Error).message))
     }
   }
   for (;;) {
@@ -696,7 +729,7 @@ export async function main(argv: readonly string[]): Promise<void> {
               `${faint('Shift+Tab')}          展开最近一轮工具轨迹`,
               `${blue('/exit')}               退出`,
               '',
-              faint('/model <编号> 与 /model <provider> <model> 仍可直接指定；Ctrl+C 取消当前任务。'),
+              faint('/model <编号> 与 /model <provider> <model> 仍可直接指定；Ctrl+C 取消当前任务，再按一次退出。'),
             ],
             replyWidth(),
             'dsh 0.1',
@@ -792,7 +825,7 @@ export async function main(argv: readonly string[]): Promise<void> {
       const { answer, trace } = await reply(line)
       showReply(answer, trace)
     } catch (error) {
-      console.log(failureMark((error as Error).message))
+      if (!(error instanceof CancelledTurn)) console.log(failureMark((error as Error).message))
     }
   }
   rl.close()

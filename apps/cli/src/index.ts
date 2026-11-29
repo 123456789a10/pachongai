@@ -11,6 +11,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type {} from '@coridis/session'
 import type {} from '@coridis/agent-loop'
 import type {} from '@coridis/llm'
+import type {} from '@coridis/llm-retry'
 import type { Agent } from '@coridis/agent'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -365,6 +366,15 @@ export async function main(argv: readonly string[]): Promise<void> {
     onEnd(tool) {
       if (liveTrace) console.log(formatToolEnd(tool))
     },
+  })
+
+  // 重试等的是网络，没有可见进展；给一行提示，免得用户以为卡死。
+  // prompt 模式要保住干净的 stdout，提示走 stderr。
+  ctx.on('llm/retry', (info) => {
+    const seconds = (info.delayMs / 1000).toFixed(0)
+    const line = hint(`网络中断，${seconds}s 后重试（第 ${info.attempt + 1}/${info.maxAttempts} 次）· ${info.reason}`)
+    if (liveTrace) console.log(line)
+    else console.error(line)
   })
 
   /**

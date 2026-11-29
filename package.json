@@ -35,6 +35,7 @@
     "@coridis/llm-deepseek": "workspace:*",
     "@coridis/llm-doubao": "workspace:*",
     "@coridis/llm-openai-compatible": "workspace:*",
+    "@coridis/llm-retry": "workspace:*",
     "@coridis/obs-event-bridge": "workspace:*",
     "@coridis/robots": "workspace:*",
     "@coridis/session": "workspace:*",

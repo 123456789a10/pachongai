@@ -1,0 +1,35 @@
+{
+  "name": "@coridis/llm-retry",
+  "version": "0.1.0",
+  "private": true,
+  "description": "模型请求重试插件：在 llm/stream 瀑布外包一层带上限的退避重试，只重试首帧之前的传输故障。",
+  "type": "module",
+  "license": "MIT",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.5"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "^4.0.5"
+  },
+  "dependencies": {
+    "@coridis/llm": "workspace:*",
+    "@deepseek-ai/schemastery": "^3.18.5"
+  }
+}

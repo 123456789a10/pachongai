@@ -43,6 +43,17 @@ echo 'DEEPSEEK_API_KEY=sk-xxx' >> .env
 对话模型默认走 `llm-anthropic`，默认模型 `deepseek-v4.1-flash`，`baseUrlEnv` 可指向任意
 Anthropic 兼容端点；搜索与抓取不读取 `ANTHROPIC_RELAY_*`，仍使用 `DEEPSEEK_*`。
 
+`ANTHROPIC_RELAY_BASE_URL` 建议填 SSH 隧道地址 `http://127.0.0.1:3100`，而不是中转机的
+Tailscale 地址。经 Tailscale 时若两端都拿不到直连，流量走 DERP 中继：单程 1.5–1.9 秒、
+上传 20–30 KB/s，抓几次网页之后请求体涨到几百 KB，一轮要跑几分钟还容易断。走隧道实测
+300 KB 从 79.7 秒降到 8.2 秒。隧道由中转机一侧发起，示例：
+
+```bash
+ssh -R 3100:127.0.0.1:3100 <本机地址>   # 在中转机上执行，把它的 3100 反代到本机
+```
+
+隧道不通时（`curl http://127.0.0.1:3100/` 无响应）再退回 Tailscale 地址。
+
 `web_search` 还可选用 Serper 与 Tavily：填写 `SERPER_API_KEY` / `TAVILY_API_KEY`
 后对应后端才参与检索，未填写的保持注册但不参与。
 

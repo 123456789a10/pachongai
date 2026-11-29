@@ -44,6 +44,9 @@ importers:
       '@coridis/llm-openai-compatible':
         specifier: workspace:*
         version: link:packages/llm/llm-openai-compatible
+      '@coridis/llm-retry':
+        specifier: workspace:*
+        version: link:packages/llm/llm-retry
       '@coridis/obs-event-bridge':
         specifier: workspace:*
         version: link:packages/obs/event-bridge
@@ -423,6 +426,19 @@ importers:
       '@coridis/llm':
         specifier: workspace:*
         version: link:../llm
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
+  packages/llm/llm-retry:
+    dependencies:
+      '@coridis/llm':
+        specifier: workspace:*
+        version: link:../llm
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ^4.0.5

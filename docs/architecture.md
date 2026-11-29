@@ -44,12 +44,13 @@ context 贡献服务、类型化事件与可回退的副作用。没有需要打
      ┌───────────────────────┼────────────────────────────┐
      │                       │                            │
  core services          capability seams                   consumers
- sessions               llm   (deepseek / doubao)          tool-fs         tool-export
+ sessions               llm   (anthropic / doubao)         tool-fs         tool-export
  systemPrompt           fs    (local)                      tool-web        tool-html
  tools                  web   (deepseek / chrome / search) tool-web-search tool-paginate
  agents                 html  (cheerio)                    crawl-planner
  agentLoop              robots (RFC 9309)                  event-bridge（观测）
-                                                            tool-experience（记忆）
+                                                           tool-experience（记忆）
+                                                           llm-retry（策略）
      ▲
      └────── 读取上面五类服务
 ```
@@ -57,7 +58,8 @@ context 贡献服务、类型化事件与可回退的副作用。没有需要打
 `agent-loop` 是唯一同时依赖多个服务的驱动；它不实现工具、模型或文件 I/O，
 只负责时序、状态与事件提交。`event-bridge` 不提供任何服务，只订阅事件；
 `tool-experience` 同样不提供服务，它通过 `tools/execute` 与提示词段把历史调用
-变成下一次请求的上下文。
+变成下一次请求的上下文；`llm-retry` 也不提供服务，只包在 `llm/stream` 外面加一层
+有上限的重试。
 
 `web` 的搜索 provider 现有 DeepSeek Search、Serper 与 Tavily，`tool-web-search`
 在运行时按历史表现排序这些后端，并把成功/失败经验写入
@@ -102,7 +104,7 @@ turn 以失败结束。
 |---|---|---|
 | Session 事件 | `turn/start`、`user/message`、`step/start`、`assistant/message`、`tool/result`、`step/end`、`turn/end` | 持久事实，写入日志，可重放 |
 | Agent 事件 | `agent/created`、`agent/status` | 观察进行中的工作，供界面显示 |
-| Capability 事件 | `tools/change`、`tools/pre-execute`、`tools/execute`、`tools/post-execute`、`task/progress`、`llm/stream`、`llm/adapters-updated` | 给接缝附加策略与适配器 |
+| Capability 事件 | `tools/change`、`tools/pre-execute`、`tools/execute`、`tools/post-execute`、`task/progress`、`llm/stream`、`llm/adapters-updated`、`llm/retry` | 给接缝附加策略与适配器 |
 | 观测事件 | `llm/delta`、`obs/tool-start`、`obs/tool-end` | 由 `event-bridge` 从 Capability 事件推导，只供界面显示，不落日志 |
 
 界面只依赖 Agent、Capability 与观测三类事件即可绘制状态、工具流水与进度，
@@ -125,6 +127,22 @@ undici 此时只给出 `TypeError: fetch failed`，真正原因在其 `cause` �
 `fetch failed`。信号已中止时抛出的是取消而非故障，不套这层包装；渲染文本只用于
 诊断展示，调用方应继续按异常类型与状态判断，不解析该文本。
 
+### 模型请求的重试
+
+适配器契约禁止自行重试，重试因此落在 `llm/stream` 瀑布这一层，
+由 `@coridis/llm-retry` 提供（`cordis.yml` 里 `llm-retry` 一行）。策略有两条边界：
+
+- **只重试首帧之前的传输故障**：连接被对端关闭（`UND_ERR_SOCKET`）、握手或响应头
+  超时、5xx 与 429。已经产出过帧就立刻透传——重发会让界面上出现两遍相同文本。
+- **信号中止时不重试**：抛出的只是取消，不是故障。
+
+不可重试的错误（鉴权失败、参数非法）直接抛出。每次重试前发 `llm/retry` 事件，
+启动器据此打印一行提示，免得用户只看到长时间无输出而以为卡死。
+
+这条策略解决的是瞬时抖动：长时间空闲（20 秒）、长输出流（45 秒 / 118 KB）实测都不
+稳定复现断连，真正稳定复现的是**请求体过大**——链路单程 1.5–1.9 秒、上传 20–30 KB/s，
+1 MB 请求体光是传上去就要一分多钟。因此上下文膨胀属于另一类问题，靠重试救不了。
+
 ## 5. 包依赖规则
 
 1. Consumer 依赖 Definition 包，不依赖具体 Provider。
@@ -139,7 +157,7 @@ undici 此时只给出 `TypeError: fetch failed`，真正原因在其 `cause` �
 
 一次启动由有序层叠加得到：
 
-1. `cordis.yml`（默认装配，27 个插件）；
+1. `cordis.yml`（默认装配，28 个插件）；
 2. `web.yml`（Web 接缝、搜索/抓取后端与对应工具，可独立增删后端）；
 3. profile 文件（存在时覆盖同 id、追加新 id）；
 4. `--patch` 指定的覆盖层，可重复。

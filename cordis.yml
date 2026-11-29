@@ -56,6 +56,14 @@
     baseUrlEnv: ARK_BASE_URL
     defaultModel: doubao-seed-2-1-pro-260915
 
+# 链路抖动时首帧之前断连会自动重试；已产出帧或用户取消时不重发。
+- id: llm-retry
+  name: '@coridis/llm-retry'
+  config:
+    maxAttempts: 3
+    baseDelayMs: 1000
+    maxDelayMs: 8000
+
 # ---- 文件系统 -------------------------------------------------------------
 
 - id: fs-local

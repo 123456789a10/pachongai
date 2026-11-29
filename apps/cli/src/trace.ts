@@ -168,13 +168,26 @@ export function historyItem(turn: TurnRecord, index: number): { label: string; n
   return { label: `${index + 1}. ${firstLine(turn.user, 36)}`, note: traceSummary(turn.trace) }
 }
 
+/** 历史条目发生的日期与时刻，用于区分跨天与重启前的记录。 */
+function stamp(at: number): string {
+  const date = new Date(at)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** 历史菜单里带时间的摘要；`at` 缺省时只有折叠摘要。 */
+export function historyNote(turn: TurnRecord & { readonly at?: number }): string {
+  const summary = traceSummary(turn.trace)
+  return turn.at === undefined ? summary : `${stamp(turn.at)} · ${summary}`
+}
+
 /** 历史列表：编号、用户输入与折叠摘要。 */
-export function formatHistoryList(turns: readonly TurnRecord[]): string {
-  if (turns.length === 0) return '还没有对话历史。'
+export function formatHistoryList(turns: readonly (TurnRecord & { readonly at?: number })[]): string {
+  if (turns.length === 0) return '最近 7 天还没有对话历史。'
   return turns
     .map((turn, index) => {
       const item = historyItem(turn, index)
-      return `${item.label}  ${faint(`· ${item.note}`)}`
+      return `${item.label}  ${faint(`· ${historyNote(turn)}`)}`
     })
     .join('\n')
 }

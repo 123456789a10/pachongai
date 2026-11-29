@@ -42,6 +42,7 @@ import {
   visibleWidth,
 } from './theme.js'
 import { formatCommandHints, matchCommands } from './commands.js'
+import { historyPath, loadHistory, pruneHistory, saveHistory, type HistoryEntry } from './history.js'
 import { renderMarkdown } from './markdown.js'
 import {
   createTraceRecorder,
@@ -53,6 +54,7 @@ import {
   formatTraceOpen,
   formatTurnRecord,
   historyItem,
+  historyNote,
   traceSummary,
   type TurnRecord,
   type TurnTrace,
@@ -86,6 +88,10 @@ export interface PluginRow {
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PROJECT_ROOT = resolve(HERE, '../../..')
+
+/** 历史窗口与存放位置；与 `.dsh` 下的其他记忆一致，落在启动目录。 */
+const HISTORY_DAYS = 7
+const HISTORY_STORAGE = '.dsh/history/turns.json'
 
 function unquote(raw: string): string {
   return raw.trim().replace(/^['"]|['"]$/g, '')
@@ -335,7 +341,12 @@ export async function main(argv: readonly string[]): Promise<void> {
 
   const session = ctx.sessions.create()
   const message = options.message
-  const turns: TurnRecord[] = []
+  // 历史跨进程保留：启动时读回最近若干天，每轮结束后写盘。
+  const turns: HistoryEntry[] = loadHistory(historyPath(HISTORY_STORAGE), HISTORY_DAYS)
+  const remember = (entry: TurnRecord): void => {
+    turns.push({ ...entry, at: Date.now() })
+    saveHistory(historyPath(HISTORY_STORAGE), pruneHistory(turns, HISTORY_DAYS))
+  }
 
   // Ctrl-C 先取消当前 turn，再按一次才退出（PRD FR-062：人工终止）
   let interrupted = false
@@ -416,7 +427,7 @@ export async function main(argv: readonly string[]): Promise<void> {
 
       const trace = since()
       const answer = lastAnswer('(没有回复)')
-      turns.push({ user: text, answer, trace })
+      remember({ user: text, answer, trace })
       const settled = since()
       if (liveTrace && settled.tools.length > 0) {
         console.log(formatTraceClose(settled))
@@ -426,7 +437,7 @@ export async function main(argv: readonly string[]): Promise<void> {
     } catch (error) {
       // 失败时也要收束实时轨迹卡，并让这一轮进入历史，否则 Shift+Tab 与 /history 都找不到它
       const settled = since()
-      turns.push({ user: text, answer: lastAnswer('(本轮中断)'), trace: settled })
+      remember({ user: text, answer: lastAnswer('(本轮中断)'), trace: settled })
       if (liveTrace && settled.tools.length > 0) {
         console.log(formatTraceClose(settled))
         console.log('')
@@ -590,7 +601,7 @@ export async function main(argv: readonly string[]): Promise<void> {
 
     const expandLatestTrace = (): void => {
       if (turns.length === 0) {
-        printAboveInput(hint('还没有可展开的工具轨迹。'))
+        printAboveInput(hint(`最近 ${HISTORY_DAYS} 天没有可展开的工具轨迹。`))
         return
       }
       const index = turns.length
@@ -751,14 +762,14 @@ export async function main(argv: readonly string[]): Promise<void> {
 
       if (command === '/history') {
         if (turns.length === 0) {
-          console.log(hint('还没有对话历史。'))
+          console.log(hint(`最近 ${HISTORY_DAYS} 天还没有对话历史。`))
           continue
         }
         if (argument === undefined) {
           if (menuCapable()) {
             const items: SelectItem<number>[] = turns.map((turn, index) => {
               const item = historyItem(turn, index)
-              return { label: item.label, value: index, note: item.note }
+              return { label: item.label, value: index, note: historyNote(turn) }
             })
             const picked = await choose({ title: '历史对话', items, initialIndex: turns.length - 1 })
             if (picked === undefined) continue

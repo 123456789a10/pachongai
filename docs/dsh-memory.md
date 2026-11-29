@@ -12,13 +12,16 @@
 
 ```text
 .dsh/
-└── memory/
-    ├── tool-experience.json       # 通用工具经验（tool-experience 插件）
-    └── search-backends.json       # 搜索后端表现（tool-web-search 插件）
+├── memory/
+│   ├── tool-experience.json       # 通用工具经验（tool-experience 插件）
+│   └── search-backends.json       # 搜索后端表现（tool-web-search 插件）
+└── history/
+    └── turns.json                 # 最近 7 天对话历史（启动器 /history）
 ```
 
-两个文件都已加入 `.gitignore`。它们是本机经验，不是项目源码；需要迁移时手动复制
-`.dsh/` 即可。
+`history/turns.json` 与经验文件的用途不同：它保存 `/history` 菜单要展开的那些轮次
+（用户输入、回答、工具轨迹），按 7 天窗口滚动保留；经验文件只保存聚合统计。
+两者都在 `.gitignore` 里，需要迁移时手动复制 `.dsh/` 即可。
 
 ## 1. 设计原则
 

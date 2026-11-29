@@ -13,6 +13,7 @@ import {
   formatTraceDetails,
   formatTurnRecord,
   historyItem,
+  historyNote,
   traceSummary,
 } from '../apps/cli/src/trace.ts'
 
@@ -53,13 +54,28 @@ test('历史列表与展开记录', () => {
   }
   const turn = { user: '抓一下新闻', answer: '已抓取 3 条', trace }
 
-  assert.match(formatHistoryList([]), /还没有对话历史/)
+  assert.match(formatHistoryList([]), /没有对话历史/)
   assert.match(formatHistoryList([turn]), /1\. 抓一下新闻/)
   assert.match(formatTurnRecord(turn, 1), /第 1 轮/)
   assert.match(formatTurnRecord(turn, 1), /已抓取 3 条/)
   assert.match(formatTraceClose(trace), /Shift\+Tab 展开/)
   assert.ok(!stripAnsi(formatTraceClose(trace)).includes('/trace'))
   assert.deepEqual(historyItem(turn, 0), { label: '1. 抓一下新闻', note: traceSummary(trace) })
+})
+
+test('持久化过的历史在菜单里带日期时刻', () => {
+  const trace = {
+    steps: 1,
+    tools: [],
+    startedAt: Date.now() - 1000,
+    endedAt: Date.now(),
+  }
+  const turn = { user: '旧对话', answer: '旧回答', trace, at: new Date(2026, 10, 23, 20, 39).getTime() }
+
+  assert.match(historyNote(turn), /^11-23 20:39 · 1 步/)
+  assert.match(stripAnsi(formatHistoryList([turn])), /11-23 20:39/)
+  // 进程内的轮次没有 `at`，只显示折叠摘要
+  assert.equal(historyNote({ user: '新对话', answer: '新回答', trace }), traceSummary(trace))
 })
 
 test('实时工具行不超过对话区宽度', () => {

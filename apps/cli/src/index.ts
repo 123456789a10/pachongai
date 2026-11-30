@@ -44,6 +44,7 @@ import {
 import { formatCommandHints, matchCommands } from './commands.js'
 import { historyPath, loadHistory, pruneHistory, saveHistory, type HistoryEntry } from './history.js'
 import { renderMarkdown } from './markdown.js'
+import { ReplyStream } from './stream.js'
 import {
   createTraceRecorder,
   formatHistoryList,
@@ -367,12 +368,18 @@ export async function main(argv: readonly string[]): Promise<void> {
 
   // prompt 模式不打印实时轨迹，保持 stdout 可被脚本消费。
   let liveTrace = false
+  // 一轮之内可能有多批工具调用，每批都单独围一张卡；卡片开合状态与收口动作
+  // 由 `reply` 在本轮内提供。
+  let traceOpen = false
+  let openTrace: () => void = () => {}
+  let closeTrace: () => void = () => {}
+
   const recorder = createTraceRecorder(ctx, {
-    onOpen() {
-      if (liveTrace) console.log(formatTraceOpen())
-    },
     onStart(tool) {
-      if (liveTrace) console.log(formatToolStart(tool))
+      if (!liveTrace) return
+      // 第一批工具由 onOpen 处理；后续批次说明轨迹卡已经收口过，需要重开
+      if (!traceOpen) openTrace()
+      console.log(formatToolStart(tool))
     },
     onEnd(tool) {
       if (liveTrace) console.log(formatToolEnd(tool))
@@ -421,6 +428,42 @@ export async function main(argv: readonly string[]): Promise<void> {
     }
 
     recorder.reset()
+    traceOpen = false
+    // 流式卡在增量到达时现画；prompt 模式保持 stdout 干净，不走这条路。
+    const stream = liveTrace ? new ReplyStream(() => replyAside(startedAt)) : undefined
+    closeTrace = (): void => {
+      if (!traceOpen) return
+      console.log(formatTraceClose(since()))
+      traceOpen = false
+      console.log('')
+    }
+    openTrace = (): void => {
+      // 说完话再调工具时，回复卡要先收口，两张卡的边框才不相交
+      if (stream?.break()) console.log('')
+      console.log(formatTraceOpen())
+      traceOpen = true
+    }
+    const onDelta = (delta: string): void => {
+      closeTrace()
+      stream?.push(delta)
+    }
+
+    const finishCards = (trace: TurnTrace, answer: string): void => {
+      if (!liveTrace) return
+      if (traceOpen) {
+        console.log(formatTraceClose(trace))
+        traceOpen = false
+        console.log('')
+      }
+      if (stream?.close()) {
+        console.log('')
+        return
+      }
+      // 没有流式正文可画（例如本轮只有工具调用），回退到整块渲染
+      showReply(answer, trace)
+    }
+
+    const stopDelta = ctx.on('llm/delta', onDelta)
     try {
       retireFailedAgent()
       await ctx.agentLoop.submit(session.id, note ? `${note}\n\n${text}` : text)
@@ -428,20 +471,14 @@ export async function main(argv: readonly string[]): Promise<void> {
       const trace = since()
       const answer = lastAnswer('(没有回复)')
       remember({ user: text, answer, trace })
-      const settled = since()
-      if (liveTrace && settled.tools.length > 0) {
-        console.log(formatTraceClose(settled))
-        console.log('')
-      }
+      finishCards(trace, answer)
       return { answer, trace }
     } catch (error) {
       // 失败时也要收束实时轨迹卡，并让这一轮进入历史，否则 Shift+Tab 与 /history 都找不到它
       const settled = since()
-      remember({ user: text, answer: lastAnswer('(本轮中断)'), trace: settled })
-      if (liveTrace && settled.tools.length > 0) {
-        console.log(formatTraceClose(settled))
-        console.log('')
-      }
+      const answer = lastAnswer('(本轮中断)')
+      remember({ user: text, answer, trace: settled })
+      finishCards(settled, answer)
       // 用户主动取消不算故障：轨迹框已经收束，再报一次错误只会重复。
       if (interrupted) {
         console.log(hint('已取消本轮，再按一次 Ctrl-C 退出。'))
@@ -449,7 +486,16 @@ export async function main(argv: readonly string[]): Promise<void> {
         throw new CancelledTurn('本轮已取消')
       }
       throw error
+    } finally {
+      stopDelta()
     }
+  }
+
+  /** 回复卡右上角的附注：模型与耗时。 */
+  const replyAside = (startedAt: number): string => {
+    const seconds = ((Date.now() - startedAt) / 1000).toFixed(1)
+    const model = ctx.agents.findBySession(session.id)?.model
+    return [model, `${seconds}s`].filter(Boolean).join(' · ')
   }
 
   const showReply = (answer: string, trace: TurnTrace): void => {
@@ -543,8 +589,7 @@ export async function main(argv: readonly string[]): Promise<void> {
   // 交互模式下带了首轮消息：先答一条，再进循环
   if (message) {
     try {
-      const { answer, trace } = await reply(message)
-      showReply(answer, trace)
+      await reply(message)
     } catch (error) {
       if (!(error instanceof CancelledTurn)) console.log(failureMark((error as Error).message))
     }
@@ -843,8 +888,7 @@ export async function main(argv: readonly string[]): Promise<void> {
       continue
     }
     try {
-      const { answer, trace } = await reply(line)
-      showReply(answer, trace)
+      await reply(line)
     } catch (error) {
       if (!(error instanceof CancelledTurn)) console.log(failureMark((error as Error).message))
     }

@@ -411,6 +411,15 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
 | DeepSeek Fetch API | `deepseek-fetch-api` | 页面 Markdown | 直接读正文、给模型总结 |
 | 本机无头 Chrome | `chrome` | 渲染后的 HTML | 需要 CSS 选择器抽取、依赖 JS 的页面 |
 
+`web_fetch` 拿到 HTML 时会先经 `ctx.html.text()` 清洗成「标题 + 正文」再交给模型：
+整页 DOM 动辄几百 KB 的标签噪声，模型既读不起也读不懂。实测新浪首页 385 KB DOM
+清洗后是 15.5 KB 正文。需要原始标签时用 `html_extract` 再取。
+
+Chrome 后端必须带 `--timeout`：`--virtual-time-budget` 只限制虚拟时间，页面持续发
+请求时真实时间不收敛，`--dump-dom` 会一直挂着，工具侧只能拿到空结果。默认
+`pageTimeoutMs` 与虚拟时间预算相同（12s）；实测新浪无超时 60 秒 0 字节，加 15 秒
+导航超时后 16 秒返回 381 KB，正常站点不受影响。
+
 `crawl_pages` 依赖 CSS 选择器，因此省略 `provider` 时会先试 `chrome`，只有在它没注册
 或不可用时才退回 `web.fetchProvider` 的默认值；显式传 `provider` 时以传参为准，
 指定的后端不可用会直接报错，不静默改用别的后端。

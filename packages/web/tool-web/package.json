@@ -29,6 +29,7 @@
     "@deepseek-ai/cordis": "^4.0.5"
   },
   "dependencies": {
+    "@coridis/html": "workspace:*",
     "@coridis/robots": "workspace:*",
     "@coridis/tools": "workspace:*",
     "@coridis/web": "workspace:*",

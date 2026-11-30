@@ -15,10 +15,11 @@ import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@coridis/tools'
 import type {} from '@coridis/web'
 import type {} from '@coridis/robots'
+import type {} from '@coridis/html'
 
 export const name = 'tool-web'
 
-export const inject = ['tools', 'web', 'robots']
+export const inject = ['tools', 'web', 'robots', 'html']
 
 export interface Config {
   /** 是否注册 `web_fetch`。 */
@@ -38,6 +39,11 @@ export const Config: z<Config> = z.object({
   respectRobots: z.boolean().default(true),
 })
 
+/** 只有 HTML 需要转正文；Markdown 与纯文本原样交出。 */
+function isHtml(contentType: string | undefined, text: string): boolean {
+  return /html/i.test(contentType ?? '') || /^\s*<(!doctype|html)/i.test(text)
+}
+
 interface FetchArgs {
   url: string
   provider?: string
@@ -56,7 +62,7 @@ export function apply(ctx: Context, config: Config): void {
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '抓取一个网页并返回正文。默认由 DeepSeek Fetch API 抓取并返回 Markdown；该后端拒绝或抓不到时，可改用 provider=chrome 让本机 Chrome 渲染后返回 HTML。命中 robots.txt 禁止时不会发起请求。',
+            '抓取一个网页并返回正文。默认由 DeepSeek Fetch API 抓取并返回 Markdown；该后端拒绝或抓不到时，可改用 provider=chrome 让本机 Chrome 渲染，HTML 会自动清洗成正文。命中 robots.txt 禁止时不会发起请求。',
           parameters: {
             type: 'object',
             properties: {
@@ -82,8 +88,14 @@ export function apply(ctx: Context, config: Config): void {
             }
 
             const result = await ctx.web.fetch({ url, provider: args.provider }, signal)
+            // 渲染后端交回的是整页 DOM，直接给模型是几十万字节的标签噪声；
+            // 这里统一转成可读正文。需要原样标签时用 html_extract 再取。
+            const raw = result.text
+            const body = isHtml(result.contentType, raw)
+              ? await ctx.html.text(raw).then((page) => (page.title ? `${page.title}\n\n${page.text}` : page.text))
+              : raw
             const limit = config.fetchMaxOutputChars ?? 200_000
-            const text = result.text.length > limit ? `${result.text.slice(0, limit)}\n[已截断]` : result.text
+            const text = body.length > limit ? `${body.slice(0, limit)}\n[已截断]` : body
             return `HTTP ${result.status} ${result.contentType ?? ''}\n\n${text}`
           },
         }),

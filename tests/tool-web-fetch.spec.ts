@@ -1,0 +1,75 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { Context } from '@deepseek-ai/cordis'
+import type {} from '@coridis/html'
+import type { WebFetchProvider } from '@coridis/web'
+import ToolsPlugin from '@coridis/tools'
+import WebPlugin from '../packages/web/web/src/index.ts'
+import RobotsPlugin from '../packages/web/robots/src/index.ts'
+import CheerioParser from '../packages/html/html-cheerio/src/index.ts'
+import { apply as applyWebTool } from '../packages/web/tool-web/src/index.ts'
+
+/** 只返回固定内容的抓取后端，避免测试依赖网络与 Chrome。 */
+function stubProvider(result: { text: string; contentType?: string }): WebFetchProvider {
+  return {
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({ url: request.url, status: 200, ...result }),
+  }
+}
+
+interface Setup {
+  register: (provider: WebFetchProvider) => void
+  run: (url: string) => Promise<string>
+}
+
+/** 装配真实的 web 接缝、robots 与 cheerio 解析，只把抓取后端换成固定内容。 */
+async function setup(): Promise<Setup> {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: false })
+
+  return {
+    register: (provider) => {
+      ctx.web.registerFetchProvider(provider)
+    },
+    run: async (url) => {
+      const outcome = await ctx.tools.execute([{ id: 'c1', name: 'web_fetch', arguments: { url } }], {})
+      return String(outcome[0]?.content ?? '')
+    },
+  }
+}
+
+test('渲染后端交回的 HTML 先转成正文，再交给模型', async () => {
+  const { register, run } = await setup()
+  register(stubProvider({
+    contentType: 'text/html; rendered',
+    text: '<!doctype html><html><head><title>示例页</title></head><body><div>正文第一段 正文第二段</div></body></html>',
+  }))
+
+  const content = await run('https://example.com/')
+  assert.match(content, /^HTTP 200/)
+  assert.match(content, /示例页/)
+  assert.match(content, /正文第一段/)
+  assert.ok(!content.includes('<div>'), content)
+})
+
+test('Markdown 正文原样返回，不进 HTML 清洗', async () => {
+  const { register, run } = await setup()
+  register(stubProvider({ contentType: 'text/markdown', text: '# 标题\n\n正文' }))
+
+  const content = await run('https://example.com/a')
+  assert.match(content, /# 标题/)
+})
+
+test('缺少 content-type 时按开头标签判断是否为 HTML', async () => {
+  const { register, run } = await setup()
+  register(stubProvider({ text: '<html><body><p>清洗后的正文</p></body></html>' }))
+
+  const content = await run('https://example.com/')
+  assert.match(content, /清洗后的正文/)
+  assert.ok(!content.includes('<p>'), content)
+})

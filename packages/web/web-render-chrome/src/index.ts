@@ -24,6 +24,8 @@ export interface Config {
   binaryPath?: string
   /** 虚拟时间预算：等待渲染与请求收敛的上限（ms）。 */
   virtualTimeBudgetMs?: number
+  /** Chrome 自身的页面加载超时（ms）；缺省与虚拟时间预算相同。 */
+  pageTimeoutMs?: number
   /** 进程级超时（ms）。 */
   timeoutMs?: number
   /** 导出的 DOM 字节上限。 */
@@ -37,6 +39,7 @@ export interface Config {
 export const Config: z<Config> = z.object({
   binaryPath: z.string().default('google-chrome'),
   virtualTimeBudgetMs: z.number().step(1).min(500).default(12_000),
+  pageTimeoutMs: z.number().step(1).min(500).default(15_000),
   timeoutMs: z.number().step(1).min(1_000).default(40_000),
   maxHtmlBytes: z.number().step(1).min(1).default(8_000_000),
   userAgent: z.string().default('coridis-bot/0.1'),
@@ -52,11 +55,45 @@ function serial<T>(task: () => Promise<T>): Promise<T> {
   return next
 }
 
+/** 无头 Chrome 的启动参数；`--timeout` 必须存在，见下方注释。 */
+export function buildArgs(options: {
+  url: string
+  budgetMs: number
+  pageTimeoutMs: number
+  userAgent: string
+  extraArgs?: readonly string[]
+}): string[] {
+  return [
+    '--headless=new',
+    '--disable-gpu',
+    '--no-sandbox',
+    '--disable-dev-shm-usage',
+    '--disable-extensions',
+    '--disable-background-networking',
+    '--disable-sync',
+    '--disable-default-apps',
+    '--no-first-run',
+    '--hide-scrollbars',
+    '--mute-audio',
+    // 图片与视频不参与结构抽取，关掉可显著降低内存与流量
+    '--blink-settings=imagesEnabled=false',
+    `--virtual-time-budget=${options.budgetMs}`,
+    // 页面持续发请求时虚拟时间可能一直不收敛，`--dump-dom` 会永久挂住；
+    // Chrome 自带的导航超时兜底，超时后照常导出当前 DOM。
+    `--timeout=${options.pageTimeoutMs}`,
+    `--user-agent=${options.userAgent}`,
+    ...(options.extraArgs ?? []),
+    '--dump-dom',
+    options.url,
+  ]
+}
+
 class ChromeRenderProvider implements WebFetchProvider {
   readonly id = 'chrome'
 
   private readonly binary: string
   private readonly budget: number
+  private readonly pageTimeoutMs: number
   private readonly timeoutMs: number
   private readonly maxHtmlBytes: number
   private readonly userAgent: string
@@ -66,6 +103,7 @@ class ChromeRenderProvider implements WebFetchProvider {
   constructor(config: Config) {
     this.binary = config.binaryPath ?? 'google-chrome'
     this.budget = config.virtualTimeBudgetMs ?? 12_000
+    this.pageTimeoutMs = config.pageTimeoutMs ?? this.budget
     this.timeoutMs = config.timeoutMs ?? 40_000
     this.maxHtmlBytes = config.maxHtmlBytes ?? 8_000_000
     this.userAgent = config.userAgent ?? 'coridis-bot/0.1'
@@ -89,26 +127,13 @@ class ChromeRenderProvider implements WebFetchProvider {
       if (!this.available()) {
         throw new Error(`渲染 provider 不可用：找不到 ${this.binary}`)
       }
-      const args = [
-        '--headless=new',
-        '--disable-gpu',
-        '--no-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-extensions',
-        '--disable-background-networking',
-        '--disable-sync',
-        '--disable-default-apps',
-        '--no-first-run',
-        '--hide-scrollbars',
-        '--mute-audio',
-        // 图片与视频不参与结构抽取，关掉可显著降低内存与流量
-        '--blink-settings=imagesEnabled=false',
-        `--virtual-time-budget=${this.budget}`,
-        `--user-agent=${this.userAgent}`,
-        ...this.extraArgs,
-        '--dump-dom',
-        request.url,
-      ]
+      const args = buildArgs({
+        url: request.url,
+        budgetMs: this.budget,
+        pageTimeoutMs: this.pageTimeoutMs,
+        userAgent: this.userAgent,
+        extraArgs: this.extraArgs,
+      })
 
       const { stdout } = await run(this.binary, args, {
         signal,

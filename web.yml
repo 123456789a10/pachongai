@@ -57,6 +57,9 @@
   name: '@coridis/web-render-chrome'
   config:
     userAgent: coridis-bot/0.1
+    # 页面持续发请求时虚拟时间不收敛，dump-dom 会一直挂着；Chrome 自身的
+    # 导航超时兜底。取虚拟时间预算再加一点余量，正常页面不受影响。
+    pageTimeoutMs: 15000
 
 # ---- 工具 -----------------------------------------------------------------
 

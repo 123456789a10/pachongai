@@ -30,7 +30,8 @@ function inline(text: string): string {
 
 /** 去掉内联标记，用于表格列宽与表头。 */
 export function plainInline(text: string): string {
-  return stripAnsi(inline(text)).replace(/[*_~`]/gu, '').trim()
+  // `~` 不剥：`17~24` 这类区间是正文内容，不是标记
+  return stripAnsi(inline(text)).replace(/[*_`]/gu, '').trim()
 }
 
 function splitRow(line: string): string[] {

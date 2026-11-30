@@ -66,6 +66,12 @@ context 贡献服务、类型化事件与可回退的副作用。没有需要打
 `.dsh/memory/search-backends.json`；抓取 provider 有 DeepSeek Fetch 与无头 Chrome，
 由 `fetchProvider` 选定。`web` 只负责注册与选择，本身不参与编排。
 
+无头 Chrome 用 `--dump-dom` 导出渲染后的 DOM，同时必须带 `--timeout`：
+`--virtual-time-budget` 只限制虚拟时间，页面持续发请求时真实时间会一直不收敛，
+进程不退，工具侧只会看到空结果。实测新浪首页在无超时时 60 秒吐 0 字节，
+加上 15 秒导航超时后 16 秒返回 381 KB；正常页面不受影响（中新网 9.4s → 5.2s，
+豆瓣 4.6s → 4.1s）。
+
 ## 3. Turn / Step 流程
 
 - **step**：一次模型请求 + 它发起的工具调用。

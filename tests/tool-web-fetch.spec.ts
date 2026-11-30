@@ -24,13 +24,13 @@ interface Setup {
 }
 
 /** 装配真实的 web 接缝、robots 与 cheerio 解析，只把抓取后端换成固定内容。 */
-async function setup(): Promise<Setup> {
+async function setup(options: { respectRobots?: boolean } = {}): Promise<Setup> {
   const ctx = new Context()
   await ctx.plugin(ToolsPlugin, {})
   await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
   await ctx.plugin(RobotsPlugin, {})
   await ctx.plugin(CheerioParser)
-  applyWebTool(ctx, { fetch: true, respectRobots: false })
+  applyWebTool(ctx, { fetch: true, respectRobots: options.respectRobots ?? false })
 
   return {
     register: (provider) => {
@@ -72,4 +72,30 @@ test('缺少 content-type 时按开头标签判断是否为 HTML', async () => {
   const content = await run('https://example.com/')
   assert.match(content, /清洗后的正文/)
   assert.ok(!content.includes('<p>'), content)
+})
+
+test('robots 拒绝时说明命中的规则，并指出可走的合规路径', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: true })
+
+  // 不发网络请求：直接替换判定结果，验证的是工具在拒绝时的措辞
+  ctx.robots.check = async () => ({
+    allowed: false,
+    reason: 'disallowed',
+    pattern: '/down.php',
+    robotsUrl: 'https://example.com/robots.txt',
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/down.php?x' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.match(content, /命中规则 \/down\.php/)
+  assert.match(content, /不会绕过/)
+  assert.match(content, /分类页/)
 })

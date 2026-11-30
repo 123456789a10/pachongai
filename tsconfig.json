@@ -1,7 +1,106 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "noEmit": true
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@coridis/agent": [
+        "packages/core/agent/src/index.ts"
+      ],
+      "@coridis/agent-loop": [
+        "packages/core/agent-loop/src/index.ts"
+      ],
+      "@coridis/session": [
+        "packages/core/session/src/index.ts"
+      ],
+      "@coridis/system-prompt": [
+        "packages/core/system-prompt/src/index.ts"
+      ],
+      "@coridis/tools": [
+        "packages/core/tools/src/index.ts"
+      ],
+      "@coridis/crawl-planner": [
+        "packages/crawl/crawl-planner/src/index.ts"
+      ],
+      "@coridis/tool-paginate": [
+        "packages/crawl/tool-paginate/src/index.ts"
+      ],
+      "@coridis/fs": [
+        "packages/fs/fs/src/index.ts"
+      ],
+      "@coridis/fs-local": [
+        "packages/fs/fs-local/src/index.ts"
+      ],
+      "@coridis/tool-export": [
+        "packages/fs/tool-export/src/index.ts"
+      ],
+      "@coridis/tool-fs": [
+        "packages/fs/tool-fs/src/index.ts"
+      ],
+      "@coridis/html": [
+        "packages/html/html/src/index.ts"
+      ],
+      "@coridis/html-cheerio": [
+        "packages/html/html-cheerio/src/index.ts"
+      ],
+      "@coridis/tool-html": [
+        "packages/html/tool-html/src/index.ts"
+      ],
+      "@coridis/llm": [
+        "packages/llm/llm/src/index.ts"
+      ],
+      "@coridis/llm-openai-compatible": [
+        "packages/llm/llm-openai-compatible/src/index.ts"
+      ],
+      "@coridis/llm-retry": [
+        "packages/llm/llm-retry/src/index.ts"
+      ],
+      "@coridis/tool-experience": [
+        "packages/memory/tool-experience/src/index.ts"
+      ],
+      "@coridis/obs-event-bridge": [
+        "packages/obs/event-bridge/src/index.ts"
+      ],
+      "@coridis/llm-anthropic": [
+        "packages/providers/llm-anthropic/src/index.ts"
+      ],
+      "@coridis/llm-deepseek": [
+        "packages/providers/llm-deepseek/src/index.ts"
+      ],
+      "@coridis/llm-doubao": [
+        "packages/providers/llm-doubao/src/index.ts"
+      ],
+      "@coridis/robots": [
+        "packages/web/robots/src/index.ts"
+      ],
+      "@coridis/tool-web": [
+        "packages/web/tool-web/src/index.ts"
+      ],
+      "@coridis/tool-web-search": [
+        "packages/web/tool-web-search/src/index.ts"
+      ],
+      "@coridis/web": [
+        "packages/web/web/src/index.ts"
+      ],
+      "@coridis/web-fetch-deepseek": [
+        "packages/web/web-fetch-deepseek/src/index.ts"
+      ],
+      "@coridis/web-render-chrome": [
+        "packages/web/web-render-chrome/src/index.ts"
+      ],
+      "@coridis/web-search": [
+        "packages/web/web-search/src/index.ts"
+      ],
+      "@coridis/web-search-serper": [
+        "packages/web/web-search-serper/src/index.ts"
+      ],
+      "@coridis/web-search-tavily": [
+        "packages/web/web-search-tavily/src/index.ts"
+      ],
+      "@coridis/cli": [
+        "apps/cli/src/index.ts"
+      ]
+    }
   },
   "include": [
     "tests/**/*.ts"

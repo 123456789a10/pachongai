@@ -125,7 +125,7 @@ export function apply(ctx: Context, config: Config): void {
       defineTool<Args, string>({
         name: 'crawl_pages',
         description:
-          '按分页规则连续抓取多页并汇总成一张表。优先用本机 Chrome 渲染取 HTML，因此可按 CSS 选择器抽取；没有 Chrome 时退回默认抓取后端。url 含 {page} 时按页码自增翻页，page.mode=next 时跟随下一页链接。每页先过 robots.txt，每行自动附带 _source_url 与 _fetched_at。',
+          '按分页规则连续抓取多页并汇总成一张表。优先用本机 Chrome 渲染取 HTML，因此可按 CSS 选择器抽取；没有 Chrome 时退回默认抓取后端。url 含 {page} 时按页码自增翻页，page.mode=next 时跟随下一页链接。每页先过 robots.txt，每行自动附带 _source_url、_fetched_at 与本次 robots 判定 _robots。',
         parameters: {
           type: 'object',
           properties: {
@@ -238,7 +238,11 @@ export function apply(ctx: Context, config: Config): void {
 
             const verdict = await ctx.robots.check(pageUrl, exec.signal)
             if (!verdict.allowed) {
-              stopped = `第 ${index + 1} 页被 robots 拒绝（${verdict.pattern ?? verdict.reason}），停止`
+              const rule = verdict.pattern ?? verdict.reason
+              const source = verdict.robotsUrl ? ` · ${verdict.robotsUrl}` : ''
+              stopped =
+                `第 ${index + 1} 页被 robots 拒绝（命中规则 ${rule}${source}），停止。` +
+                '该路径由站点声明为不可抓取，本工具不会绕过；可改抓 robots 允许的分类页或详情页'
               break
             }
 
@@ -250,11 +254,14 @@ export function apply(ctx: Context, config: Config): void {
               fields,
             })
 
+            // 每条记录带上本次请求的 robots 判定，满足 PRD 5.1.6 的来源可追溯：
+            // 事后能证明这一页是在站点允许的前提下抓的
             for (const row of result.rows) {
               rows.push({
                 ...row,
                 _source_url: pageUrl,
                 _fetched_at: new Date().toISOString(),
+                _robots: verdict.reason,
               })
             }
             log.push(`第 ${index + 1} 页 ${result.total} 项`)

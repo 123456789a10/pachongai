@@ -72,6 +72,7 @@ test('按页码翻完三页并附来源字段', async () => {
     assert.equal(rows.length, ROWS_PER_PAGE * TOTAL_PAGES)
     assert.ok(rows[0]._source_url.includes('page=1'), '缺少来源 URL')
     assert.ok(rows[0]._fetched_at, '缺少抓取时间')
+    assert.equal(rows[0]._robots, 'allowed', '缺少 robots 判定记录')
     assert.equal(rows[0].标题, '标题1')
     assert.equal(rows[1].数值, '20')
   } finally {
@@ -94,6 +95,7 @@ test('默认 tsv 输出带表头与汇总', async () => {
     const header = lines.find((line) => line.includes('_source_url'))
     assert.ok(header, '缺少表头')
     assert.ok(header.includes('_fetched_at'), '表头缺少抓取时间列')
+    assert.ok(header.includes('_robots'), '表头缺少 robots 判定列')
   } finally {
     server.close()
   }
@@ -110,6 +112,8 @@ test('robots 禁止时一页都不抓', async () => {
       max_pages: 3,
     })
     assert.match(result.content, /robots 拒绝/)
+    assert.match(result.content, /命中规则 \/list/)
+    assert.match(result.content, /不会绕过/)
     assert.match(result.content, /没有抓到数据/)
   } finally {
     server.close()

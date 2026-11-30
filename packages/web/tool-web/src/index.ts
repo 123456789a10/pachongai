@@ -136,7 +136,13 @@ export function apply(ctx: Context, config: Config): void {
               if (!verdict.allowed) {
                 const detail = verdict.pattern ? `，命中规则 ${verdict.pattern}` : ''
                 const source = verdict.robotsUrl ? `（来源 ${verdict.robotsUrl}）` : ''
-                return `已跳过：robots.txt 不允许抓取该地址（${verdict.reason}${detail}）${source}\n${url}`
+                // 拒绝时把出路说清楚：同一站点上往往还有 robots 允许的分类页与详情页，
+                // 模型看到「只会被拒」容易反复重试同一个地址
+                return (
+                  `已跳过：robots.txt 不允许抓取该地址（${verdict.reason}${detail}）${source}\n${url}\n` +
+                  '该路径是站点明确声明的不可抓取范围，本工具不会绕过。' +
+                  '若目标是下载入口，可改抓同一站点的分类页、详情页或站点地图中列出的公开地址。'
+                )
               }
             }
 

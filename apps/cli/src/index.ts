@@ -431,17 +431,16 @@ export async function main(argv: readonly string[]): Promise<void> {
     traceOpen = false
     // 流式卡在增量到达时现画；prompt 模式保持 stdout 干净，不走这条路。
     const stream = liveTrace ? new ReplyStream(() => replyAside(startedAt)) : undefined
-    // 本轮之内各张卡之间空一行；整轮收尾时不补空行，卡片底边直接贴住下一个输入框，
-    // 与横幅下方保持一致。收尾统一走 `finishCards`，所以这里保留分隔空行。
+    // 全屏只有一种间距：卡片首尾相接，不补空行。底边与下一条顶边分别是 `╰` 与 `╭`，
+    // 颜色相同时靠角标区分，不必靠空行隔开。
     closeTrace = (): void => {
       if (!traceOpen) return
       console.log(formatTraceClose(since()))
       traceOpen = false
-      console.log('')
     }
     openTrace = (): void => {
       // 说完话再调工具时，回复卡要先收口，两张卡的边框才不相交
-      if (stream?.break()) console.log('')
+      stream?.break()
       console.log(formatTraceOpen())
       traceOpen = true
     }
@@ -452,11 +451,9 @@ export async function main(argv: readonly string[]): Promise<void> {
 
     const finishCards = (trace: TurnTrace, answer: string): void => {
       if (!liveTrace) return
-      // 轨迹卡收口后还有回复卡要画，两者之间照旧空一行
       if (traceOpen) {
         console.log(formatTraceClose(trace))
         traceOpen = false
-        console.log('')
       }
       if (stream?.close()) return
       // 没有流式正文可画（例如本轮只有工具调用），回退到整块渲染
@@ -772,8 +769,15 @@ export async function main(argv: readonly string[]): Promise<void> {
     }
 
     // 提交后保留输入框：回车后光标停在底边框，换一行直接开始回复
-    // 若底下还挂着命令提示，输出会落在提示行上，先把提示区清干净
-    process.stdout.write(interactiveFrame() ? `${inputCollapse(input)}\u001b[J` : `${inputClose()}\n`)
+    // 若底下还挂着命令提示，输出会落在提示行上，先把提示区清干净。
+    // 提示行画在输入行与底边之间，抹掉它们时底边也一起没了，要就地补回来，
+    // 否则卡片与输入框之间会多出提示行留下的一行空白。
+    if (interactiveFrame()) {
+      if (matchCommands(input).length > 0) process.stdout.write(`\r\u001b[J${inputClose()}`)
+      process.stdout.write(`${inputCollapse(input)}\u001b[J`)
+    } else {
+      console.log(inputClose())
+    }
     const line = input.trim()
 
     if (!line) continue

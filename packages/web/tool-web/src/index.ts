@@ -30,6 +30,8 @@ export interface Config {
   fetchMaxOutputChars?: number
   /** 是否在抓取前判定 robots.txt。 */
   respectRobots?: boolean
+  /** 正文短于该字数视为「没抓到内容」，自动换渲染后端重试。0 表示关闭。 */
+  thinTextChars?: number
 }
 
 export const Config: z<Config> = z.object({
@@ -37,11 +39,17 @@ export const Config: z<Config> = z.object({
   timeoutMs: z.number().step(1).min(1).default(30_000),
   fetchMaxOutputChars: z.number().step(1).min(1).default(200_000),
   respectRobots: z.boolean().default(true),
+  thinTextChars: z.number().step(1).min(0).default(400),
 })
 
 /** 只有 HTML 需要转正文；Markdown 与纯文本原样交出。 */
 function isHtml(contentType: string | undefined, text: string): boolean {
   return /html/i.test(contentType ?? '') || /^\s*<(!doctype|html)/i.test(text)
+}
+
+/** 计数正文里真正有内容的字符，用于判断静态抓取是否只拿到页脚骨架。 */
+export function contentChars(text: string): number {
+  return text.replace(/\s+/gu, '').length
 }
 
 interface FetchArgs {
@@ -55,6 +63,51 @@ export function apply(ctx: Context, config: Config): void {
 
   const timeoutMs = config.timeoutMs ?? 30_000
   const respectRobots = config.respectRobots !== false
+  const thinTextChars = config.thinTextChars ?? 400
+  const limit = config.fetchMaxOutputChars ?? 200_000
+
+  /** 把任意抓取结果转成可读正文：HTML 走解析，Markdown 原样。 */
+  const toText = async (result: { contentType?: string; text: string }): Promise<string> => {
+    if (!isHtml(result.contentType, result.text)) return result.text
+    const page = await ctx.html.text(result.text)
+    return page.title ? `${page.title}\n\n${page.text}` : page.text
+  }
+
+  /**
+   * 默认后端常常只拿到服务端渲染的骨架：栏目列表全靠 JS 填充时，
+   * 静态 HTML 里只剩页脚版权信息，但照样返回 200。这时换渲染后端重抓，
+   * 比让模型自己发现「内容为空、再指定 provider=chrome」少一轮往返。
+   */
+  const fetchPage = async (
+    url: string,
+    requested: string | undefined,
+    signal: AbortSignal,
+  ): Promise<{ result: Awaited<ReturnType<typeof ctx.web.fetch>>; text: string; upgrade?: string }> => {
+    // 显式指定后端的调用尊重调用方，不做升级
+    if (requested) {
+      const result = await ctx.web.fetch({ url, provider: requested }, signal)
+      return { result, text: await toText(result) }
+    }
+
+    const result = await ctx.web.fetch({ url }, signal)
+    const text = await toText(result)
+    if (thinTextChars <= 0 || contentChars(text) >= thinTextChars) return { result, text }
+
+    const renderer = ctx.web.fetchProviders().find((item) => item.id === 'chrome' && item.available())
+    if (!renderer) return { result, text }
+
+    try {
+      const rendered = await ctx.web.fetch({ url, provider: renderer.id }, signal)
+      const renderedText = await toText(rendered)
+      // 渲染也拿不到更完整的内容时保留原始结果，不假装升级成功
+      if (contentChars(renderedText) <= contentChars(text)) return { result, text }
+      return { result: rendered, text: renderedText, upgrade: renderer.id }
+    } catch (error) {
+      // 取消要如实抛出；其余失败退回静态结果，至少不是空手而归
+      if (signal.aborted) throw error
+      return { result, text }
+    }
+  }
 
   ctx.effect(
     () =>
@@ -62,7 +115,7 @@ export function apply(ctx: Context, config: Config): void {
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '抓取一个网页并返回正文。默认由 DeepSeek Fetch API 抓取并返回 Markdown；该后端拒绝或抓不到时，可改用 provider=chrome 让本机 Chrome 渲染，HTML 会自动清洗成正文。命中 robots.txt 禁止时不会发起请求。',
+            '抓取一个网页并返回正文。默认由 DeepSeek Fetch API 抓取并返回 Markdown；静态抓取只拿到页面骨架时会自动改用本机 Chrome 渲染重抓。HTML 会先清洗成标题与正文。命中 robots.txt 禁止时不会发起请求。',
           parameters: {
             type: 'object',
             properties: {
@@ -87,16 +140,10 @@ export function apply(ctx: Context, config: Config): void {
               }
             }
 
-            const result = await ctx.web.fetch({ url, provider: args.provider }, signal)
-            // 渲染后端交回的是整页 DOM，直接给模型是几十万字节的标签噪声；
-            // 这里统一转成可读正文。需要原样标签时用 html_extract 再取。
-            const raw = result.text
-            const body = isHtml(result.contentType, raw)
-              ? await ctx.html.text(raw).then((page) => (page.title ? `${page.title}\n\n${page.text}` : page.text))
-              : raw
-            const limit = config.fetchMaxOutputChars ?? 200_000
+            const { result, text: body, upgrade } = await fetchPage(url, args.provider, signal)
             const text = body.length > limit ? `${body.slice(0, limit)}\n[已截断]` : body
-            return `HTTP ${result.status} ${result.contentType ?? ''}\n\n${text}`
+            const note = upgrade ? `静态抓取内容过少，已改用 ${upgrade} 重抓\n` : ''
+            return `${note}HTTP ${result.status} ${result.contentType ?? ''}\n\n${text}`
           },
         }),
       ),

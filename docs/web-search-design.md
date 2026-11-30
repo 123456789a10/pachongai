@@ -415,6 +415,23 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
 整页 DOM 动辄几百 KB 的标签噪声，模型既读不起也读不懂。实测新浪首页 385 KB DOM
 清洗后是 15.5 KB 正文。需要原始标签时用 `html_extract` 再取。
 
+静态后端常常只拿到服务端渲染的骨架：栏目列表靠 JS 填充时，返回的 HTML 里只剩页脚
+版权信息，却照样是 HTTP 200。实测国家统计局 `www.stats.gov.cn/sj/zxfb/` 经
+DeepSeek Fetch 只有 108 字节（纯页脚），模型会误判为「页面没内容」。因此正文清洗后
+不足 `thinTextChars`（默认 400 字）且 `chrome` 可用时，自动改用渲染后端重抓：
+
+```text
+静态抓取内容过少，已改用 chrome 重抓
+HTTP 200 text/html; rendered
+
+数据发布 - 国家统计局
+…（完整列表）
+```
+
+同一页面从 108 字节变成 3.3 KB，端到端从「模型试错两次 33 秒」降到「一次调用 10 秒」。
+三条边界：显式传 `provider` 时完全尊重调用方；渲染结果并不更长时保留原结果；
+渲染失败时退回静态结果，只有用户取消才抛出。`thinTextChars: 0` 可整体关闭。
+
 Chrome 后端必须带 `--timeout`：`--virtual-time-budget` 只限制虚拟时间，页面持续发
 请求时真实时间不收敛，`--dump-dom` 会一直挂着，工具侧只能拿到空结果。默认
 `pageTimeoutMs` 与虚拟时间预算相同（12s）；实测新浪无超时 60 秒 0 字节，加 15 秒
@@ -424,6 +441,16 @@ Chrome 后端必须带 `--timeout`：`--virtual-time-budget` 只限制虚拟时�
 或不可用时才退回 `web.fetchProvider` 的默认值；显式传 `provider` 时以传参为准，
 指定的后端不可用会直接报错，不静默改用别的后端。
 Markdown 不是 DOM，按选择器抽取基本不会命中，工具结果会提示这一点。
+
+`tool-web` 的配置：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `fetch` | true | 是否注册 `web_fetch` |
+| `respectRobots` | true | 抓取前是否判定 robots.txt |
+| `timeoutMs` | 30000 | 单次工具调用超时 |
+| `fetchMaxOutputChars` | 200000 | 交回模型的正文上限，超出截断 |
+| `thinTextChars` | 400 | 正文不足该字数时自动换渲染后端重抓；0 关闭 |
 
 `tool-web-search` 的配置：
 
@@ -487,6 +514,8 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/web-search-ranking.spec.ts` | 质量分公式、失败惩罚、探索周期与快照恢复 |
 | `tests/web-search-memory.spec.ts` | `.dsh` 写入与恢复、损坏回退、未知版本只读 |
 | `tests/web-provider.spec.ts` | 抓取 provider 的选择、配置缺失与歧义 |
+| `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果 |
+| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断 |
 | `tests/web-search-multi.spec.ts` | 多搜索后端：歧义、配置优先、请求级覆盖、dispose、重复 id、接缝截断、失败切换、取消不切换、工具切换 |
 | `tests/search-probe.mjs` | 真实 Key 的联调脚本，保持辅助脚本命名 |
 

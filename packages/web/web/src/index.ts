@@ -143,6 +143,11 @@ export default class WebRuntime extends Service {
     return [...this.searches.values()]
   }
 
+  /** 当前注册的抓取 provider，按注册顺序；消费者据此决定是否换后端重试。 */
+  fetchProviders(): readonly WebFetchProvider[] {
+    return [...this.fetches.values()]
+  }
+
   async search(request: WebSearchRequest, signal: AbortSignal): Promise<WebSearchResult> {
     const candidates = this.searchCandidates(request.provider ?? this.config.searchProvider)
     const errors: unknown[] = []

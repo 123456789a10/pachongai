@@ -84,3 +84,6 @@
     respectRobots: true
     timeoutMs: 30000
     fetchMaxOutputChars: 200000
+    # 静态抓取只拿到页面骨架（栏目靠 JS 填充时可能只剩页脚）时，
+    # 自动改用本机 Chrome 渲染重抓；0 关闭。
+    thinTextChars: 400

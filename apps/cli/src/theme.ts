@@ -1,8 +1,8 @@
 /**
  * 终端着色、宽度计算与静态边框（零依赖）。
  *
- * 版心统一：横幅、工具与回复共用一列宽度，视觉上是一条竖直的轴线。
- * 输入区上下横线铺满终端宽度，与卡片边框用不同颜色区分。
+ * 版心统一：横幅、工具、回复与输入区共用一列宽度，视觉上是一条竖直的轴线。
+ * 输入侧只用上下两条青绿横线，与卡片边框用颜色区分。
  * 宽度每次渲染时按当前终端列数计算，缩放后新输出立即适配。
  *
  * @module @coridis/cli/theme
@@ -37,9 +37,14 @@ export function replyWidth(): number {
   return Math.max(24, Math.min(columns - 2, 160))
 }
 
-/** 输入区横线宽度：铺满终端，非 TTY 时退回版心宽度。 */
+/**
+ * 输入区横线宽度：与版心同宽。
+ *
+ * 输入区若铺满终端，宽屏下会比卡片长出几十列，右边缘对不齐；共用一条轴线
+ * 之后，上方横幅、中间卡片与下方输入框的左右边缘落在同一列上。
+ */
 export function inputWidth(): number {
-  return process.stdout.columns || replyWidth()
+  return replyWidth()
 }
 
 /** 单个码点的显示宽度：CJK 与全角标点占两列。 */
@@ -160,12 +165,12 @@ export function renderBanner(info: BannerInfo): string {
   ].join('\n')
 }
 
-/** 输入区顶部边框：铺满终端宽度。 */
+/** 输入区顶部边框：与版心同宽。 */
 export function inputOpen(): string {
   return teal('─'.repeat(inputWidth()))
 }
 
-/** 输入区底部边框：铺满终端宽度。 */
+/** 输入区底部边框：与版心同宽。 */
 export function inputClose(): string {
   return teal('─'.repeat(inputWidth()))
 }
@@ -176,8 +181,10 @@ export function inputClose(): string {
  */
 export function inputCollapse(text: string): string {
   if (text.trim()) return '\n'
-  // 空白输入也要按真实行数回退，避免长串空格只清掉一行
-  const rows = Math.max(1, Math.ceil((visibleWidth(promptMark()) + displayWidth(text)) / inputWidth()))
+  // 空白输入也要按真实行数回退，避免长串空格只清掉一行；
+  // readline 按终端宽度折行，这里跟它一致，不用版心宽度
+  const columns = Math.max(1, process.stdout.columns || inputWidth())
+  const rows = Math.max(1, Math.ceil((visibleWidth(promptMark()) + displayWidth(text)) / columns))
   return `\r\u001b[${rows + 1}A\r\u001b[J`
 }
 

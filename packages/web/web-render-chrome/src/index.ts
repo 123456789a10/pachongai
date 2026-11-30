@@ -32,6 +32,8 @@ export interface Config {
   maxHtmlBytes?: number
   /** 真实请求使用的 UA，应与 `robots.userAgent` 保持一致。 */
   userAgent?: string
+  /** 请求声明的语言；缺省中文优先。某些站点按它判定站点语言，缺失英文会直接 404。 */
+  acceptLanguage?: string
   /** 额外传给 Chrome 的参数。 */
   extraArgs?: string[]
 }
@@ -43,6 +45,7 @@ export const Config: z<Config> = z.object({
   timeoutMs: z.number().step(1).min(1_000).default(40_000),
   maxHtmlBytes: z.number().step(1).min(1).default(8_000_000),
   userAgent: z.string().default('coridis-bot/0.1'),
+  acceptLanguage: z.string().default('zh-CN,zh;q=0.9'),
   extraArgs: z.array(z.string()).default([]),
 })
 
@@ -61,6 +64,7 @@ export function buildArgs(options: {
   budgetMs: number
   pageTimeoutMs: number
   userAgent: string
+  acceptLanguage?: string
   extraArgs?: readonly string[]
 }): string[] {
   return [
@@ -82,6 +86,8 @@ export function buildArgs(options: {
     // Chrome 自带的导航超时兜底，超时后照常导出当前 DOM。
     `--timeout=${options.pageTimeoutMs}`,
     `--user-agent=${options.userAgent}`,
+    // Chrome 默认发 `en-US,en`；只做中文的站点会据此返回 404 而不是页面内容
+    `--accept-lang=${options.acceptLanguage ?? 'zh-CN,zh;q=0.9'}`,
     ...(options.extraArgs ?? []),
     '--dump-dom',
     options.url,
@@ -97,6 +103,7 @@ class ChromeRenderProvider implements WebFetchProvider {
   private readonly timeoutMs: number
   private readonly maxHtmlBytes: number
   private readonly userAgent: string
+  private readonly acceptLanguage: string
   private readonly extraArgs: readonly string[]
   private probed: boolean | undefined
 
@@ -107,6 +114,7 @@ class ChromeRenderProvider implements WebFetchProvider {
     this.timeoutMs = config.timeoutMs ?? 40_000
     this.maxHtmlBytes = config.maxHtmlBytes ?? 8_000_000
     this.userAgent = config.userAgent ?? 'coridis-bot/0.1'
+    this.acceptLanguage = config.acceptLanguage ?? 'zh-CN,zh;q=0.9'
     this.extraArgs = config.extraArgs ?? []
   }
 
@@ -132,6 +140,7 @@ class ChromeRenderProvider implements WebFetchProvider {
         budgetMs: this.budget,
         pageTimeoutMs: this.pageTimeoutMs,
         userAgent: this.userAgent,
+        acceptLanguage: this.acceptLanguage,
         extraArgs: this.extraArgs,
       })
 

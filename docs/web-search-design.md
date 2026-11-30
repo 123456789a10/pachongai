@@ -437,6 +437,12 @@ Chrome 后端必须带 `--timeout`：`--virtual-time-budget` 只限制虚拟时�
 `pageTimeoutMs` 与虚拟时间预算相同（12s）；实测新浪无超时 60 秒 0 字节，加 15 秒
 导航超时后 16 秒返回 381 KB，正常站点不受影响。
 
+无头 Chrome 默认声明 `Accept-Language: en-US`，只做中文的站点可能据此直接返回 404：
+实测 `www.btsj6.com` 对英文声明返回 145 字节的 nginx 404，对 `zh-CN` 正常返回页面；
+`curl` 不带该头时也正常，所以问题不在网络或 UA。因此启动参数固定加
+`--accept-lang=zh-CN,zh;q=0.9`，可用 `acceptLanguage` 覆盖。这不是伪造指纹——
+声明的语言与请求的站点一致，只是把 Chrome 的默认值改成本工具实际需要的值。
+
 `crawl_pages` 依赖 CSS 选择器，因此省略 `provider` 时会先试 `chrome`，只有在它没注册
 或不可用时才退回 `web.fetchProvider` 的默认值；显式传 `provider` 时以传参为准，
 指定的后端不可用会直接报错，不静默改用别的后端。

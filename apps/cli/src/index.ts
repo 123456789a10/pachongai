@@ -611,6 +611,7 @@ export async function main(argv: readonly string[]): Promise<void> {
     // \n 贴边时会滚屏，因此只用相对位移回位，不保存绝对坐标。
     const paintBottom = (): void => {
       const { cols, rows } = rl.getCursorPos()
+      // 输入行由 readline 排版，按终端宽度折行；输入区的横线按版心宽度，两者各算各的
       const columns = Math.max(1, process.stdout.columns || replyWidth())
       const totalRows = Math.max(1, Math.ceil((visibleWidth(promptMark()) + displayWidth(rl.line)) / columns))
       // 从光标所在输入行移到末行下方；至少下一行，避免把底边画在输入行上

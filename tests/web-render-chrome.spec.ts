@@ -26,3 +26,19 @@ test('额外参数保留在 URL 之前、内置参数之后', () => {
   assert.ok(proxy < args.indexOf('--dump-dom'), args.join(' '))
   assert.equal(args.at(-1), 'https://x.test/')
 })
+
+test('声明中文优先，站点不会按浏览器默认的 en-US 返回 404', () => {
+  const args = buildArgs({ url: 'https://x.test/', budgetMs: 1_000, pageTimeoutMs: 2_000, userAgent: 'ua' })
+  assert.ok(args.includes('--accept-lang=zh-CN,zh;q=0.9'), args.join(' '))
+})
+
+test('acceptLanguage 可配置，显式传入时覆盖默认值', () => {
+  const args = buildArgs({
+    url: 'https://x.test/',
+    budgetMs: 1_000,
+    pageTimeoutMs: 2_000,
+    userAgent: 'ua',
+    acceptLanguage: 'en-US,en;q=0.9',
+  })
+  assert.ok(args.includes('--accept-lang=en-US,en;q=0.9'), args.join(' '))
+})

@@ -32,8 +32,8 @@ test('wrapText 忽略 ANSI 转义宽度，并在换行处补 reset', () => {
   assert.deepEqual(lines.map((line) => stripAnsi(line)), ['abc', 'def'])
 })
 
-test('输入区上下边框铺满终端宽度', () => {
-  const expected = process.stdout.columns || replyWidth()
+test('输入区上下边框与版心同宽，左右边缘对齐', () => {
+  const expected = replyWidth()
   assert.equal(displayWidth(stripAnsi(inputOpen())), expected)
   assert.equal(displayWidth(stripAnsi(inputClose())), expected)
 })
@@ -43,15 +43,16 @@ test('版心与输入区宽度随终端列数变化', () => {
   try {
     Object.defineProperty(process.stdout, 'columns', { value: 60, configurable: true })
     assert.equal(replyWidth(), 58)
-    assert.equal(displayWidth(stripAnsi(inputOpen())), 60)
+    assert.equal(displayWidth(stripAnsi(inputOpen())), 58)
 
     Object.defineProperty(process.stdout, 'columns', { value: 140, configurable: true })
     assert.equal(replyWidth(), 138)
-    assert.equal(displayWidth(stripAnsi(inputOpen())), 140)
+    assert.equal(displayWidth(stripAnsi(inputOpen())), 138)
 
-    // 超宽终端仍收在 160 列，避免长行难读
+    // 超宽终端仍收在 160 列，避免长行难读；输入区跟着一起收，两边不留缺口
     Object.defineProperty(process.stdout, 'columns', { value: 240, configurable: true })
     assert.equal(replyWidth(), 160)
+    assert.equal(displayWidth(stripAnsi(inputOpen())), 160)
   } finally {
     Object.defineProperty(process.stdout, 'columns', { value: columns, configurable: true })
   }

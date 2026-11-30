@@ -379,10 +379,10 @@ export async function main(argv: readonly string[]): Promise<void> {
       if (!liveTrace) return
       // 第一批工具由 onOpen 处理；后续批次说明轨迹卡已经收口过，需要重开
       if (!traceOpen) openTrace()
-      console.log(formatToolStart(tool))
+      console.log(formatToolStart(tool).join('\n'))
     },
     onEnd(tool) {
-      if (liveTrace) console.log(formatToolEnd(tool))
+      if (liveTrace) console.log(formatToolEnd(tool).join('\n'))
     },
   })
 
@@ -431,6 +431,8 @@ export async function main(argv: readonly string[]): Promise<void> {
     traceOpen = false
     // 流式卡在增量到达时现画；prompt 模式保持 stdout 干净，不走这条路。
     const stream = liveTrace ? new ReplyStream(() => replyAside(startedAt)) : undefined
+    // 本轮之内各张卡之间空一行；整轮收尾时不补空行，卡片底边直接贴住下一个输入框，
+    // 与横幅下方保持一致。收尾统一走 `finishCards`，所以这里保留分隔空行。
     closeTrace = (): void => {
       if (!traceOpen) return
       console.log(formatTraceClose(since()))
@@ -450,15 +452,13 @@ export async function main(argv: readonly string[]): Promise<void> {
 
     const finishCards = (trace: TurnTrace, answer: string): void => {
       if (!liveTrace) return
+      // 轨迹卡收口后还有回复卡要画，两者之间照旧空一行
       if (traceOpen) {
         console.log(formatTraceClose(trace))
         traceOpen = false
         console.log('')
       }
-      if (stream?.close()) {
-        console.log('')
-        return
-      }
+      if (stream?.close()) return
       // 没有流式正文可画（例如本轮只有工具调用），回退到整块渲染
       showReply(answer, trace)
     }
@@ -504,7 +504,6 @@ export async function main(argv: readonly string[]): Promise<void> {
     const model = ctx.agents.findBySession(session.id)?.model
     const aside = [model, `${seconds}s`].filter(Boolean).join(' · ')
     console.log(box(`${teal('✻')} ${bold('回复')}`, renderMarkdown(answer, width - 4), width, aside))
-    console.log('')
   }
 
   // 单次执行：跑完即退，供脚本与 CI 使用
@@ -656,12 +655,12 @@ export async function main(argv: readonly string[]): Promise<void> {
         return
       }
       printAboveInput(
-        box(
+        `\n${box(
           `${bold(`第 ${index} 轮`)} ${faint('工具轨迹')}`,
           formatTraceBody(turn.trace),
           replyWidth(),
           traceSummary(turn.trace),
-        ),
+        )}\n`,
       )
     }
 

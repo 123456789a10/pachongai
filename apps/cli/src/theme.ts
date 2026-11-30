@@ -241,7 +241,10 @@ export function wrapText(text: string, width: number): string[] {
       }
       const size = charWidth(token.codePointAt(0) ?? 0)
       if (used + size > width) {
-        if (breakAt > 0) {
+        // 只有一个空格可断时（例如「工具名 + 一长串 JSON 参数」），在空格处断开
+        // 会把第一行留空一半。当前行已占满半数宽度才尊重空格断点，否则硬折填满。
+        const spaced = breakAt > 0 && displayWidth(stripAnsi(current.slice(0, breakAt))) >= width / 2
+        if (spaced) {
           lines.push(flush(current.slice(0, breakAt).trimEnd()))
           current = `${active}${current.slice(breakAt)}`
           used = displayWidth(stripAnsi(current))

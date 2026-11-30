@@ -40,8 +40,8 @@ test('录制工具开始与结束，并生成折叠摘要', () => {
   assert.equal(tool.result, '3 条结果')
   assert.equal(tool.durationMs, 1200)
   assert.match(traceSummary(trace), /2 步 · 1 个工具/)
-  assert.match(formatToolStart(tool), /web_search/)
-  assert.match(formatToolEnd(tool), /✓/)
+  assert.match(formatToolStart(tool).join('\n'), /web_search/)
+  assert.match(formatToolEnd(tool).join('\n'), /✓/)
   assert.match(formatTraceDetails(trace, 1), /第 1 轮/)
 })
 
@@ -58,7 +58,9 @@ test('历史列表与展开记录', () => {
   assert.match(formatHistoryList([turn]), /1\. 抓一下新闻/)
   assert.match(formatTurnRecord(turn, 1), /第 1 轮/)
   assert.match(formatTurnRecord(turn, 1), /已抓取 3 条/)
-  assert.match(formatTraceClose(trace), /Shift\+Tab 展开/)
+  // 底边只留摘要，展开入口不再做成按钮提示
+  assert.match(stripAnsi(formatTraceClose(trace)), /^╰─.*1 步 · 1 个工具/u)
+  assert.ok(!stripAnsi(formatTraceClose(trace)).includes('Shift+Tab'))
   assert.ok(!stripAnsi(formatTraceClose(trace)).includes('/trace'))
   assert.deepEqual(historyItem(turn, 0), { label: '1. 抓一下新闻', note: traceSummary(trace) })
 })
@@ -87,9 +89,37 @@ test('实时工具行不超过对话区宽度', () => {
     isError: false,
     durationMs: 1234,
   }
-  for (const line of [formatToolStart(wide), formatToolEnd(wide)]) {
-    assert.ok(displayWidth(stripAnsi(line)) <= replyWidth(), line)
+  for (const rows of [formatToolStart(wide), formatToolEnd(wide)]) {
+    for (const line of rows) assert.ok(displayWidth(stripAnsi(line)) <= replyWidth(), line)
   }
+})
+
+test('超长参数折行而不是截断，长串内容不会被省略号吃掉', () => {
+  const urls = ['https://a.example.com/1', 'https://b.example.com/2', 'https://c.example.com/3']
+  const tool = { id: 'c1', name: 'web_fetch', args: { urls }, durationMs: 300 }
+  const rows = formatToolStart(tool).map(stripAnsi)
+  assert.ok(rows.length > 1, '应折成多行')
+  // 去掉边框与续行的悬挂缩进，剩下的就是被折开的原文
+  const joined = rows
+    .map((row, index) => (index === 0 ? row.slice(2, -2) : row.slice(4, -2)))
+    .join('')
+  assert.ok(joined.includes('https://a.example.com/1'))
+  assert.ok(joined.includes('https://b.example.com/2'))
+  assert.ok(joined.includes('https://c.example.com/3'))
+  assert.ok(!joined.includes('…'), '不应用省略号截断')
+})
+
+test('成功的工具只留名称与耗时，失败的带上原因', () => {
+  const ok = { id: 'c1', name: 'web_fetch', args: {}, result: 'HTTP 200\n\n很长的正文'.repeat(20), durationMs: 900 }
+  const rows = formatToolEnd(ok).map(stripAnsi)
+  assert.equal(rows.length, 1)
+  assert.match(rows[0]!, /✓/)
+  assert.match(rows[0]!, /web_fetch/)
+  assert.match(rows[0]!, /0\.9s/)
+  assert.ok(!rows[0]!.includes('很长的正文'))
+
+  const bad = { ...ok, isError: true, result: 'DeepSeek Fetch API 404：failed to fetch URL' }
+  assert.match(stripAnsi(formatToolEnd(bad).join('\n')), /404/)
 })
 
 test('compactJson 压平空白并截断', () => {

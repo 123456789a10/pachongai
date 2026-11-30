@@ -20,6 +20,7 @@ import {
   replyWidth,
   teal,
   truncateWidth,
+  wrapText,
 } from './theme.js'
 
 export interface ToolTrace {
@@ -107,28 +108,51 @@ function firstLine(text: string, max: number): string {
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`
 }
 
+/**
+ * 版心内的折行内容，最多占 `maxLines` 行，超出时在末行收尾。
+ *
+ * 实时轨迹里的 URL 与错误原因是最需要看清的部分，按宽度截断会把它们切掉半截；
+ * 但结果正文可能很长，不能任由它把卡片撑开，所以两边都要有一道上限。
+ *
+ * 续行缩进两格，与首行标记之后的文字对齐；否则续行从第 1 列起排，看起来像另一条日志。
+ */
+function wrapped(content: string, maxLines: number): string[] {
+  const width = replyWidth()
+  const lines = wrapText(content, width - 4).map((line, index) => (index === 0 ? line : `  ${line}`))
+  if (lines.length <= maxLines) return lines.map((line) => boxLine(line, width))
+  const kept = lines.slice(0, maxLines)
+  kept[maxLines - 1] = truncateWidth(`${kept[maxLines - 1]!}…`, width - 4)
+  return kept.map((line) => boxLine(line, width))
+}
+
 /** 工具轨迹卡的顶部边框。 */
 export function formatTraceOpen(): string {
   return boxTop(bold('工具'), replyWidth())
 }
 
-/** 工具开始执行的实时行；参数由边框按版心宽度截断。 */
-export function formatToolStart(tool: ToolTrace): string {
-  return boxLine(`${teal('●')} ${bold(tool.name)} ${dim(compactJson(tool.args, 400))}`)
+/** 工具开始执行的实时行；参数超宽时折行，连续多个 URL 也能看全。 */
+export function formatToolStart(tool: ToolTrace): string[] {
+  return wrapped(`${teal('●')} ${bold(tool.name)} ${dim(compactJson(tool.args, 400))}`, 5)
 }
 
-/** 工具结束的实时行；结果由边框按版心宽度截断。 */
-export function formatToolEnd(tool: ToolTrace): string {
+/**
+ * 工具结束的实时行。
+ *
+ * 默认折叠：只留名称与耗时。抓取结果动辄成段正文，摊在轨迹里既读不完也挤掉上下文，
+ * 需要细节时用 Shift+Tab 或 `/history` 展开。失败是例外，原因必须当场看见。
+ */
+export function formatToolEnd(tool: ToolTrace): string[] {
   const mark = tool.isError ? red('✗') : green('✓')
   const seconds = tool.durationMs === undefined ? '' : ` ${(tool.durationMs / 1000).toFixed(1)}s`
-  const preview = tool.result?.replace(/\s+/gu, ' ').trim() ?? ''
-  const tail = preview ? `${faint(' · ')}${dim(preview)}` : ''
-  return boxLine(`${mark} ${bold(tool.name)}${faint(seconds)}${tail}`)
+  const head = `${mark} ${bold(tool.name)}${faint(seconds)}`
+  if (!tool.isError) return wrapped(head, 1)
+  const reason = firstLine(tool.result ?? '', 400)
+  return wrapped(reason ? `${head}${faint(' · ')}${dim(reason)}` : head, 5)
 }
 
-/** 工具轨迹卡的底边，右下角带折叠摘要与展开入口。 */
+/** 工具轨迹卡的底边，右下角只留折叠摘要。 */
 export function formatTraceClose(trace: TurnTrace): string {
-  return boxBottom(`${traceSummary(trace)} · ⇥ Shift+Tab 展开`)
+  return boxBottom(traceSummary(trace))
 }
 
 /** 折叠摘要：步数、工具数与耗时。 */

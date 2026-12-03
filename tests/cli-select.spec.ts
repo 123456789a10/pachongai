@@ -4,6 +4,7 @@ import { stripAnsi, displayWidth } from '../apps/cli/src/theme.ts'
 import {
   clampSelection,
   initialSelection,
+  menuCapacity,
   menuLines,
   menuWindow,
   moveSelection,
@@ -56,6 +57,22 @@ test('超过可见高度时只渲染窗口，并标出总数', () => {
   assert.match(text, /模型 12/)
   assert.ok(!text.includes('模型 1 '), '窗口外的第一项不应出现')
   assert.match(text, /共 12 项，当前 11\/12/)
+})
+
+test('菜单不超过终端高度，避免重绘留下残影', () => {
+  assert.equal(menuCapacity(12), 4)
+  assert.equal(menuCapacity(undefined), 16)
+  assert.equal(menuCapacity(0), 16)
+
+  // 12 行终端：即使 maxVisible 给到 10，也只能画 4 项，整屏仍放得下
+  const lines = menuLines({ title: '历史', items: ITEMS, maxVisible: 10, rows: 12, width: 50 }, 10)
+  assert.equal(lines.length, 4 + 4)
+  assert.match(stripAnsi(lines.join('\n')), /共 12 项，当前 11\/12/)
+
+  for (const rows of [10, 12, 24, 40]) {
+    const needed = menuLines({ title: '历史', items: ITEMS, maxVisible: 10, rows, width: 50 }, 10).length
+    assert.ok(needed <= rows, `${rows} 行终端画了 ${needed} 行`)
+  }
 })
 
 test('空列表给出可读提示', () => {

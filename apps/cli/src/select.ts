@@ -36,6 +36,20 @@ export interface SelectOptions<T> {
   /** 一次最多显示的选项数；超出时用上下键滚动。 */
   readonly maxVisible?: number
   readonly width?: number
+  /** 终端可用的总行数；默认取 process.stdout.rows，用于限制菜单高度。 */
+  readonly rows?: number
+}
+
+/**
+ * 菜单最多显示的选项数。
+ *
+ * 菜单一旦比终端高，每帧重绘都会把上一帧顶进回滚区，`\u001b[NA` 退不回去，
+ * 屏幕上就叠出多层菜单。这里按终端行数留出边距，让菜单始终整屏可见。
+ */
+export function menuCapacity(rows: number | undefined): number {
+  const height = rows && rows > 0 ? rows : 24
+  // 上下边框 + 操作提示 + 留白，至少保留 1 项
+  return Math.max(1, height - 8)
 }
 
 /** 把任意索引夹到有效范围。 */
@@ -95,7 +109,8 @@ export function menuLines<T>(options: SelectOptions<T>, selectedIndex: number): 
   }
 
   const selected = clampSelection(selectedIndex, length)
-  const { start, end } = menuWindow(length, selected, options.maxVisible ?? 10)
+  const visible = Math.min(options.maxVisible ?? 10, menuCapacity(options.rows ?? process.stdout.rows))
+  const { start, end } = menuWindow(length, selected, visible)
   for (let index = start; index < end; index += 1) {
     const content = itemText(options.items[index]!, index, selected, inner)
     lines.push(index === selected ? selectedLine(content, width) : boxLine(content, width))
@@ -133,8 +148,8 @@ export async function selectMenu<T>(options: SelectOptions<T>): Promise<T | unde
     process.stdout.write(`${lines.join('\n')}\n`)
     drawn = lines.length
   }
-  // `\u001b[2K` 再清一次当前行：重绘时最后一行的光标停在行首，
-  // 只靠 `\u001b[J` 在某些终端上仍会保留该行内容
+  // 画完最后一帧后光标停在菜单下一行的行首，回退 `drawn` 行即到达菜单首行，
+  // 再清除到屏幕末尾。菜单不高于终端时这一帧始终在可视区内。
   const clear = (): void => {
     if (drawn === 0) return
     process.stdout.write(`\r\u001b[${drawn}A\r\u001b[J`)

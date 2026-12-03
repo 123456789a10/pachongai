@@ -22,6 +22,7 @@ import {
   truncateWidth,
   wrapText,
 } from './theme.js'
+import { renderMarkdown } from './markdown.js'
 
 export interface ToolTrace {
   readonly id: string
@@ -218,10 +219,12 @@ export function formatHistoryList(turns: readonly (TurnRecord & { readonly at?: 
 
 /** 展开一轮的用户输入、回答与工具明细。 */
 export function formatTurnRecord(turn: TurnRecord, index: number): string {
+  // 与实时回复同样渲染 Markdown，否则标题、粗体与链接会把原始标记露出来
+  const answer = renderMarkdown(turn.answer, replyWidth() - 4)
   return [
     `${bold(`第 ${index} 轮`)} ${faint(`· ${traceSummary(turn.trace)}`)}`,
     `${teal('›')} ${turn.user}`,
-    `${green('●')} ${turn.answer}`,
+    [`${green('●')} ${answer[0] ?? ''}`, ...answer.slice(1)].join('\n'),
     formatTraceDetails(turn.trace),
   ].join('\n\n')
 }

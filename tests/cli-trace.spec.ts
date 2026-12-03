@@ -58,6 +58,17 @@ test('历史列表与展开记录', () => {
   assert.match(formatHistoryList([turn]), /1\. 抓一下新闻/)
   assert.match(formatTurnRecord(turn, 1), /第 1 轮/)
   assert.match(formatTurnRecord(turn, 1), /已抓取 3 条/)
+  // 展开卡片和实时回复一样渲染 Markdown，不把原始标记露出来
+  const marked = formatTurnRecord(
+    { user: '问一句', answer: '## 标题\n\n**结论**：[来源](https://example.com/a)', trace },
+    2,
+  )
+  const plain = stripAnsi(marked)
+  assert.match(plain, /● 标题/)
+  assert.match(plain, /结论：来源 \(https:\/\/example\.com\/a\)/)
+  assert.ok(!plain.includes('**'), '不应残留粗体标记')
+  assert.ok(!plain.includes(']('), '不应残留链接标记')
+  assert.ok(!plain.includes('## '), '不应残留标题标记')
   // 底边只留摘要，展开入口不再做成按钮提示
   assert.match(stripAnsi(formatTraceClose(trace)), /^╰─.*1 步 · 1 个工具/u)
   assert.ok(!stripAnsi(formatTraceClose(trace)).includes('Shift+Tab'))

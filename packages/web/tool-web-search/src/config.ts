@@ -14,6 +14,8 @@ export interface Config {
   timeoutMs?: number
   /** 是否按检索质量调整后端优先级；关闭后并发询问全部后端。 */
   quality?: boolean
+  /** 每次检索至少并发询问几个后端；1 表示只问排在最前的那个。 */
+  minBackends?: number
   /** 首轮结果低于该质量分时，升级到其余后端。取值范围 0～1。 */
   qualityThreshold?: number
   /** 后端经验文件路径，相对于启动目录；留空关闭持久化。 */
@@ -30,6 +32,7 @@ export const Config: z<Config> = z.object({
   maxQueries: z.number().step(1).min(1).default(10),
   timeoutMs: z.number().step(1).min(1).default(30_000),
   quality: z.boolean().default(true),
+  minBackends: z.number().step(1).min(1).default(2),
   qualityThreshold: z.number().min(0).max(1).default(0.7),
   memoryPath: z.string().default('.dsh/memory/search-backends.json'),
   persist: z.boolean().default(true),
@@ -43,6 +46,7 @@ export interface SearchSettings {
   readonly maxQueries: number
   readonly timeoutMs: number
   readonly quality: boolean
+  readonly minBackends: number
   readonly qualityThreshold: number
   readonly memoryPath: string
   readonly persist: boolean
@@ -56,6 +60,7 @@ export function createSearchConfig(config: Config = {}): SearchSettings {
     maxQueries: config.maxQueries ?? 10,
     timeoutMs: config.timeoutMs ?? 30_000,
     quality: config.quality ?? true,
+    minBackends: config.minBackends ?? 2,
     qualityThreshold: config.qualityThreshold ?? 0.7,
     memoryPath: config.memoryPath ?? '.dsh/memory/search-backends.json',
     persist: config.persist ?? true,

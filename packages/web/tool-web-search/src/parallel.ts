@@ -22,14 +22,21 @@ function describe(error: unknown): string {
 }
 
 /**
- * 按优先级检索：先只问排序最前的后端，质量达标就停；不达标再并发询问其余后端。
+ * 按优先级检索：并发询问前 `minBackends` 个后端，质量达标的检索词随即结束；
+ * 不达标的再并发询问其余后端。
  *
- * 没有排序器时退化为「全部后端并发」，与旧行为一致。调用方取消时立即抛出。
+ * 只问一个后端时，退化为「达标即停」的旧行为。没有排序器时全部后端并发。
+ * 调用方取消时立即抛出。
  */
 export async function searchWithPriority(
   queries: readonly string[],
   backends: readonly SearchBackend[],
-  options: { readonly limit: number; readonly threshold: number; readonly ranker?: BackendRanker },
+  options: {
+    readonly limit: number
+    readonly threshold: number
+    readonly minBackends?: number
+    readonly ranker?: BackendRanker
+  },
   signal: AbortSignal,
 ): Promise<ParallelSearchResult> {
   if (queries.length === 0 || backends.length === 0) {
@@ -47,8 +54,11 @@ export async function searchWithPriority(
     )
     await collect(pairs, options.limit, signal, successes, failures, outcomes)
   } else {
+    const fanout = Math.max(1, Math.min(options.minBackends ?? 1, ordered.length))
     const primary = await collect(
-      queries.map((query, queryIndex) => ({ queryIndex, query, backend: ordered[0]! })),
+      queries.flatMap((query, queryIndex) =>
+        ordered.slice(0, fanout).map((backend) => ({ queryIndex, query, backend })),
+      ),
       options.limit,
       signal,
       successes,
@@ -63,9 +73,11 @@ export async function searchWithPriority(
           !primary.touched.has(queryIndex) ||
           (primary.scores.get(queryIndex) ?? 0) < options.threshold,
       )
-    if (escalate.length > 0 && ordered.length > 1) {
+    if (escalate.length > 0 && ordered.length > fanout) {
       const pairs = escalate.flatMap((queryIndex) =>
-        ordered.slice(1).map((backend) => ({ queryIndex, query: queries[queryIndex]!, backend })),
+        ordered
+          .slice(fanout)
+          .map((backend) => ({ queryIndex, query: queries[queryIndex]!, backend })),
       )
       await collect(pairs, options.limit, signal, successes, failures, outcomes)
     }

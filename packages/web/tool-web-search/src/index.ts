@@ -67,7 +67,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             const result = await searchWithPriority(
               queries,
               backends,
-              { limit: settings.maxResults, threshold: settings.qualityThreshold, ranker },
+              {
+                limit: settings.maxResults,
+                threshold: settings.qualityThreshold,
+                minBackends: settings.minBackends,
+                ranker,
+              },
               signal,
             )
             // 先落经验再判断全失败：失败的尝试同样应影响下次选择。

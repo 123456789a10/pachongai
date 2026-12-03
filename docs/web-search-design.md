@@ -284,10 +284,10 @@ if (!response.ok) {
 1. 校验 `queries` 非空、每条非空白、至多 `maxQueries`（默认 10）条，按首次出现顺序去重；
 2. 选择后端：`backends` 留空时使用全部可用 provider，否则按配置顺序取用；
 3. 排序：质量优先模式下按后端的历史排序分降序排列，同分保持配置顺序；
-4. 首轮只把每个检索词发给排在最前的后端，单次上限 `maxResults`（默认 10）；
+4. 首轮把每个检索词并发发给排在最前的 `minBackends` 个后端（默认 2），单次上限 `maxResults`（默认 10）；
 5. 首轮结果低于 `qualityThreshold` 的检索词，第二轮并发发给其余后端；
 6. 失败的「检索词 × 后端」组合记入失败列表，不影响其他组合；
-7. 按检索词顺序、再按后端优先级合并，URL 去重后截断到 `maxResults`；
+7. 按检索词分组合并，组内各后端轮流取一条，URL 去重后截断到 `maxResults`；
 8. 全部组合失败时工具报错，否则格式化输出。
 
 单次请求的 `maxResults` 同时由 `ctx.web` 接缝兜底执行：新接入的 provider 即使漏截，
@@ -467,6 +467,7 @@ Markdown 不是 DOM，按选择器抽取基本不会命中，工具结果会提�
 | `maxQueries` | 10 | 一次调用接受的检索词上限 |
 | `timeoutMs` | 30000 | 单次工具调用超时 |
 | `quality` | true | 是否按检索质量调整后端优先级 |
+| `minBackends` | 2 | 每次检索至少并发询问几个后端；1 表示只问排在最前的那个 |
 | `qualityThreshold` | 0.7 | 首轮低于该质量分时升级到其余后端 |
 | `memoryPath` | `.dsh/memory/search-backends.json` | 后端经验文件；留空关闭持久化 |
 | `persist` | true | 关闭后只在当前进程内累积 |
@@ -516,7 +517,7 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/web-search-serper.spec.ts` | Serper 请求体、鉴权、`organic` 映射、截断、错误归一 |
 | `tests/web-search-tavily.spec.ts` | Tavily 请求体、`include_raw_content`、`results` 与 `answer` 映射、错误归一 |
 | `tests/web-search-tool.spec.ts` | 多查询校验、去重、合并、截断与格式 |
-| `tests/tool-web-search.spec.ts` | 质量优先编排、升级、跨调用优先级调整、重启后恢复经验、合并去重、失败归因、全失败报错 |
+| `tests/tool-web-search.spec.ts` | 质量优先编排、并发询问、升级、跨调用优先级调整、重启后恢复经验、合并去重、失败归因、全失败报错 |
 | `tests/web-search-ranking.spec.ts` | 质量分公式、失败惩罚、探索周期与快照恢复 |
 | `tests/web-search-memory.spec.ts` | `.dsh` 写入与恢复、损坏回退、未知版本只读 |
 | `tests/web-provider.spec.ts` | 抓取 provider 的选择、配置缺失与歧义 |
@@ -569,8 +570,8 @@ provider 测试用假的 `fetch` 注入，不访问网络；工具测试注册�
   头 `Authorization: Bearer`，请求体 `{ query, max_results, search_depth, topic?, include_raw_content? }`，
   取 `results[].{title, url, content, raw_content}` 与顶层 `answer`；
 - 两个后端没有 Key 时 `available()` 为 false，既不参与选择也不影响现有链路；
-- `tool-web-search` 增加质量分与指数移动平均排序器，首轮只请求优先级最高的后端，
-  低于阈值才升级到其余后端（见第 8 节）。接口映射、公式与配置细节另见
+- `tool-web-search` 增加质量分与指数移动平均排序器，首轮并发请求前 `minBackends`
+  个后端（默认 2），低于阈值才升级到其余后端（见第 8 节）。接口映射、公式与配置细节另见
   [多搜索后端与质量优先编排](./web-search-backends.md)。
 
 经验持久化（2026-11-26）：排序器不再只存内存。每次尝试（含失败）写入

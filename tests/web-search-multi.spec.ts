@@ -216,12 +216,12 @@ test('web_search 工具随配置切换搜索引擎', async () => {
   assert.doesNotMatch(result!.content, /a-1/)
 })
 
-test('每个后端都返回满额时，合并结果仍同时包含两者的来源', async () => {
+test('并发询问多个后端且都返回满额时，合并结果交替包含各后端的来源', async () => {
   const ctx = await setup()
   ctx.web.registerSearchProvider(stub('a', { count: 10 }))
   ctx.web.registerSearchProvider(stub('b', { count: 10 }))
   await ctx.plugin(Tools)
-  await ctx.plugin(ToolWebSearch as never, {} as never)
+  await ctx.plugin(ToolWebSearch as never, { quality: false } as never)
 
   const [result] = await ctx.tools.execute(
     [{ id: 'c1', name: 'web_search', arguments: { queries: ['q'] } }],

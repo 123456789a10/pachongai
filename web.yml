@@ -72,11 +72,8 @@
     maxQueries: 10
     timeoutMs: 30000
     quality: true
-    qualityThreshold: 0.7
-    # 每次检索并发询问几个后端。1 只问排在最前的那个，等于关掉联调；
-    # 三个后端时取 3，避免永远轮不到排在最后的那个。
-    minBackends: 2
-    # 后端经验跨进程保存在 .dsh/memory/search-backends.json；
+    # 后端经验跨进程保存在 .dsh/memory/search-backends.json；按中英文分别积累，
+    # 每次检索按查询语言选出该语言下表现最好的后端，只请求这一个。
     # 每 10 次检索抽一次最久未用的后端，避免新后端一直排不到前面。
     memoryPath: .dsh/memory/search-backends.json
     persist: true

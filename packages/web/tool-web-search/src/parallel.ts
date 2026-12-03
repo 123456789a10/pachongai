@@ -1,6 +1,7 @@
 import type { WebSearchSource } from '@coridis/web'
 import type { SearchBackend, ParallelSearchResult, SearchFailure } from './types.js'
 import { mergeSources } from './utils/merge.js'
+import { relevanceOf, queryKind, type QueryKind } from './relevance.js'
 import { resultQuality, type BackendOutcome, type BackendRanker } from './ranking.js'
 
 interface Success {
@@ -13,6 +14,7 @@ interface Success {
 interface Pair {
   readonly queryIndex: number
   readonly query: string
+  readonly kind: QueryKind
   readonly backend: SearchBackend
 }
 
@@ -22,19 +24,19 @@ function describe(error: unknown): string {
 }
 
 /**
- * 按优先级检索：并发询问前 `minBackends` 个后端，质量达标的检索词随即结束；
- * 不达标的再并发询问其余后端。
+ * 按优先级检索：每个检索词一次只问最合适的那个后端。
  *
- * 只问一个后端时，退化为「达标即停」的旧行为。没有排序器时全部后端并发。
- * 调用方取消时立即抛出。
+ * 排序查调用时按查询语言取经验（中文、英文分别积累），选出该语言下历史表现最好的
+ * 后端。只有它失败或返回空结果才换下一个；质量分与相关性分只用于积累经验，
+ * 不触发额外请求——每次请求都要计费。
+ *
+ * 没有排序器时全部后端并发（旧行为）。调用方取消时立即抛出。
  */
 export async function searchWithPriority(
   queries: readonly string[],
   backends: readonly SearchBackend[],
   options: {
     readonly limit: number
-    readonly threshold: number
-    readonly minBackends?: number
     readonly ranker?: BackendRanker
   },
   signal: AbortSignal,
@@ -43,43 +45,41 @@ export async function searchWithPriority(
     return { sources: [], failures: [], truncated: false }
   }
 
-  const ordered = options.ranker ? options.ranker.order(backends) : backends
+  const nonEmpty = [...new Set(queries.map((query) => query.trim()).filter(Boolean))]
+  const kinds = nonEmpty.map((query) => queryKind(query))
   const successes: Success[] = []
   const failures: SearchFailure[] = []
   const outcomes: BackendOutcome[] = []
 
   if (options.ranker === undefined) {
-    const pairs = queries.flatMap((query, queryIndex) =>
-      ordered.map((backend) => ({ queryIndex, query, backend })),
+    const pairs = nonEmpty.flatMap((query, queryIndex) =>
+      backends.map((backend) => ({ queryIndex, query, kind: kinds[queryIndex]!, backend })),
     )
     await collect(pairs, options.limit, signal, successes, failures, outcomes)
   } else {
-    const fanout = Math.max(1, Math.min(options.minBackends ?? 1, ordered.length))
-    const primary = await collect(
-      queries.flatMap((query, queryIndex) =>
-        ordered.slice(0, fanout).map((backend) => ({ queryIndex, query, backend })),
-      ),
-      options.limit,
-      signal,
-      successes,
-      failures,
-      outcomes,
-    )
+    // 每个检索词单独排序：中文词与英文词的最优后端可能不同。
+    const plans = nonEmpty.map((query, queryIndex) => ({
+      queryIndex,
+      query,
+      kind: kinds[queryIndex]!,
+      ordered: options.ranker!.order(backends, kinds[queryIndex]!),
+    }))
+    const tried = plans.map(() => 0)
+    const attempt = async (indexes: readonly number[]): Promise<number[]> => {
+      const pairs = indexes.map((index) => {
+        const plan = plans[index]!
+        const backend = plan.ordered[tried[index]!]!
+        tried[index] = tried[index]! + 1
+        return { queryIndex: index, query: plan.query, kind: plan.kind, backend }
+      })
+      const collected = await collect(pairs, options.limit, signal, successes, failures, outcomes)
+      return indexes.filter((index) => !collected.touched.has(index))
+    }
 
-    const escalate = queries
-      .map((_, queryIndex) => queryIndex)
-      .filter(
-        (queryIndex) =>
-          !primary.touched.has(queryIndex) ||
-          (primary.scores.get(queryIndex) ?? 0) < options.threshold,
-      )
-    if (escalate.length > 0 && ordered.length > fanout) {
-      const pairs = escalate.flatMap((queryIndex) =>
-        ordered
-          .slice(fanout)
-          .map((backend) => ({ queryIndex, query: queries[queryIndex]!, backend })),
-      )
-      await collect(pairs, options.limit, signal, successes, failures, outcomes)
+    // 第一轮；失败的检索词按各自的后端顺序依次补问，直到有人给出结果。
+    let pending = await attempt(plans.map((plan) => plan.queryIndex))
+    for (let round = 1; round < backends.length && pending.length > 0; round += 1) {
+      pending = await attempt(pending)
     }
   }
 
@@ -87,12 +87,7 @@ export async function searchWithPriority(
   if (signal.aborted) throw signal.reason ?? new Error('检索已取消')
   for (const outcome of outcomes) options.ranker?.record(outcome)
 
-  const rank = new Map(ordered.map((backend, index) => [backend.id, index]))
-  const orderedSuccesses = [...successes].sort(
-    (left, right) =>
-      left.queryIndex - right.queryIndex ||
-      (rank.get(left.backend) ?? 0) - (rank.get(right.backend) ?? 0),
-  )
+  const orderedSuccesses = [...successes].sort((left, right) => left.queryIndex - right.queryIndex)
   const { sources, truncated } = mergeSources(
     orderedSuccesses,
     options.limit,
@@ -141,11 +136,15 @@ async function collect(
       outcomes.push({
         backend: pair.backend.id,
         ok: true,
-        quality,
+        // 经验记综合分：结构与相关性各占一半。只看结构，所有后端都是满分；
+        // 只看相关性，会忽略「压根没返回几条」的后端。
+        quality: 0.5 * quality + 0.5 * relevanceOf(outcome.result.sources, pair.query),
         ms,
+        kind: pair.kind,
         at: Date.now(),
       })
-      touched.add(pair.queryIndex)
+      // 只有拿到结果才算命中；空结果要继续换下一个后端
+      if (outcome.result.sources.length > 0) touched.add(pair.queryIndex)
       scores.set(pair.queryIndex, Math.max(scores.get(pair.queryIndex) ?? 0, quality))
     } else {
       failures.push({
@@ -158,6 +157,7 @@ async function collect(
         ok: false,
         quality: 0,
         ms,
+        kind: pair.kind,
         at: Date.now(),
       })
     }

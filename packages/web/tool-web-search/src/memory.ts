@@ -41,6 +41,7 @@ export class BackendMemory {
       version: VERSION,
       updatedAt: Date.now(),
       backends: this.ranker.snapshot(),
+      byKind: this.ranker.snapshotByKind(),
     }
     await this.fs.writeText(this.fs.resolve(this.path), JSON.stringify(data, null, 2))
   }
@@ -51,7 +52,7 @@ export class BackendMemory {
       const info = await this.fs.stat(target)
       if (!info || info.type !== 'file') return
       const { text } = await this.fs.readText(target)
-      const parsed = JSON.parse(text) as { version?: unknown; backends?: unknown }
+      const parsed = JSON.parse(text) as { version?: unknown; backends?: unknown; byKind?: unknown }
       if (typeof parsed !== 'object' || parsed === null) return
       if (parsed.version !== VERSION) {
         // 未来版本可能改变字段语义；只读不写，避免用旧格式覆盖新数据。
@@ -59,6 +60,8 @@ export class BackendMemory {
         return
       }
       this.ranker.restore(parsed.backends)
+      // 旧版本没有 byKind；缺省时按语言选择会回退到整体统计，不影响使用。
+      this.ranker.restoreByKind(parsed.byKind)
     } catch {
       // 经验只影响排序；文件损坏时从冷启动开始，不阻断搜索。
     }

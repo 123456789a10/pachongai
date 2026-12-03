@@ -92,3 +92,72 @@ test('快照可以恢复排序分与最后一次尝试时间', () => {
     ['a', 'b'],
   )
 })
+
+test('没有样本的后端先各试一次，避免首个后端一直霸占首位', () => {
+  const ranker = new BackendRanker()
+  const backends = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+
+  assert.deepEqual(ranker.order(backends).map((backend) => backend.id), ['a', 'b', 'c'])
+
+  ranker.record({ backend: 'a', ok: true, quality: 1, ms: 10 })
+  assert.deepEqual(ranker.order(backends).map((backend) => backend.id), ['b', 'c', 'a'])
+
+  ranker.record({ backend: 'b', ok: true, quality: 0.2, ms: 10 })
+  assert.deepEqual(ranker.order(backends).map((backend) => backend.id), ['c', 'a', 'b'])
+
+  ranker.record({ backend: 'c', ok: true, quality: 0.6, ms: 10 })
+  assert.deepEqual(ranker.order(backends).map((backend) => backend.id), ['a', 'c', 'b'])
+})
+
+test('中英文经验分开积累，各自选出表现更好的后端', () => {
+  const ranker = new BackendRanker()
+  const backends = [{ id: 'a' }, { id: 'b' }]
+
+  ranker.record({ backend: 'a', ok: true, quality: 0.9, ms: 10, kind: 'zh' })
+  ranker.record({ backend: 'b', ok: true, quality: 0.2, ms: 10, kind: 'zh' })
+  ranker.record({ backend: 'a', ok: true, quality: 0.2, ms: 10, kind: 'en' })
+  ranker.record({ backend: 'b', ok: true, quality: 0.9, ms: 10, kind: 'en' })
+
+  const ids = (kind: 'zh' | 'en') => ranker.order(backends, kind).map((backend) => backend.id)
+  assert.deepEqual(ids('zh'), ['a', 'b'])
+  assert.deepEqual(ids('en'), ['b', 'a'])
+})
+
+test('缺少该语言的样本时回退到整体统计', () => {
+  const ranker = new BackendRanker()
+  ranker.record({ backend: 'a', ok: true, quality: 0, ms: 10, kind: 'zh' })
+  ranker.record({ backend: 'b', ok: true, quality: 1, ms: 10, kind: 'zh' })
+
+  assert.deepEqual(
+    ranker.order([{ id: 'a' }, { id: 'b' }], 'en').map((backend) => backend.id),
+    ['b', 'a'],
+  )
+})
+
+test('按语言拆分的快照可以恢复', () => {
+  const original = new BackendRanker()
+  original.record({ backend: 'a', ok: true, quality: 0.9, ms: 10, kind: 'zh' })
+  original.record({ backend: 'b', ok: true, quality: 0.1, ms: 10, kind: 'zh' })
+  original.record({ backend: 'a', ok: true, quality: 0.1, ms: 10, kind: 'en' })
+  original.record({ backend: 'b', ok: true, quality: 0.9, ms: 10, kind: 'en' })
+
+  const restored = new BackendRanker()
+  restored.restore(original.snapshot())
+  restored.restoreByKind(original.snapshotByKind())
+
+  const ids = (kind: 'zh' | 'en') => restored.order([{ id: 'a' }, { id: 'b' }], kind).map((backend) => backend.id)
+  assert.deepEqual(ids('zh'), ['a', 'b'])
+  assert.deepEqual(ids('en'), ['b', 'a'])
+})
+
+test('按语言快照里的非法条目被跳过', () => {
+  const ranker = new BackendRanker()
+  ranker.restoreByKind({
+    a: { zh: { quality: 1, calls: 1, failures: 2 }, en: { quality: 0.4, calls: 2, failures: 0 } },
+    b: { zh: { quality: 'x', calls: 1, failures: 0 } },
+  })
+
+  assert.equal(ranker.score('a', 'zh'), 0.5, '失败数超过调用数的条目应被丢弃')
+  assert.equal(ranker.score('a', 'en'), 0.4)
+  assert.equal(ranker.score('b', 'zh'), 0.5)
+})

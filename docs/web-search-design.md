@@ -283,30 +283,43 @@ if (!response.ok) {
 
 1. 校验 `queries` 非空、每条非空白、至多 `maxQueries`（默认 10）条，按首次出现顺序去重；
 2. 选择后端：`backends` 留空时使用全部可用 provider，否则按配置顺序取用；
-3. 排序：质量优先模式下按后端的历史排序分降序排列，同分保持配置顺序；
-4. 首轮把每个检索词并发发给排在最前的 `minBackends` 个后端（默认 2），单次上限 `maxResults`（默认 10）；
-5. 首轮结果低于 `qualityThreshold` 的检索词，第二轮并发发给其余后端；
+3. 每个检索词判断语言（`zh` / `en`），按该语言的历史排序分降序排列，同分保持配置顺序；
+4. 每个检索词只请求排在最前的那一个后端，单次上限 `maxResults`（默认 10）；
+5. 该后端失败或返回空结果时，按排序换下一个后端，直到拿到结果或用完；
 6. 失败的「检索词 × 后端」组合记入失败列表，不影响其他组合；
-7. 按检索词分组合并，组内各后端轮流取一条，URL 去重后截断到 `maxResults`；
+7. 按检索词顺序拼接合并，URL 去重后截断到 `maxResults`；
 8. 全部组合失败时工具报错，否则格式化输出。
 
 单次请求的 `maxResults` 同时由 `ctx.web` 接缝兜底执行：新接入的 provider 即使漏截，
 返回结果也不会超过上限。
 
-### 质量优先编排
+### 单后端智能选择
 
-设一次检索返回 \(n\) 条来源，其中标题齐全的比例为 \(t\)，有摘要（`summary` 或
-`snippet`）的比例为 \(s\)，不同主机数为 \(h\)，则质量分为
+每次检索只发一次请求是硬约束：每个后端按次计费，并发询问三个后端等于把额度烧
+掉三倍。因此后端选择必须在**调用前**完成，而不是先请求几个、再根据返回结果筛选。
+
+结构质量分衡量「结果完整不完整」：设一次检索返回 \(n\) 条来源，标题齐全的比例为
+\(t\)，有摘要（`summary` 或 `snippet`）的比例为 \(s\)，不同主机数为 \(h\)，则
 
 $$
 q = 0.6 \cdot \frac{\min(n, 3)}{3} + 0.25 \cdot \frac{t + s}{2} + 0.15 \cdot \frac{h}{n}.
 $$
 
 三项分别对应「够不够用」「信息是否完整」「来源是否集中」，\(q \in [0,1]\)。
-排序器只在成功检索时更新质量分的指数移动平均
+但实测三个后端对同一查询大多都是 0.91～1.00，区分不出「谁更懂这个查询」。
+于是补充相关性分：查询切成英文词与中文二元组，前 5 条里覆盖至少一半匹配单元的
+记为命中，命中比例即 \(r\)。
+
+记入经验的分数各取一半：
 
 $$
-\bar{q}_{k+1} = (1-\alpha)\,\bar{q}_k + \alpha\, q_{k+1}, \qquad \alpha = 0.5,
+q_{\text{exp}} = 0.5\,q + 0.5\,r.
+$$
+
+排序器以 \(q_{\text{exp}}\) 维护指数移动平均
+
+$$
+\bar{q}_{k+1} = (1-\alpha)\,\bar{q}_k + \alpha\, q_{\text{exp}}, \qquad \alpha = 0.5,
 $$
 
 失败不改变 \(\bar{q}\)，但会降低成功率。设尝试 \(n\) 次、失败 \(f\) 次，排序分为
@@ -318,13 +331,18 @@ $$
 从未尝试过的后端取先验分 \(s = 0.5\)，因此冷启动时全部同分，按配置顺序决胜。
 失败也参与选择，避免一个曾经成功的后端在持续超时后仍占据首位。
 
+中文与英文经验分开积累：同一个后端对两类查询的表现可能完全相反，混在一起平均
+会互相抵消。某个语言样本不足时回退到整体统计。该语言下还没有样本的后端排在最前，
+先各采样一次，之后才按经验路由；否则第一个成功的后端会一直排第一，其余后端永远
+拿不到样本。
+
 经验默认写入 `.dsh/memory/search-backends.json`，启动时读回；每 `exploreEvery`
 次检索（默认 10）把最久未用的后端提到首位，给新后端和状态变化留采样机会。
 文件只含后端 id 与聚合统计，不含检索词、结果内容或凭据。经验不写入会话日志：
 它影响的是检索策略，不改变模型可见内容。
 
-代价是有上限的：质量达标时只付一次请求；不达标时至多多付一轮。若部署方不在乎
-这份额外请求，配置 `quality: false` 即退化为全部后端并发，行为与旧版一致。
+代价是单次只看到一个后端的结果集。若部署方不在乎请求数、更看重单次覆盖率，
+配置 `quality: false` 即退化为全部后端并发。
 
 ### 输出
 
@@ -390,7 +408,7 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
   name: '@coridis/tool-web-search'
   config:
     quality: true
-    qualityThreshold: 0.7
+    memoryPath: .dsh/memory/search-backends.json
 
 - id: tool-web
   name: '@coridis/tool-web'
@@ -466,9 +484,7 @@ Markdown 不是 DOM，按选择器抽取基本不会命中，工具结果会提�
 | `maxResults` | 10 | 合并后的结果上限 |
 | `maxQueries` | 10 | 一次调用接受的检索词上限 |
 | `timeoutMs` | 30000 | 单次工具调用超时 |
-| `quality` | true | 是否按检索质量调整后端优先级 |
-| `minBackends` | 2 | 每次检索至少并发询问几个后端；1 表示只问排在最前的那个 |
-| `qualityThreshold` | 0.7 | 首轮低于该质量分时升级到其余后端 |
+| `quality` | true | 是否按历史表现选择后端；关闭后全部后端并发 |
 | `memoryPath` | `.dsh/memory/search-backends.json` | 后端经验文件；留空关闭持久化 |
 | `persist` | true | 关闭后只在当前进程内累积 |
 | `exploreEvery` | 10 | 每隔多少次检索探索最久未用的后端；0 关闭 |
@@ -517,8 +533,9 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/web-search-serper.spec.ts` | Serper 请求体、鉴权、`organic` 映射、截断、错误归一 |
 | `tests/web-search-tavily.spec.ts` | Tavily 请求体、`include_raw_content`、`results` 与 `answer` 映射、错误归一 |
 | `tests/web-search-tool.spec.ts` | 多查询校验、去重、合并、截断与格式 |
-| `tests/tool-web-search.spec.ts` | 质量优先编排、并发询问、升级、跨调用优先级调整、重启后恢复经验、合并去重、失败归因、全失败报错 |
-| `tests/web-search-ranking.spec.ts` | 质量分公式、失败惩罚、探索周期与快照恢复 |
+| `tests/tool-web-search.spec.ts` | 单后端选择、失败换下一个、空结果换下一个、跨调用调整、重启后恢复经验、合并去重、失败归因、全失败报错 |
+| `tests/web-search-ranking.spec.ts` | 质量分公式、失败惩罚、探索周期、中英文经验分离、快照恢复 |
+| `tests/web-search-relevance.spec.ts` | 查询语言判定、匹配单元切分、相关性只看前 5 条 |
 | `tests/web-search-memory.spec.ts` | `.dsh` 写入与恢复、损坏回退、未知版本只读 |
 | `tests/web-provider.spec.ts` | 抓取 provider 的选择、配置缺失与歧义 |
 | `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果 |
@@ -570,9 +587,9 @@ provider 测试用假的 `fetch` 注入，不访问网络；工具测试注册�
   头 `Authorization: Bearer`，请求体 `{ query, max_results, search_depth, topic?, include_raw_content? }`，
   取 `results[].{title, url, content, raw_content}` 与顶层 `answer`；
 - 两个后端没有 Key 时 `available()` 为 false，既不参与选择也不影响现有链路；
-- `tool-web-search` 增加质量分与指数移动平均排序器，首轮并发请求前 `minBackends`
-  个后端（默认 2），低于阈值才升级到其余后端（见第 8 节）。接口映射、公式与配置细节另见
-  [多搜索后端与质量优先编排](./web-search-backends.md)。
+- `tool-web-search` 增加质量分与指数移动平均排序器，在每个检索词调用前选出单个
+  后端（见第 8 节）。接口映射、公式与配置细节另见
+  [多搜索后端与单后端智能选择](./web-search-backends.md)。
 
 经验持久化（2026-11-26）：排序器不再只存内存。每次尝试（含失败）写入
 `.dsh/memory/search-backends.json`，启动时读回；排序分改为质量分与成功率的乘积，

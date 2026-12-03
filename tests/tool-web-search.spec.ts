@@ -39,11 +39,12 @@ function stub(
   }
 }
 
-function failing(id: string): WebSearchProvider {
+function failing(id: string, calls?: string[]): WebSearchProvider {
   return {
     id,
     available: () => true,
     async search() {
+      calls?.push(id)
       throw new Error(`${id} down`)
     },
   }
@@ -75,11 +76,12 @@ async function setupWithFs(
   return ctx
 }
 
-test('多后端并行检索，按 URL 合并去重并标注失败后端', async () => {
+test('默认每个查询只问一个后端，失败后才换下一个', async () => {
+  const calls: string[] = []
   const ctx = await setup([
-    stub('a', [source('a', 1), source('a', 2)]),
-    stub('b', [source('a', 2), source('b', 1)]),
-    failing('c'),
+    stub('a', [source('a', 1), source('a', 2)], calls),
+    stub('b', [source('a', 2), source('b', 1)], calls),
+    failing('c', calls),
   ])
 
   const [result] = await ctx.tools.execute(
@@ -89,11 +91,30 @@ test('多后端并行检索，按 URL 合并去重并标注失败后端', async 
 
   const text = result!.content
   assert.equal(result!.isError, undefined)
+  // 首个后端给了结果，就不再请求其余后端
+  assert.deepEqual(calls, ['a'])
   assert.match(text, /a-1/)
+  assert.doesNotMatch(text, /b-1/)
+})
+
+test('首个后端失败时按顺序换下一个，并标注失败后端', async () => {
+  const calls: string[] = []
+  const ctx = await setup([
+    failing('a', calls),
+    stub('b', [source('b', 1)], calls),
+    stub('c', [source('c', 1)], calls),
+  ])
+
+  const [result] = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_search', arguments: { queries: ['q'] } }],
+    { signal },
+  )
+
+  const text = result!.content
+  assert.deepEqual(calls, ['a', 'b'])
   assert.match(text, /b-1/)
-  assert.equal(text.match(/a-2/g)?.length, 1)
   assert.match(text, /以下后端未返回结果/)
-  assert.match(text, /c：q 检索失败（c down）/)
+  assert.match(text, /a：q 检索失败（a down）/)
 })
 
 test('配置 backends 时只检索指定后端', async () => {
@@ -123,65 +144,37 @@ test('所有后端都失败时工具报错', async () => {
   assert.match(result!.content, /所有搜索后端都失败/)
 })
 
-test('首轮并发询问前 minBackends 个后端，达标后不再追加', async () => {
+test('首个后端返回空结果时继续问下一个，空结果不计为失败', async () => {
   const calls: string[] = []
-  const ctx = await setup([
-    stub('a', rich('a'), calls),
-    stub('b', rich('b'), calls),
-    stub('c', rich('c'), calls),
-  ])
+  const ctx = await setup([stub('a', [], calls), stub('b', rich('b'), calls)])
 
   const [result] = await ctx.tools.execute(
     [{ id: 'c1', name: 'web_search', arguments: { queries: ['q'] } }],
     { signal },
   )
 
-  assert.deepEqual(calls.sort(), ['a', 'b'])
-  assert.match(result!.content, /a-1/)
+  assert.deepEqual(calls, ['a', 'b'])
   assert.match(result!.content, /b-1/)
-  assert.doesNotMatch(result!.content, /c-1/)
+  assert.doesNotMatch(result!.content, /以下后端未返回结果/)
 })
 
-test('minBackends 为 1 时只问排在最前的后端', async () => {
+test('返回过空结果的后端下次排到后面', async () => {
   const calls: string[] = []
-  const ctx = await setup(
-    [stub('a', rich('a'), calls), stub('b', rich('b'), calls)],
-    { minBackends: 1 },
-  )
+  const ctx = await setup([stub('a', [], calls), stub('b', rich('b'), calls)])
 
   await ctx.tools.execute(
     [{ id: 'c1', name: 'web_search', arguments: { queries: ['q'] } }],
     { signal },
   )
-
-  assert.deepEqual(calls, ['a'])
-})
-
-test('首轮质量不足时升级到其余后端，并按表现调整下次优先级', async () => {
-  const calls: string[] = []
-  const ctx = await setup(
-    [
-      stub('a', [], calls),
-      stub('b', [], calls),
-      stub('c', rich('c'), calls),
-    ],
-    { minBackends: 2 },
-  )
-
-  const [first] = await ctx.tools.execute(
-    [{ id: 'c1', name: 'web_search', arguments: { queries: ['q'] } }],
-    { signal },
-  )
-  assert.deepEqual(calls.sort(), ['a', 'b', 'c'])
-  assert.match(first!.content, /c-1/)
+  assert.deepEqual(calls, ['a', 'b'])
 
   const [second] = await ctx.tools.execute(
     [{ id: 'c2', name: 'web_search', arguments: { queries: ['q'] } }],
     { signal },
   )
-  // 质量分最好的 c 排到首位，与 a 并发询问；c 已达标，不再问 b
-  assert.deepEqual(calls.slice(3).sort(), ['a', 'c'])
-  assert.match(second!.content, /c-1/)
+  // 上一次只有 b 拿到结果，这次直接问 b
+  assert.deepEqual(calls, ['a', 'b', 'b'])
+  assert.match(second!.content, /b-1/)
 })
 
 test('关闭质量优先时全部后端并发', async () => {
@@ -201,7 +194,7 @@ test('关闭质量优先时全部后端并发', async () => {
   assert.match(result!.content, /b-1/)
 })
 
-test('重启后按持久化的后端经验选择首个后端', async () => {
+test('重启后按持久化的后端经验直接选首个后端', async () => {
   const root = await mkdtemp(join(tmpdir(), 'coridis-search-memory-'))
   try {
     const firstCalls: string[] = []
@@ -238,7 +231,8 @@ test('重启后按持久化的后端经验选择首个后端', async () => {
       [{ id: 'c2', name: 'web_search', arguments: { queries: ['q'] } }],
       { signal },
     )
-    assert.deepEqual(secondCalls.sort(), ['a', 'b'])
+    // 上次拿到结果的是 b，这次只问 b
+    assert.deepEqual(secondCalls, ['b'])
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
   }

@@ -18,8 +18,9 @@ test('web.yml 集中配置接缝、搜索与抓取后端', async () => {
 
   const search = byId.get('tool-web-search')
   assert.equal(search?.config?.['quality'], true)
-  assert.equal(search?.config?.['qualityThreshold'], 0.7)
-  assert.equal(search?.config?.['backends'], undefined, '默认按 web.yml 行序决定优先级')
+  assert.equal(search?.config?.['memoryPath'], '.dsh/memory/search-backends.json')
+  assert.equal(search?.config?.['persist'], true)
+  assert.equal(search?.config?.['backends'], undefined, '默认按 web.yml 行序决定冷启动优先级')
 
   assert.equal(byId.get('tool-web')?.config?.['respectRobots'], true)
 })

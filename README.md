@@ -160,13 +160,13 @@ ssh -R 3100:127.0.0.1:3100 <本机地址>   # 在中转机上执行，把它的 
 | `@coridis/web-search-tavily` | Provider | 注入 `web` | Tavily 搜索 |
 | `@coridis/robots` | Service | `robots` | RFC 9309 获取、缓存与判定 |
 | `@coridis/tool-web` | Consumer | 注入 `tools`、`web`、`robots` | `web_fetch` |
-| `@coridis/tool-web-search` | Consumer | 注入 `tools`、`web`；可选 `fs` | `web_search`：按经验优先级编排后端、合并去重、失败归因，经验存 `.dsh` |
+| `@coridis/tool-web-search` | Consumer | 注入 `tools`、`web`；可选 `fs` | `web_search`：按经验为中英文查询各选单个后端、合并去重、失败归因，经验存 `.dsh` |
 | `@coridis/tool-paginate` | Consumer | 注入 `tools`、`web`、`html`、`robots` | `crawl_pages` |
 | `@coridis/crawl-planner` | Consumer | 注入 `tools` | `plan_crawl` |
 
 依赖规则：**Consumer 只依赖 Definition，永远不 import 具体 Provider。** 替换 provider
 不需要改动任何工具代码。搜索后端的选择与接入方案见 [Web 搜索插件设计](docs/web-search-design.md)，
-三后端映射与质量优先编排见 [多搜索后端与质量优先编排](docs/web-search-backends.md)。
+三后端映射与单后端智能选择见 [多搜索后端与单后端智能选择](docs/web-search-backends.md)。
 
 ## 装配
 
@@ -199,7 +199,7 @@ dsh --patch my.patch.yml   # 叠加覆盖层，可重复
 
 ## 测试
 
-252 个用例，按文件运行：
+262 个用例，按文件运行：
 
 ```bash
 node --import tsx --test tests/turn.spec.ts        # 内核

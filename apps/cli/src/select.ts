@@ -124,15 +124,21 @@ export async function selectMenu<T>(options: SelectOptions<T>): Promise<T | unde
   const stdin = process.stdin
   const wasRaw = stdin.isRaw
   let selected = initialSelection(options.items.length, options.initialIndex)
+  /** 已画出的行数；清屏按它回退，菜单变高或变矮都不会留下残影。 */
   let drawn = 0
 
+  const lines_ = (): string[] => menuLines(options, selected)
   const draw = (): void => {
-    const lines = menuLines(options, selected)
+    const lines = lines_()
     process.stdout.write(`${lines.join('\n')}\n`)
     drawn = lines.length
   }
+  // `\u001b[2K` 再清一次当前行：重绘时最后一行的光标停在行首，
+  // 只靠 `\u001b[J` 在某些终端上仍会保留该行内容
   const clear = (): void => {
+    if (drawn === 0) return
     process.stdout.write(`\r\u001b[${drawn}A\r\u001b[J`)
+    drawn = 0
   }
 
   emitKeypressEvents(stdin)

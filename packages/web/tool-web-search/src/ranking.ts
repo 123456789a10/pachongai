@@ -110,9 +110,6 @@ export class BackendRanker {
   order<T extends { readonly id: string }>(backends: readonly T[], kind?: QueryKind): T[] {
     const indexed = backends.map((backend, index) => ({ backend, index }))
     indexed.sort((left, right) => {
-      // 该语言下没有样本的后端先各试一次
-      const fresh = Number(this.sampled(left.backend.id, kind)) - Number(this.sampled(right.backend.id, kind))
-      if (fresh !== 0) return fresh
       const delta = this.score(right.backend.id, kind) - this.score(left.backend.id, kind)
       return delta === 0 ? left.index - right.index : delta
     })
@@ -186,6 +183,11 @@ export class BackendRanker {
     if (!stats || stats.calls === 0) return this.prior
     const successRate = (stats.calls - stats.failures) / stats.calls
     return stats.quality * successRate
+  }
+
+  /** 该语言下还没有样本的后端；非空表示仍处于暖机期。 */
+  unsampled<T extends { readonly id: string }>(backends: readonly T[], kind: QueryKind): T[] {
+    return backends.filter((backend) => !this.sampled(backend.id, kind))
   }
 
   /** 可持久化的聚合快照。 */

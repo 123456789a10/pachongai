@@ -93,20 +93,20 @@ test('快照可以恢复排序分与最后一次尝试时间', () => {
   )
 })
 
-test('没有样本的后端先各试一次，避免首个后端一直霸占首位', () => {
+test('暖机期暴露未采样后端，采样后清空', () => {
   const ranker = new BackendRanker()
   const backends = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
 
-  assert.deepEqual(ranker.order(backends).map((backend) => backend.id), ['a', 'b', 'c'])
+  assert.deepEqual(ranker.unsampled(backends, 'zh').map((item) => item.id), ['a', 'b', 'c'])
 
-  ranker.record({ backend: 'a', ok: true, quality: 1, ms: 10 })
-  assert.deepEqual(ranker.order(backends).map((backend) => backend.id), ['b', 'c', 'a'])
+  ranker.record({ backend: 'a', ok: true, quality: 1, ms: 10, kind: 'zh' })
+  assert.deepEqual(ranker.unsampled(backends, 'zh').map((item) => item.id), ['b', 'c'])
+  // 中英文分开：英文仍全部未采样
+  assert.deepEqual(ranker.unsampled(backends, 'en').map((item) => item.id), ['a', 'b', 'c'])
 
-  ranker.record({ backend: 'b', ok: true, quality: 0.2, ms: 10 })
-  assert.deepEqual(ranker.order(backends).map((backend) => backend.id), ['c', 'a', 'b'])
-
-  ranker.record({ backend: 'c', ok: true, quality: 0.6, ms: 10 })
-  assert.deepEqual(ranker.order(backends).map((backend) => backend.id), ['a', 'c', 'b'])
+  ranker.record({ backend: 'b', ok: true, quality: 1, ms: 10, kind: 'zh' })
+  ranker.record({ backend: 'c', ok: true, quality: 1, ms: 10, kind: 'zh' })
+  assert.deepEqual(ranker.unsampled(backends, 'zh'), [])
 })
 
 test('中英文经验分开积累，各自选出表现更好的后端', () => {

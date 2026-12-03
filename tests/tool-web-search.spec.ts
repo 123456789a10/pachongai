@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -76,45 +76,69 @@ async function setupWithFs(
   return ctx
 }
 
-test('默认每个查询只问一个后端，失败后才换下一个', async () => {
+test('暖机期一次问齐全部后端，拿到结果后收敛为只问一个', async () => {
   const calls: string[] = []
   const ctx = await setup([
     stub('a', [source('a', 1), source('a', 2)], calls),
     stub('b', [source('a', 2), source('b', 1)], calls),
-    failing('c', calls),
-  ])
-
-  const [result] = await ctx.tools.execute(
-    [{ id: 'c1', name: 'web_search', arguments: { queries: ['q'] } }],
-    { signal },
-  )
-
-  const text = result!.content
-  assert.equal(result!.isError, undefined)
-  // 首个后端给了结果，就不再请求其余后端
-  assert.deepEqual(calls, ['a'])
-  assert.match(text, /a-1/)
-  assert.doesNotMatch(text, /b-1/)
-})
-
-test('首个后端失败时按顺序换下一个，并标注失败后端', async () => {
-  const calls: string[] = []
-  const ctx = await setup([
-    failing('a', calls),
-    stub('b', [source('b', 1)], calls),
     stub('c', [source('c', 1)], calls),
   ])
 
-  const [result] = await ctx.tools.execute(
+  const [first] = await ctx.tools.execute(
     [{ id: 'c1', name: 'web_search', arguments: { queries: ['q'] } }],
     { signal },
   )
+  // 首次没有经验，三个后端各问一次
+  assert.deepEqual(calls.sort(), ['a', 'b', 'c'])
+  assert.match(first!.content, /a-1/)
+  assert.match(first!.content, /c-1/)
 
-  const text = result!.content
-  assert.deepEqual(calls, ['a', 'b'])
-  assert.match(text, /b-1/)
-  assert.match(text, /以下后端未返回结果/)
-  assert.match(text, /a：q 检索失败（a down）/)
+  calls.length = 0
+  const [second] = await ctx.tools.execute(
+    [{ id: 'c2', name: 'web_search', arguments: { queries: ['q'] } }],
+    { signal },
+  )
+  // 已有经验，只问表现最好的那个
+  assert.equal(calls.length, 1)
+  assert.match(second!.content, new RegExp(`${calls[0]}-1`))
+})
+
+test('已有经验时，选中的后端失败就换下一个，并标注失败后端', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'coridis-search-fallback-'))
+  try {
+    await mkdir(join(root, '.dsh/memory'), { recursive: true })
+    // 预置经验：a 的排序分高于 b，于是本次先问 a
+    await writeFile(
+      join(root, '.dsh/memory/search-backends.json'),
+      JSON.stringify({
+        version: 1,
+        updatedAt: 1,
+        backends: {
+          a: { quality: 1, calls: 1, failures: 0, totalMs: 1, lastAt: 1 },
+          b: { quality: 0.5, calls: 1, failures: 0, totalMs: 1, lastAt: 1 },
+        },
+        byKind: {
+          a: { en: { quality: 1, calls: 1, failures: 0 } },
+          b: { en: { quality: 0.5, calls: 1, failures: 0 } },
+        },
+      }),
+    )
+
+    const calls: string[] = []
+    const ctx = await setupWithFs([failing('a', calls), stub('b', [source('b', 1)], calls)], root)
+    const [result] = await ctx.tools.execute(
+      [{ id: 'c1', name: 'web_search', arguments: { queries: ['q'] } }],
+      { signal },
+    )
+
+    const text = result!.content
+    assert.deepEqual(calls, ['a', 'b'])
+    assert.match(text, /b-1/)
+    assert.match(text, /以下后端未返回结果/)
+    assert.match(text, /a：q 检索失败（a down）/)
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+  }
 })
 
 test('配置 backends 时只检索指定后端', async () => {

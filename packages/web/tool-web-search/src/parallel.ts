@@ -58,28 +58,60 @@ export async function searchWithPriority(
     await collect(pairs, options.limit, signal, successes, failures, outcomes)
   } else {
     // 每个检索词单独排序：中文词与英文词的最优后端可能不同。
-    const plans = nonEmpty.map((query, queryIndex) => ({
-      queryIndex,
-      query,
-      kind: kinds[queryIndex]!,
-      ordered: options.ranker!.order(backends, kinds[queryIndex]!),
-    }))
-    const tried = plans.map(() => 0)
-    const attempt = async (indexes: readonly number[]): Promise<number[]> => {
-      const pairs = indexes.map((index) => {
+    const plans = nonEmpty.map((query, queryIndex) => {
+      const kind = kinds[queryIndex]!
+      return {
+        queryIndex,
+        query,
+        kind,
+        ordered: options.ranker!.order(backends, kind),
+        unsampled: options.ranker!.unsampled(backends, kind),
+        asked: new Set<string>(),
+      }
+    })
+
+    const run = async (indexes: readonly number[], pick: (index: number) => readonly SearchBackend[]): Promise<readonly number[]> => {
+      const pairs = indexes.flatMap((index) => {
         const plan = plans[index]!
-        const backend = plan.ordered[tried[index]!]!
-        tried[index] = tried[index]! + 1
-        return { queryIndex: index, query: plan.query, kind: plan.kind, backend }
+        return pick(index).map((backend) => {
+          plan.asked.add(backend.id)
+          return { queryIndex: plan.queryIndex, query: plan.query, kind: plan.kind, backend }
+        })
       })
       const collected = await collect(pairs, options.limit, signal, successes, failures, outcomes)
       return indexes.filter((index) => !collected.touched.has(index))
     }
 
-    // 第一轮；失败的检索词按各自的后端顺序依次补问，直到有人给出结果。
-    let pending = await attempt(plans.map((plan) => plan.queryIndex))
-    for (let round = 1; round < backends.length && pending.length > 0; round += 1) {
-      pending = await attempt(pending)
+    // 暖机：还有后端没被这个语言采样过时，一次问齐。同一个新后端在多种检索词
+    // 之间只问一次，之后各语言都按经验选，不再发散。
+    const seen = new Set<string>()
+    const warmups = plans.map((plan) => {
+      const batch: SearchBackend[] = []
+      for (const backend of plan.unsampled) {
+        const key = `${plan.kind}:${backend.id}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        batch.push(backend)
+      }
+      return batch
+    })
+    const warmIndexes = warmups.flatMap((batch, index) => (batch.length > 0 ? [index] : []))
+    await run(warmIndexes, (index) => warmups[index]!)
+
+    // 没拿到结果的检索词（含暖机没覆盖到的），按排序依次换下一个未问过的后端。
+    let unmet: readonly number[] = plans
+      .map((plan) => plan.queryIndex)
+      .filter((index) => !successes.some((success) => success.queryIndex === index))
+    for (let round = 0; round < backends.length && unmet.length > 0; round += 1) {
+      const next = unmet.filter((index) =>
+        plans[index]!.ordered.some((candidate) => !plans[index]!.asked.has(candidate.id)),
+      )
+      if (next.length === 0) break
+      unmet = await run(next, (index) => {
+        const plan = plans[index]!
+        const backend = plan.ordered.find((candidate) => !plan.asked.has(candidate.id))
+        return backend === undefined ? [] : [backend]
+      })
     }
   }
 

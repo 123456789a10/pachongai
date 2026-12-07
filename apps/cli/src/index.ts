@@ -824,11 +824,9 @@ export async function main(argv: readonly string[]): Promise<void> {
             if (picked === undefined) continue
             const index = picked + 1
             console.log(box(bold(`第 ${index} 轮`), [formatTurnRecord(turns[picked]!, index)], replyWidth()))
-            console.log('')
             continue
           }
           console.log(box(bold('历史对话'), [formatHistoryList(turns)], replyWidth()))
-          console.log('')
           continue
         }
         const index = Number(argument)
@@ -838,7 +836,6 @@ export async function main(argv: readonly string[]): Promise<void> {
           continue
         }
         console.log(box(bold(`第 ${index} 轮`), [formatTurnRecord(turn, index)], replyWidth()))
-        console.log('')
         continue
       }
 

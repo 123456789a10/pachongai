@@ -168,6 +168,42 @@ test('所有后端都失败时工具报错', async () => {
   assert.match(result!.content, /所有搜索后端都失败/)
 })
 
+test('暖机结束后空结果仍会换下一个后端', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'coridis-search-empty-'))
+  try {
+    await mkdir(join(root, '.dsh/memory'), { recursive: true })
+    // 两个后端都已有该语言样本，且 a 的历史表现更好，本次先问 a
+    await writeFile(
+      join(root, '.dsh/memory/search-backends.json'),
+      JSON.stringify({
+        version: 1,
+        updatedAt: 1,
+        backends: {
+          a: { quality: 1, calls: 1, failures: 0, totalMs: 1, lastAt: 1 },
+          b: { quality: 0.5, calls: 1, failures: 0, totalMs: 1, lastAt: 1 },
+        },
+        byKind: {
+          a: { zh: { quality: 1, calls: 1, failures: 0 } },
+          b: { zh: { quality: 0.5, calls: 1, failures: 0 } },
+        },
+      }),
+    )
+
+    const calls: string[] = []
+    const ctx = await setupWithFs([stub('a', [], calls), stub('b', rich('b'), calls)], root)
+    const [result] = await ctx.tools.execute(
+      [{ id: 'c1', name: 'web_search', arguments: { queries: ['测试'] } }],
+      { signal },
+    )
+
+    // 不在暖机期，仍然要因为 a 返回空结果而换到 b
+    assert.deepEqual(calls, ['a', 'b'])
+    assert.match(result!.content, /b-1/)
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+  }
+})
+
 test('首个后端返回空结果时继续问下一个，空结果不计为失败', async () => {
   const calls: string[] = []
   const ctx = await setup([stub('a', [], calls), stub('b', rich('b'), calls)])

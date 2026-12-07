@@ -99,9 +99,13 @@ export async function searchWithPriority(
     await run(warmIndexes, (index) => warmups[index]!)
 
     // 没拿到结果的检索词（含暖机没覆盖到的），按排序依次换下一个未问过的后端。
+    // 「拿到结果」以非空来源为准：空结果不算命中，要继续换。
+    const answered = new Set(
+      successes.filter((success) => success.sources.length > 0).map((success) => success.queryIndex),
+    )
     let unmet: readonly number[] = plans
       .map((plan) => plan.queryIndex)
-      .filter((index) => !successes.some((success) => success.queryIndex === index))
+      .filter((index) => !answered.has(index))
     for (let round = 0; round < backends.length && unmet.length > 0; round += 1) {
       const next = unmet.filter((index) =>
         plans[index]!.ordered.some((candidate) => !plans[index]!.asked.has(candidate.id)),

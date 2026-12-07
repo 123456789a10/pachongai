@@ -148,6 +148,11 @@ export default class WebRuntime extends Service {
     return [...this.fetches.values()]
   }
 
+  /** 配置指定的默认抓取后端 id；未配置时为 undefined，由 `fetch` 在调用时选择。 */
+  defaultFetchProvider(): string | undefined {
+    return this.config.fetchProvider
+  }
+
   async search(request: WebSearchRequest, signal: AbortSignal): Promise<WebSearchResult> {
     const candidates = this.searchCandidates(request.provider ?? this.config.searchProvider)
     const errors: unknown[] = []

@@ -52,6 +52,23 @@ export function contentChars(text: string): number {
   return text.replace(/\s+/gu, '').length
 }
 
+/**
+ * 页面本身就是拦截墙的特征：验证中心、安全检测、登录墙、云防护提示页。
+ * 渲染后端不做反爬对抗，这类页面原样交回，必须在这里判为失败，
+ * 否则模型会把「请完成验证」当成正文引用。
+ */
+const BLOCKED = /人机验证|验证中心|安全检测|访问异常|异常访问|请求存在异常|存在异常|captcha|verify you are (?:a )?human|access denied|请先登录|登录后查看|扫码登录|二维码已失效/i
+
+/** 拦截页判定：只看正文开头，正文正常的长页面里偶尔出现「请登录」不算。 */
+export function isBlockedPage(text: string): boolean {
+  return BLOCKED.test(text.slice(0, 400))
+}
+
+/** 抓到 200 但正文为空：SPA 还没挂载或页面自行跳走，等同于没抓到。 */
+export function isEmptyPage(text: string): boolean {
+  return contentChars(text) === 0
+}
+
 interface FetchArgs {
   url: string
   provider?: string
@@ -82,30 +99,45 @@ export function apply(ctx: Context, config: Config): void {
     url: string,
     requested: string | undefined,
     signal: AbortSignal,
-  ): Promise<{ result: Awaited<ReturnType<typeof ctx.web.fetch>>; text: string; upgrade?: string }> => {
+  ): Promise<{ result: Awaited<ReturnType<typeof ctx.web.fetch>>; text: string; upgrade?: string; switch?: string }> => {
     // 显式指定后端的调用尊重调用方，不做升级
     if (requested) {
       const result = await ctx.web.fetch({ url, provider: requested }, signal)
       return { result, text: await toText(result) }
     }
 
-    const result = await ctx.web.fetch({ url }, signal)
+    // 首选后端整体失败（例如 DeepSeek Fetch API 对某些站点直接 404）时，
+    // 换下一个可用后端再试一次，而不是把整次调用判死
+    let result: Awaited<ReturnType<typeof ctx.web.fetch>>
+    let fallback: string | undefined
+    try {
+      result = await ctx.web.fetch({ url }, signal)
+    } catch (error) {
+      if (signal.aborted) throw error
+      const other = ctx.web
+        .fetchProviders()
+        .find((item) => item.id !== ctx.web.defaultFetchProvider() && item.available())
+      if (!other) throw error
+      result = await ctx.web.fetch({ url, provider: other.id }, signal)
+      fallback = other.id
+    }
+
     const text = await toText(result)
-    if (thinTextChars <= 0 || contentChars(text) >= thinTextChars) return { result, text }
+    if (thinTextChars <= 0 || contentChars(text) >= thinTextChars) return { result, text, switch: fallback }
 
     const renderer = ctx.web.fetchProviders().find((item) => item.id === 'chrome' && item.available())
-    if (!renderer) return { result, text }
+    if (!renderer || renderer.id === fallback) return { result, text, switch: fallback }
 
     try {
       const rendered = await ctx.web.fetch({ url, provider: renderer.id }, signal)
       const renderedText = await toText(rendered)
       // 渲染也拿不到更完整的内容时保留原始结果，不假装升级成功
-      if (contentChars(renderedText) <= contentChars(text)) return { result, text }
-      return { result: rendered, text: renderedText, upgrade: renderer.id }
+      if (contentChars(renderedText) <= contentChars(text)) return { result, text, switch: fallback }
+      return { result: rendered, text: renderedText, upgrade: renderer.id, switch: fallback }
     } catch (error) {
-      // 取消要如实抛出；其余失败退回静态结果，至少不是空手而归
+      // 取消要如实抛出；其余失败退回已有结果，至少不是空手而归
       if (signal.aborted) throw error
-      return { result, text }
+      return { result, text, switch: fallback }
     }
   }
 
@@ -115,7 +147,7 @@ export function apply(ctx: Context, config: Config): void {
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '读取一个网页的正文。搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。默认由 DeepSeek Fetch API 抓取并返回 Markdown；静态抓取只拿到页面骨架时会自动改用本机 Chrome 渲染重抓。HTML 会先清洗成标题与正文。命中 robots.txt 禁止时不会发起请求。',
+            '读取一个网页的正文。搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。默认由 DeepSeek Fetch API 抓取并返回 Markdown；默认后端抓取失败、或静态抓取只拿到页面骨架时会自动改用本机 Chrome 渲染重抓。HTML 会先清洗成标题与正文。命中 robots.txt 禁止时不会发起请求；返回验证页或登录墙时报失败，不会绕过。',
           parameters: {
             type: 'object',
             properties: {
@@ -146,10 +178,27 @@ export function apply(ctx: Context, config: Config): void {
               }
             }
 
-            const { result, text: body, upgrade } = await fetchPage(url, args.provider, signal)
+            const { result, text: body, upgrade, switch: switched } = await fetchPage(url, args.provider, signal)
+            const notes = [
+              switched ? `默认后端抓取失败，已改用 ${switched} 重抓\n` : '',
+              upgrade ? `静态抓取内容过少，已改用 ${upgrade} 重抓\n` : '',
+            ].join('')
+            if (isBlockedPage(body)) {
+              return (
+                `${notes}抓取被站点拦截：返回的是验证 / 登录页面，而不是正文，本工具不会绕过。\n${url}\n` +
+                `页面提示：${body.replace(/\s+/gu, ' ').trim().slice(0, 120)}\n` +
+                '可改用 web_search 找同主题的其他来源，或改抓同一站点的公开列表页。'
+              )
+            }
+            if (isEmptyPage(body)) {
+              return (
+                `${notes}HTTP ${result.status} ${result.contentType ?? ''}，但正文为空。\n${url}\n` +
+                '页面依赖脚本渲染而抓取时仍为空白，或该地址本身没有内容。' +
+                '可先用 web_search 确认页面是否可访问，再换 provider=chrome 重试。'
+              )
+            }
             const text = body.length > limit ? `${body.slice(0, limit)}\n[已截断]` : body
-            const note = upgrade ? `静态抓取内容过少，已改用 ${upgrade} 重抓\n` : ''
-            return `${note}HTTP ${result.status} ${result.contentType ?? ''}\n\n${text}`
+            return `${notes}HTTP ${result.status} ${result.contentType ?? ''}\n\n${text}`
           },
         }),
       ),

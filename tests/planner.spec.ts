@@ -37,6 +37,20 @@ test('字段抽取不会把数字上限当成字段', () => {
   assert.ok(draft.missing.includes('output-format'))
 })
 
+test('「按 A 分档的汇总表」是产出形式，字段取读取清单', () => {
+  const draft = parseRequirement(
+    '近三年广州市在售新能源车型：从车系列表页翻到第 3 页，逐个读取详情页的价格区间、车型名称、上市时间与经销商数量，' +
+      '遇到 robots 不允许的站点改抓同站分类页，按车型去重后导出 CSV，并附一份按价格区间分档的汇总表。',
+  )
+  assert.deepEqual(draft.fields, ['价格区间', '车型名称', '上市时间', '经销商数量'])
+  assert.ok(!draft.fields.some((field) => field.includes('分档')))
+})
+
+test('「按 A 汇总」的单字段写法仍然生效', () => {
+  const draft = parseRequirement('抓 https://www.chinanews.com.cn/ 的新闻标题，按栏目汇总成表格')
+  assert.deepEqual(draft.fields, ['栏目'])
+})
+
 test('需求里写了网址就作为候选域名', () => {
   const draft = parseRequirement('抓 https://www.chinanews.com.cn/scroll-news/news1.html 的标题，输出json')
   assert.deepEqual(draft.candidateHosts, ['www.chinanews.com.cn'])

@@ -91,7 +91,7 @@ export function parseRequirement(text: string): TaskDraft {
       .replace(/\s{2,}/g, ' ')
       .trim() ?? '') || '(未识别出目标)'
 
-  // ---- 字段：优先「按 A 和 B 整理」，其次「提取 A、B」，再次「字段：...」----
+  // ---- 字段：优先「读取 / 提取 A、B」，其次「按 A 和 B 整理」，再次「字段：...」----
   const fields: string[] = []
   const pushFields = (raw: string): void => {
     for (const piece of raw.split(/[、,，/]|和|与|及/)) {
@@ -99,10 +99,13 @@ export function parseRequirement(text: string): TaskDraft {
       if (value && value.length <= 12 && !fields.includes(value)) fields.push(value)
     }
   }
+  const readPattern = source.match(/(?:读取|提取|包含字段|需要字段)[:：]?(?:[^。；，,\n]{0,10}?的)?([^。；，,\n]{2,60})/)
+  // 「按价格区间分档的汇总表」里的「按 A 汇总」是产出形式，A 后面常挂「分档 / 分组 / 的」，
+  // 去掉这些修饰词才剩下字段名
   const byPattern = source.match(/按([^。；，,\n]{2,40}?)(?:整理|汇总|输出|对齐)/)
-  const extractPattern = source.match(/(?:提取|包含字段|需要字段)[:：]?([^。；，,\n]{2,60})/)
+  const grouped = byPattern?.[1]?.replace(/(分档|分组|分类|排序|去重)+的?$/, '').replace(/的$/, '')
   const fieldPattern = source.match(/字段[:：]([^。；，,\n]{2,60})/)
-  const chosen = byPattern?.[1] ?? extractPattern?.[1] ?? fieldPattern?.[1]
+  const chosen = readPattern?.[1] ?? grouped ?? fieldPattern?.[1]
   if (chosen) pushFields(chosen)
   if (fields.length === 0) missing.push('fields')
 

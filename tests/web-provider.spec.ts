@@ -57,3 +57,17 @@ test('全局未配置且有多个可用时报歧义', async () => {
     /多个可用的 fetch provider|WEB_PROVIDER_AMBIGUOUS/,
   )
 })
+
+test('暴露配置的默认抓取后端，供工具层编排备用后端', async () => {
+  const ctx = await setup('a')
+  assert.equal(ctx.web.defaultFetchProvider(), 'a')
+  assert.deepEqual(
+    ctx.web.fetchProviders().map((provider) => provider.id),
+    ['a', 'b'],
+  )
+})
+
+test('未配置默认抓取后端时返回 undefined', async () => {
+  const ctx = await setup(undefined)
+  assert.equal(ctx.web.defaultFetchProvider(), undefined)
+})

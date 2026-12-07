@@ -601,9 +601,6 @@ export async function main(argv: readonly string[]): Promise<void> {
     })
     // 提示里当前高亮的行；列表出现时默认落在第一项，Enter 直接采用
     let hintIndex = 0
-    // 方向键已被提示列表消费，keypress 监听不必再画一遍
-    let hintPainted = false
-
     // 提示行画在输入行与下边框之间，清单和输入框是同一块，视觉上没有额外的空档。
     // \n 贴边时会滚屏，因此只用相对位移回位，不保存绝对坐标。
     const paintBottom = (): void => {
@@ -611,11 +608,18 @@ export async function main(argv: readonly string[]): Promise<void> {
       // 输入行由 readline 排版，按终端宽度折行；输入区的横线按版心宽度，两者各算各的
       const columns = Math.max(1, process.stdout.columns || replyWidth())
       const totalRows = Math.max(1, Math.ceil((visibleWidth(promptMark()) + displayWidth(rl.line)) / columns))
-      // 从光标所在输入行移到末行下方；至少下一行，避免把底边画在输入行上
-      const down = Math.max(1, totalRows - rows)
       const hints = matchCommands(rl.line)
       const lines = hints.length > 0 ? formatCommandHints(hints, replyWidth(), hintIndex) : []
       const block = lines.length + 1
+
+      // 跨行后 readline 靠终端自然折行逐字写入，上一次单行时画的底边
+      // 会残留在文字后面。从光标处清到屏幕末尾即可，不动光标、也不再画底边。
+      if (totalRows > 1) {
+        process.stdout.write('\u001b[J')
+        return
+      }
+      // 从光标所在输入行移到末行下方；至少下一行，避免把底边画在输入行上
+      const down = Math.max(1, totalRows - rows)
 
       // 下方只预留了一行给底边，提示要几行就先挤出几行：
       // 贴底时这一步会滚屏，内容与光标一起上移，回退后位置不变。
@@ -662,19 +666,11 @@ export async function main(argv: readonly string[]): Promise<void> {
       )
     }
 
+    // 底边由 _ttyWrite 的包装在 readline 写完之后补画：keypress 早于它写入字符，
+    // 那里重画会按旧内容定位，跨行的那个字随后直接写到旧底边上。
     const onKey = (_text: string, key: { name?: string; shift?: boolean }): void => {
       if (answered) return
-      if (key.shift && key.name === 'tab') {
-        expandLatestTrace()
-        return
-      }
-      if (key.name === 'return' || key.name === 'enter') return
-      // 提示列表已消费的上下键由它自己重绘，这里跳过以免画两遍
-      if (hintPainted && (key.name === 'up' || key.name === 'down')) {
-        hintPainted = false
-        return
-      }
-      paintBottom()
+      if (key.shift && key.name === 'tab') expandLatestTrace()
     }
 
     // 提示列表的选择：上下键在命中项之间移动，Enter 采用选中命令。
@@ -705,7 +701,6 @@ export async function main(argv: readonly string[]): Promise<void> {
           const step = name === 'down' ? 1 : -1
           hintIndex = (hintIndex + step + hints.length) % hints.length
           paintBottom()
-          hintPainted = true
           return
         }
         if (hints.length > 0 && (name === 'return' || name === 'enter')) {
@@ -722,6 +717,7 @@ export async function main(argv: readonly string[]): Promise<void> {
         // 其余按键都会改动输入，命中列表随之变化，高亮回到第一项
         hintIndex = 0
         forward.call(rl, str, key)
+        paintBottom()
       }
 
       return () => {

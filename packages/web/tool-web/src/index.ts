@@ -115,7 +115,7 @@ export function apply(ctx: Context, config: Config): void {
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '抓取一个网页并返回正文。默认由 DeepSeek Fetch API 抓取并返回 Markdown；静态抓取只拿到页面骨架时会自动改用本机 Chrome 渲染重抓。HTML 会先清洗成标题与正文。命中 robots.txt 禁止时不会发起请求。',
+            '读取一个网页的正文。搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。默认由 DeepSeek Fetch API 抓取并返回 Markdown；静态抓取只拿到页面骨架时会自动改用本机 Chrome 渲染重抓。HTML 会先清洗成标题与正文。命中 robots.txt 禁止时不会发起请求。',
           parameters: {
             type: 'object',
             properties: {

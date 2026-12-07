@@ -52,6 +52,10 @@ test('多查询去重合并后按上限截断，并给出引用要求', async ()
   assert.doesNotMatch(text, /x\.test\/3/)
   assert.match(text, /仅显示前 2 条/)
   assert.match(text, /Markdown 链接/)
+  // 摘要只是索引：必须交代何时改用 web_fetch 读正文
+  assert.match(text, /web_fetch/)
+  assert.match(text, /必须先用 web_fetch 读取正文/)
+  assert.match(text, /robots 拒绝/)
 })
 
 test('provider 自己截断时也输出截断说明', async () => {

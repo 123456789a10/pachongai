@@ -3,9 +3,15 @@
 #
 # 用 tsx 直接跑 TypeScript 源码，改完代码无需重新构建；
 # 不切换工作目录，附件里的相对路径按用户当前所在目录解析。
+#
+# tsx 默认按当前目录找 tsconfig.json，在仓库外启动时找不到根 tsconfig，
+# `@coridis/*` 就会退回各包的 `lib/` 旧构建。这里显式指定根 tsconfig，
+# 保证无论在哪个目录启动都读源码。
 set -e
 
 SELF=$(readlink -f "$0")
 ROOT=$(cd "$(dirname "$SELF")/.." && pwd)
 
-exec "$ROOT/node_modules/.bin/tsx" "$ROOT/apps/cli/src/bin.ts" "$@"
+exec "$ROOT/node_modules/.bin/tsx" \
+  --tsconfig "$ROOT/tsconfig.json" \
+  "$ROOT/apps/cli/src/bin.ts" "$@"

@@ -28,9 +28,10 @@ dsh --help                # 用法
 ```
 
 没有全局安装时用 `pnpm dsh ...`；`scripts/dsh` 是启动器，用 tsx 直接跑源码。根
-`tsconfig.json` 的 `paths` 把 `@coridis/*` 指到各包的 `src/index.ts`，因此启动器与
-`tests/` 读的都是源码——改完 `src` 无需先 `pnpm build`。`lib/` 只在发布与消费方按包名
-导入时使用，是 gitignore 的构建产物；忘记重建时不会再静默跑到旧代码。
+`tsconfig.json` 的 `paths` 把 `@coridis/*` 指到各包的 `src/index.ts`，启动器用
+`--tsconfig` 显式指向这份配置，因此在任意目录启动、以及运行 `tests/`，读的都是源码
+——改完 `src` 无需先 `pnpm build`。`lib/` 只在发布与消费方按包名导入时使用，是
+gitignore 的构建产物；`scripts/dsh` 不会再退回到它。
 
 凭据只从环境变量读取。`.env` 会被自动加载（当前目录 → 仓库根，已存在的环境变量优先）：
 

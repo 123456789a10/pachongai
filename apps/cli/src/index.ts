@@ -456,6 +456,9 @@ export async function main(argv: readonly string[]): Promise<void> {
         traceOpen = false
       }
       if (stream?.close()) return
+      // 正文已经逐字画过一张卡（随后又调了工具，所以卡已收口），失败退场时
+      // 同一段文字不能再整块画一遍；只有本轮完全没有流式正文时才补画
+      if (stream?.lastPainted && stream.lastPainted === answer.trim()) return
       // 没有流式正文可画（例如本轮只有工具调用），回退到整块渲染
       showReply(answer, trace)
     }

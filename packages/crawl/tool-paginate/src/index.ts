@@ -277,7 +277,19 @@ export function apply(ctx: Context, config: Config): void {
               break
             }
             if (result.total === 0) {
-              stopped = `第 ${index + 1} 页没有命中条目，停止；请确认 item_selector 是否匹配渲染后的 DOM，可先用 web_fetch 的 provider=chrome 查看页面结构`
+              stopped =
+                `第 ${index + 1} 页没有命中条目，停止；item_selector 与渲染后的 DOM 不匹配。下面是该页的结构骨架，` +
+                '按里面的 class / id 重新挑选择器：\n' +
+                (await ctx.html.outline(page.text)).text
+              break
+            }
+            // 条目命中但每个字段都空：多半是字段选择器指向了不存在的节点，
+            // 与其让模型再猜几轮，不如把结构直接摆在眼前
+            if (Object.keys(fields).length > 0 && result.rows.every((row) => Object.values(row).every((value) => !String(value).trim()))) {
+              stopped =
+                `第 ${index + 1} 页命中 ${result.total} 个条目，但字段全部为空，停止；` +
+                'item_selector 选对了，字段规则与条目内部结构不匹配。下面是该页的结构骨架：\n' +
+                (await ctx.html.outline(page.text)).text
               break
             }
 

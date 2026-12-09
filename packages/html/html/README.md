@@ -6,5 +6,9 @@ HTML 解析能力接缝（`ctx.html`）。
 - **Provider**：`@coridis/html-cheerio`（静态解析）、未来的 `html-browser`（渲染后解析）。
 - **Consumer**：`@coridis/tool-html`（面向模型的 `html_extract`）。
 
-字段取值规则：`fields` 的值以 `@` 开头表示取条目自身的属性（如 `@href`），
-否则在条目内部按选择器取第一个匹配的文本。
+字段取值规则：`fields` 的值可写成 `a@href`（条目内节点的属性）、`.title`（条目内文本）、
+`@href`（条目自身属性）或 `@tagName`（条目标签名）。
+
+三个方法各有分工：`text()` 出正文，`query()` 按选择器出结构化行，`outline()`
+出紧凑的结构骨架（供模型挑选择器）。`outline()` 是新增契约，没有它的 provider 编译期
+就会报错，不会出现「工具以为能画骨架、后端其实没实现」的情况。

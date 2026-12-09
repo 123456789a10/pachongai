@@ -10,6 +10,7 @@
 import { load } from 'cheerio'
 import {
   HtmlParser,
+  type HtmlOutlineResult,
   type HtmlQueryRequest,
   type HtmlQueryResult,
   type HtmlTextResult,
@@ -20,8 +21,131 @@ function tidy(input: string): string {
   return input.replace(/\s+/g, ' ').trim()
 }
 
-/** 正文抽取时先剔除的节点：不承载可读内容，且可能夹带脚本。 */
+/** cheerio 解析出的节点里，骨架只关心这几种字段。 */
+interface Node {
+  type?: string
+  tagName?: string
+  attribs?: Record<string, string>
+  children?: Node[]
+}
+
+/** 骨架里要跳过的节点：与正文清洗一致，不承载可读内容。 */
 const NOISE = 'script,style,noscript,svg,iframe,canvas,template'
+const SKIP = new Set(['head', ...NOISE.split(',')])
+
+/** 同类兄弟的展开上限：超过就只列前两个，末尾标「× n」。 */
+const SIBLING_LIMIT = 3
+
+/** 骨架最多输出多少行，防止超大页面撑爆上下文。 */
+const OUTLINE_LINES = 300
+
+function signature(node: Node): string {
+  const attribs = node.attribs ?? {}
+  // 带数字的 id 多半是逐条递增的（`post-173573`），不能当选择器用，索性不显示
+  const id = attribs.id && !/\d/.test(attribs.id) ? `#${attribs.id}` : ''
+  const classes = (attribs.class ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 3)
+  return (node.tagName ?? '') + id + classes.map((name) => `.${name}`).join('')
+}
+
+/**
+ * 判同只比标签与 class：列表条目常带递增的 id（`post-173573`、`post-173530`），
+ * 带上 id 就一条也折不起来，骨架会被 20 个条目撑爆。
+ */
+function groupKey(node: Node): string {
+  const tag = node.tagName ?? ''
+  const classes = (node.attribs?.class ?? '').trim().split(/\s+/).filter(Boolean).sort().join('.')
+  const id = (node.attribs?.id ?? '').replace(/\d+/g, '*')
+  return `${tag}.${classes}#${id}`
+}
+
+function isNamed(node: Node): boolean {
+  return Boolean(node.attribs?.id || node.attribs?.class?.trim())
+}
+
+/** 节点自身没有直接文本时，退回第一个后代节点的文本，免得标题位置只留个空标签。 */
+function preview(node: Node): string {
+  const own = tidy((node.children ?? []).filter((child) => child.type === 'text').map((child) => (child as { data?: string }).data ?? '').join(''))
+  if (own) return own.length > 40 ? `${own.slice(0, 40)}…` : own
+  const first = (node.children ?? []).find((child) => child.type === 'tag') as Node | undefined
+  const text = first ? tidy(collectText(first)) : ''
+  return text.length > 40 ? `${text.slice(0, 40)}…` : text
+}
+
+/** 只收真正的文本节点：页面里注释掉的 `<li>` 片段不是内容，混进骨架会误导模型。 */
+function collectText(node: Node): string {
+  if (node.type === 'text') return (node as { data?: string }).data ?? ''
+  if (node.type !== 'tag' || SKIP.has(node.tagName ?? '')) return ''
+  return (node.children ?? []).map(collectText).join(' ')
+}
+
+/**
+ * 收集骨架行：只记录带 class / id 的节点，无名容器不占层级直接穿透。
+ *
+ * 列表页的条目容器通常同名重复，同类兄弟超过 `SIBLING_LIMIT` 个时折叠成
+ * 「× n」，既让模型看出重复结构，又不会把 20 条条目各列一遍。
+ */
+function collect(node: Node, depth: number, out: string[]): void {
+  if (node.type !== 'tag' || SKIP.has(node.tagName ?? '')) return
+  const kids = (node.children ?? []).filter((child) => child.type === 'tag' && !SKIP.has(child.tagName ?? ''))
+  const seen = new Set<string>()
+
+  for (const child of kids) {
+    if (!isNamed(child)) {
+      collect(child, depth, out)
+      continue
+    }
+    const key = groupKey(child)
+    const same = kids.filter((item) => isNamed(item) && groupKey(item) === key).length
+    if (same > SIBLING_LIMIT) {
+      if (seen.has(key)) continue
+      seen.add(key)
+    }
+    const text = preview(child)
+    const label = text ? `${signature(child)}  "${text}"` : signature(child)
+    const tail = same > SIBLING_LIMIT ? `  × ${same}` : ''
+    out.push(`${'  '.repeat(depth)}${label}${tail}`)
+    collect(child, depth + 1, out)
+  }
+}
+
+function outlineHtml(html: string): { title: string; text: string } {
+  const $ = load(html)
+  const title = tidy($('title').first().text())
+  const root = ($('body').get(0) ?? $.root().get(0)) as Node | undefined
+  const lines: string[] = []
+  if (root) collect(root, 0, lines)
+  return { title, text: lines.slice(0, OUTLINE_LINES).join('\n') }
+}
+
+interface Rule {
+  /** 条目内选择器；`''` 表示取条目自身。 */
+  selector: string
+  /** 要取的属性；`undefined` 表示取文本。 */
+  attribute?: string
+}
+
+/**
+ * 把字段取值规则拆成「选择器 + 属性」。
+ *
+ * 支持四种写法：`@href`（条目自身属性）、`@tagName`（条目标签名）、
+ * `a@href`（条目内 a 的属性）、`.title`（条目内文本）。
+ * 模型常猜成 `attr:href`，这里一并接受，省得它为语法反复试探。
+ */
+export function parseRule(raw: string): Rule {
+  const rule = raw.trim()
+  if (!rule || rule === '.' || rule === ':scope') return { selector: '' }
+
+  const alias = /^(?:attr|attribute):(.+)$/i.exec(rule)
+  if (alias?.[1]) return { selector: '', attribute: alias[1].trim() }
+
+  const at = rule.lastIndexOf('@')
+  if (at === 0) {
+    const attribute = rule.slice(1).trim()
+    return attribute === 'tagName' ? { selector: '', attribute: '@tagName' } : { selector: '', attribute }
+  }
+  if (at > 0) return { selector: rule.slice(0, at).trim(), attribute: rule.slice(at + 1).trim() }
+  return { selector: rule }
+}
 
 /** 静态 HTML 解析提供者。 */
 export class CheerioParser extends HtmlParser {
@@ -42,21 +166,21 @@ export class CheerioParser extends HtmlParser {
         return row
       }
       for (const field of names) {
-        const rule = fields[field] ?? ''
-        const at = rule.lastIndexOf('@')
-        if (at === 0) {
-          // @href：取条目自身的属性
-          row[field] = tidy($(element).attr(rule.slice(1)) ?? '')
-        } else if (at > 0) {
-          // a@href：在条目内找到 a，取它的属性
-          const selector = rule.slice(0, at)
-          const attribute = rule.slice(at + 1)
-          const holder = selector === ':scope' ? $(element) : $(element).find(selector).first()
-          row[field] = tidy(holder.attr(attribute) ?? '')
-        } else if (rule === '.' || rule === ':scope') {
-          row[field] = tidy($(element).text())
-        } else {
-          row[field] = tidy($(element).find(rule).first().text())
+        const { selector, attribute } = parseRule(fields[field] ?? '')
+        if (attribute === '@tagName') {
+          row[field] = String((element as { tagName?: string }).tagName ?? '').toLowerCase()
+          continue
+        }
+        try {
+          const holder = !selector ? $(element) : $(element).find(selector).first()
+          row[field] = tidy(attribute ? holder.attr(attribute) ?? '' : holder.text())
+        } catch (error) {
+          throw new Error(
+            `字段「${field}」的选择器无法解析：${selector}\n` +
+              `原因：${(error as Error).message}\n` +
+              '支持的规则写法：`@href`（条目自身属性）、`@tagName`、`a@href`（条目内节点属性）、`.entry-title a`（条目内文本）。' +
+              '先把 item_selector 指向条目容器，再用条目内的相对选择器取字段。',
+          )
         }
       }
       return row
@@ -71,6 +195,10 @@ export class CheerioParser extends HtmlParser {
     $(NOISE).remove()
     const body = $('body').length > 0 ? $('body').text() : $.root().text()
     return { title, text: tidy(body) }
+  }
+
+  override async outline(html: string): Promise<HtmlOutlineResult> {
+    return outlineHtml(html)
   }
 }
 

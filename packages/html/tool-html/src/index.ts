@@ -69,7 +69,7 @@ export function apply(ctx: Context, config: Config): void {
             fields: {
               type: 'object',
               description:
-                '字段名到取值规则的映射。规则以 @ 开头取条目属性（如 @href），否则在条目内取匹配文本',
+                '字段名到取值规则的映射。四种写法：`a@href` 取条目内节点的属性，`.title` 取条目内文本，`@href` 取条目自身属性，`@tagName` 取条目标签名',
               additionalProperties: { type: 'string' },
             },
             limit: { type: 'number', description: '最多返回多少行，受工具上限约束' },

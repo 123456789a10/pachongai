@@ -80,6 +80,39 @@ test('按页码翻完三页并附来源字段', async () => {
   }
 })
 
+test('选择器没命中时回执带上结构骨架，省掉模型盲试的几轮', async () => {
+  const { server, base } = await startServer()
+  try {
+    const ctx = await setup()
+    const [result] = await crawl(ctx, {
+      url: `${base}/list?page={page}`,
+      item_selector: '.no-such-item',
+      fields: FIELDS,
+    })
+    assert.match(result.content, /没有命中条目/)
+    assert.match(result.content, /ul\.list/, result.content)
+    assert.match(result.content, /li/, result.content)
+  } finally {
+    server.close()
+  }
+})
+
+test('字段规则全空时也附结构骨架，并说明条目已命中', async () => {
+  const { server, base } = await startServer()
+  try {
+    const ctx = await setup()
+    const [result] = await crawl(ctx, {
+      url: `${base}/list?page={page}`,
+      item_selector: '.list li',
+      fields: { 标题: '.missing', 日期: '.also-missing' },
+    })
+    assert.match(result.content, /字段全部为空/)
+    assert.match(result.content, /ul\.list/, result.content)
+  } finally {
+    server.close()
+  }
+})
+
 test('默认 tsv 输出带表头与汇总', async () => {
   const { server, base } = await startServer()
   try {

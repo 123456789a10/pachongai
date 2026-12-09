@@ -45,8 +45,82 @@ test('limit 截断时标记 truncated', async () => {
   assert.equal(result.truncated, true)
 })
 
-test('正文抽取剔除脚本与样式', async () => {
+test('常见的字段规则写法都能解析', async () => {
   const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+  const page = '<div class="post"><h2 class="entry-title"><a href="/a">标题</a></h2></div>'
+  const target = { itemSelector: '.post' }
+
+  const cases: Record<string, string>[] = [
+    { title: '.entry-title a' },
+    { link: '.entry-title a@href' },
+    { cls: '@class' },
+    { tag: '@tagName' },
+  ]
+  for (const fields of cases) {
+    const result = await ctx.html.query({ html: page, ...target, fields })
+    const key = Object.keys(fields)[0]!
+    const expected: Record<string, string> = {
+      title: '标题',
+      link: '/a',
+      cls: 'post',
+      tag: 'div',
+    }
+    assert.equal(result.rows[0]?.[key], expected[key], JSON.stringify(fields))
+  }
+
+  // `attr:href` 是 `@href` 的别名，取条目自身属性；条目 div 没有 href，返回空串而不是报错
+  const alias = await ctx.html.query({ html: page, ...target, fields: { link: 'attr:href' } })
+  assert.equal(alias.rows[0]?.['link'], '')
+})
+
+test('无法解析的选择器报可操作的错误，而不是底层伪类异常', async () => {
+  const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+  await assert.rejects(
+    () =>
+      ctx.html.query({
+        html: '<div class="post"></div>',
+        itemSelector: '.post',
+        fields: { bad: 'div|span' },
+      }),
+    /字段「bad」的选择器无法解析[\s\S]*支持的规则写法/,
+  )
+})
+
+test('结构骨架折叠重复条目并忽略无名容器', async () => {
+  const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+  const items = Array.from(
+    { length: 12 },
+    (_, i) => `<div id="post-${100 + i}" class="post clearfix"><h3 class="entry-title"><a href="/a${i}">标题${i}</a></h3></div>`,
+  ).join('')
+  const page = `<html><body><div><section class="list">${items}</section></div></body></html>`
+
+  const { text } = await ctx.html.outline(page)
+  const lines = text.split('\n')
+
+  // 无名 div / section 不占层级，缩进从 section 这一层开始
+  assert.ok(lines.some((line) => line.trim().startsWith('section.list')), text)
+  // 12 个同类条目折叠成一行，并标出总数
+  assert.equal(lines.filter((line) => line.includes('div.post')).length, 1, text)
+  assert.match(text, /div\.post\.clearfix[\s\S]*× 12/)
+  // 递增 id 不显示成选择器
+  assert.ok(!text.includes('#post-100'), text)
+  // 条目内部字段照常展开，模型据此取字段
+  assert.ok(text.includes('h3.entry-title'))
+})
+
+test('结构骨架不把注释里的片段当文本', async () => {
+  const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+  const page = '<body><div class="box"><!-- <li> <a href="/x">旧版</a> --></div></body>'
+  const { text } = await ctx.html.outline(page)
+  assert.ok(!text.includes('<li>'), text)
+  assert.ok(!text.includes('旧版'), text)
+})
+
+test('正文抽取剔除脚本与样式', async () => {  const ctx = new Context()
   await ctx.plugin(CheerioParser)
 
   const page = await ctx.html.text(PAGE)

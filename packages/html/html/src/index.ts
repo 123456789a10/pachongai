@@ -42,6 +42,12 @@ export interface HtmlTextResult {
   readonly text: string
 }
 
+export interface HtmlOutlineResult {
+  readonly title: string
+  /** 带 class / id 的节点骨架：按 DOM 顺序缩进，重复兄弟组只列一次并标注数量。 */
+  readonly text: string
+}
+
 /** HTML 解析提供者契约。实现必须丢弃脚本内容，不得执行页面中的任何代码。 */
 export abstract class HtmlParser extends Service {
   constructor(ctx: Context) {
@@ -53,4 +59,12 @@ export abstract class HtmlParser extends Service {
 
   /** 抽取标题与可读正文。 */
   abstract text(html: string): Promise<HtmlTextResult>
+
+  /**
+   * 抽取紧凑的结构骨架，供模型挑选 `itemSelector`。
+   *
+   * 清洗后的正文不含标签，模型只能盲猜选择器；整页 DOM 又太大读不完。
+   * 骨架只列带 class / id 的节点，并把同类兄弟折叠成「× n」。
+   */
+  abstract outline(html: string): Promise<HtmlOutlineResult>
 }

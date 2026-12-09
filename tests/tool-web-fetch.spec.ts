@@ -20,7 +20,7 @@ function stubProvider(result: { text: string; contentType?: string }): WebFetchP
 
 interface Setup {
   register: (provider: WebFetchProvider) => void
-  run: (url: string) => Promise<string>
+  run: (args: string | { url: string; format?: string; provider?: string }) => Promise<string>
 }
 
 /** 装配真实的 web 接缝、robots 与 cheerio 解析，只把抓取后端换成固定内容。 */
@@ -36,8 +36,9 @@ async function setup(options: { respectRobots?: boolean } = {}): Promise<Setup> 
     register: (provider) => {
       ctx.web.registerFetchProvider(provider)
     },
-    run: async (url) => {
-      const outcome = await ctx.tools.execute([{ id: 'c1', name: 'web_fetch', arguments: { url } }], {})
+    run: async (args) => {
+      const arguments_ = typeof args === 'string' ? { url: args } : args
+      const outcome = await ctx.tools.execute([{ id: 'c1', name: 'web_fetch', arguments: arguments_ }], {})
       return String(outcome[0]?.content ?? '')
     },
   }
@@ -98,4 +99,45 @@ test('robots 拒绝时说明命中的规则，并指出可走的合规路径', a
   assert.match(content, /命中规则 \/down\.php/)
   assert.match(content, /不会绕过/)
   assert.match(content, /分类页/)
+})
+
+test('format=outline 返回结构骨架，供模型挑选择器', async () => {
+  const { register, run } = await setup()
+  const items = Array.from({ length: 8 }, (_, i) => `<div class="post"><h3 class="entry-title"><a href="/a${i}">条目${i}</a></h3></div>`).join('')
+  register(stubProvider({ contentType: 'text/html', text: `<html><body><div class="list">${items}</div></body></html>` }))
+
+  const content = await run({ url: 'https://example.com/list', format: 'outline' })
+  assert.match(content, /结构骨架/)
+  assert.match(content, /div\.list/)
+  assert.match(content, /div\.post[\s\S]*× 8/)
+  // 折叠成一行，不把 8 条条目各列一遍
+  assert.equal(content.split('\n').filter((line) => line.includes('div.post')).length, 1, content)
+})
+
+test('outline 直接向渲染后端要 HTML，不做注定没用的正文抓取', async () => {
+  const { register, run } = await setup()
+  let plainCalls = 0
+  register({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => {
+      plainCalls += 1
+      return { url: request.url, status: 200, contentType: 'text/markdown', text: '已经是正文了' }
+    },
+  })
+  register({
+    id: 'chrome',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'text/html',
+      text: '<body><ul class="list"><li class="row">一条</li><li class="row">两条</li></ul></body>',
+    }),
+  })
+
+  const content = await run({ url: 'https://example.com/list', format: 'outline' })
+  assert.match(content, /ul\.list/)
+  assert.match(content, /li\.row/)
+  assert.equal(plainCalls, 0, '不该先向默认后端抓正文')
 })

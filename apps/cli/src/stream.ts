@@ -33,9 +33,15 @@ export class ReplyStream {
   private text = ''
   private painted = 0
   private open = false
+  private last = ''
 
   /** @param aside - 右上角附注，每张卡开卡时求值。 */
   constructor(private readonly aside: () => string) {}
+
+  /** 最近一张已收口的卡画了哪些正文；调用方据此避免重复渲染同一段回复。 */
+  get lastPainted(): string {
+    return this.last
+  }
 
   /** 追加一段增量；第一段增量画出卡片顶边。 */
   push(chunk: string): void {
@@ -52,6 +58,7 @@ export class ReplyStream {
   break(): boolean {
     if (!this.open) return false
     this.paint(this.text.replace(/\s+$/u, ''))
+    this.last = this.text.replace(/\s+$/u, '')
     console.log(boxBottom('', replyWidth()))
     this.open = false
     this.text = ''
@@ -64,6 +71,7 @@ export class ReplyStream {
     if (!this.open) return false
     // 模型常在结尾补一个换行；照抄会在卡片里多出一行空白
     this.paint(this.text.replace(/\s+$/u, ''))
+    this.last = this.text.replace(/\s+$/u, '')
     console.log(boxBottom('', replyWidth()))
     this.open = false
     return true

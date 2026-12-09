@@ -62,6 +62,23 @@ test('工具卡插入前收束当前卡，之后另起一张', () => {
   }
 })
 
+test('收口后记下画过的正文，供调用方去重', () => {
+  const log = console.log
+  console.log = () => {}
+  try {
+    const stream = new ReplyStream(() => '')
+    assert.equal(stream.lastPainted, '')
+    stream.push('先说一段\n')
+    stream.break()
+    assert.equal(stream.lastPainted, '先说一段')
+    stream.push('再说一段\n')
+    stream.close()
+    assert.equal(stream.lastPainted, '再说一段')
+  } finally {
+    console.log = log
+  }
+})
+
 test('收尾时丢掉正文末尾的换行，卡片里不多出空行', () => {
   const out: string[] = []
   const log = console.log

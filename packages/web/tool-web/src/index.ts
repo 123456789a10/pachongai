@@ -72,6 +72,8 @@ export function isEmptyPage(text: string): boolean {
 interface FetchArgs {
   url: string
   provider?: string
+  /** `outline` 返回结构骨架；默认 `text` 返回清洗后的正文。 */
+  format?: string
 }
 
 /** 注册 `web_fetch`。 */
@@ -141,13 +143,34 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
 
+  /**
+   * 取页面原始 HTML，供结构骨架使用。
+   *
+   * 默认后端（DeepSeek Fetch API）只回 Markdown，标签已丢掉，画不出骨架；
+   * 因此优先找渲染后端，只有它不可用时才退回默认后端碰运气。
+   */
+  const fetchHtml = async (
+    url: string,
+    requested: string | undefined,
+    signal: AbortSignal,
+  ): Promise<Awaited<ReturnType<typeof ctx.web.fetch>>> => {
+    const renderer = requested
+      ? undefined
+      : ctx.web.fetchProviders().find((item) => item.id === 'chrome' && item.available())
+    const result = await ctx.web.fetch({ url, provider: requested ?? renderer?.id }, signal)
+    if (!isHtml(result.contentType, result.text)) {
+      throw new Error(`结构骨架需要 HTML，但后端只返回了 ${result.contentType ?? '未知类型'}。可改用 provider=chrome 再试。`)
+    }
+    return result
+  }
+
   ctx.effect(
     () =>
       ctx.tools.register(
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '读取一个网页的正文。搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。默认由 DeepSeek Fetch API 抓取并返回 Markdown；默认后端抓取失败、或静态抓取只拿到页面骨架时会自动改用本机 Chrome 渲染重抓。HTML 会先清洗成标题与正文。命中 robots.txt 禁止时不会发起请求；返回验证页或登录墙时报失败，不会绕过。',
+            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。要按 CSS 选择器抽取（crawl_pages）前，先用 format=outline 看清页面结构，避免猜选择器。默认由 DeepSeek Fetch API 抓取；默认后端抓取失败、或静态抓取只拿到页面骨架时会自动改用本机 Chrome 渲染重抓。命中 robots.txt 禁止时不会发起请求；返回验证页或登录墙时报失败，不会绕过。',
           parameters: {
             type: 'object',
             properties: {
@@ -155,6 +178,12 @@ export function apply(ctx: Context, config: Config): void {
               provider: {
                 type: 'string',
                 description: '抓取后端：chrome（本机渲染，慢但能拿到 JS 内容）；省略则用默认后端',
+              },
+              format: {
+                type: 'string',
+                enum: ['text', 'outline'],
+                description:
+                  'text（默认）返回正文；outline 返回带 class / id 的节点骨架，用来看清列表条目容器的选择器',
               },
             },
             required: ['url'],
@@ -176,6 +205,14 @@ export function apply(ctx: Context, config: Config): void {
                   '若目标是下载入口，可改抓同一站点的分类页、详情页或站点地图中列出的公开地址。'
                 )
               }
+            }
+
+            if (String(args.format ?? 'text').toLowerCase() === 'outline') {
+              // 骨架要从标签里画，直接向渲染后端要 HTML，省掉一次注定没用的正文抓取
+              const result = await fetchHtml(url, args.provider, signal)
+              const page = await ctx.html.outline(result.text)
+              const outline = page.text || '(页面里没有带 class / id 的节点)'
+              return `HTTP ${result.status}\n结构骨架（缩进表示层级，× n 表示同类兄弟的个数）：\n${outline}`
             }
 
             const { result, text: body, upgrade, switch: switched } = await fetchPage(url, args.provider, signal)

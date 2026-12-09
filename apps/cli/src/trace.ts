@@ -126,14 +126,56 @@ function wrapped(content: string, maxLines: number): string[] {
   return kept.map((line) => boxLine(line, width))
 }
 
+/**
+ * 每个工具只展示最有用的那个参数。
+ *
+ * 直接打印参数 JSON 会把整段 HTML（`html_extract` 的输入）塞进轨迹，
+ * 既挤爆一行又完全读不懂；这里按工具名挑字段，长值由调用方截断。
+ */
+export function summarizeArgs(name: string, args: unknown): string {
+  const a = (args ?? {}) as Record<string, unknown>
+  const str = (value: unknown): string => (typeof value === 'string' ? value : '')
+  switch (name) {
+    case 'web_fetch':
+      return str(a.url)
+    case 'web_search':
+      return Array.isArray(a.queries) ? a.queries.map(String).join(' | ') : str(a.query)
+    case 'crawl_pages':
+      return [str(a.url), a.max_pages ? `${a.max_pages} 页` : ''].filter(Boolean).join(' · ')
+    case 'html_extract': {
+      const fields =
+        a.fields && typeof a.fields === 'object'
+          ? Object.keys(a.fields as Record<string, unknown>).join('/')
+          : ''
+      return [str(a.item_selector) || str(a.selector), fields].filter(Boolean).join(' · ')
+    }
+    case 'export_rows':
+      return str(a.path) || str(a.filename)
+    case 'read':
+      return str(a.path)
+    default:
+      return compactJson(args, 60)
+  }
+}
+
 /** 工具轨迹卡的顶部边框。 */
 export function formatTraceOpen(): string {
   return boxTop(bold('工具'), replyWidth())
 }
 
-/** 工具开始执行的实时行；参数超宽时折行，连续多个 URL 也能看全。 */
+/**
+ * 工具开始执行的实时行。
+ *
+ * 固定一行：名称 + 关键参数摘要，超出宽度就截断。折行会让一次调用占掉三四行，
+ * 多个工具并行时轨迹会彻底读不出顺序。
+ */
 export function formatToolStart(tool: ToolTrace): string[] {
-  return wrapped(`${teal('●')} ${bold(tool.name)} ${dim(compactJson(tool.args, 400))}`, 5)
+  const width = replyWidth()
+  const head = `${teal('◐')} ${bold(tool.name)}`
+  const room = Math.max(0, width - 6 - tool.name.length)
+  const summary = summarizeArgs(tool.name, tool.args)
+  const tail = summary && room > 8 ? ` ${dim(truncateWidth(summary, room))}` : ''
+  return [boxLine(`${head}${tail}`, width)]
 }
 
 /**
@@ -142,13 +184,16 @@ export function formatToolStart(tool: ToolTrace): string[] {
  * 默认折叠：只留名称与耗时。抓取结果动辄成段正文，摊在轨迹里既读不完也挤掉上下文，
  * 需要细节时用 Shift+Tab 或 `/history` 展开。失败是例外，原因必须当场看见。
  */
-export function formatToolEnd(tool: ToolTrace): string[] {
+export function formatToolEnd(tool: ToolTrace, overwrite = false): string[] {
   const mark = tool.isError ? red('✗') : green('✓')
   const seconds = tool.durationMs === undefined ? '' : ` ${(tool.durationMs / 1000).toFixed(1)}s`
   const head = `${mark} ${bold(tool.name)}${faint(seconds)}`
-  if (!tool.isError) return wrapped(head, 1)
-  const reason = firstLine(tool.result ?? '', 400)
-  return wrapped(reason ? `${head}${faint(' · ')}${dim(reason)}` : head, 5)
+  const width = replyWidth()
+  const line = tool.isError
+    ? wrapped(`${head}${faint(' · ')}${dim(firstLine(tool.result ?? '', 300))}`, 2)[0]!
+    : boxLine(head, width)
+  // 上一条打印的就是这次调用的开始行时，回退一行覆盖它，避免同名两行
+  return [overwrite ? `\u001b[1A\r\u001b[2K${line}` : line]
 }
 
 /** 工具轨迹卡的底边，右下角只留折叠摘要。 */

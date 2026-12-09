@@ -374,15 +374,22 @@ export async function main(argv: readonly string[]): Promise<void> {
   let openTrace: () => void = () => {}
   let closeTrace: () => void = () => {}
 
+  let lastPrintedTool = ''
+
   const recorder = createTraceRecorder(ctx, {
     onStart(tool) {
       if (!liveTrace) return
       // 第一批工具由 onOpen 处理；后续批次说明轨迹卡已经收口过，需要重开
       if (!traceOpen) openTrace()
       console.log(formatToolStart(tool).join('\n'))
+      lastPrintedTool = tool.id
     },
     onEnd(tool) {
-      if (liveTrace) console.log(formatToolEnd(tool).join('\n'))
+      if (!liveTrace) return
+      // 紧邻的上一条就是这次调用的开始行，直接覆盖成结束行，不留同名两行
+      const overwrite = lastPrintedTool === tool.id
+      console.log(formatToolEnd(tool, overwrite).join('\n'))
+      if (overwrite) lastPrintedTool = ''
     },
   })
 
@@ -499,7 +506,8 @@ export async function main(argv: readonly string[]): Promise<void> {
     const width = replyWidth()
     const seconds = ((trace.endedAt - trace.startedAt) / 1000).toFixed(1)
     const model = ctx.agents.findBySession(session.id)?.model
-    const aside = [model, `${seconds}s`].filter(Boolean).join(' · ')
+    const short = model && model.length > 18 ? `${model.slice(0, 17)}…` : model
+    const aside = [short, `${seconds}s`].filter(Boolean).join(' · ')
     console.log(box(`${teal('✻')} ${bold('回复')}`, renderMarkdown(answer, width - 4), width, aside))
   }
 

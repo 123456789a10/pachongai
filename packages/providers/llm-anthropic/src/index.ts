@@ -58,6 +58,10 @@ export interface AnthropicAdapterOptions {
 
 type AnthropicBlock =
   | { readonly type: 'text'; readonly text: string }
+  | {
+      readonly type: 'image'
+      readonly source: { readonly type: 'base64'; readonly media_type: string; readonly data: string }
+    }
   | { readonly type: 'tool_use'; readonly id: string; readonly name: string; readonly input: unknown }
   | { readonly type: 'tool_result'; readonly tool_use_id: string; readonly content: string }
 
@@ -99,17 +103,34 @@ export function toAnthropicMessages(messages: readonly LlmMessage[]): {
     out.push({ role, content: blocks })
   }
 
+  /** 用户消息可能是纯文本，也可能是图文混排的块数组。 */
+  const userBlocks = (content: LlmMessage['content']): AnthropicBlock[] => {
+    if (typeof content === 'string') return content ? [{ type: 'text', text: content }] : []
+    return content.flatMap((part): AnthropicBlock[] => {
+      if (part.type === 'text') return part.text ? [{ type: 'text', text: part.text }] : []
+      if (part.type === 'image')
+        return [
+          {
+            type: 'image',
+            source: { type: 'base64', media_type: part.mediaType, data: part.data },
+          },
+        ]
+      return []
+    })
+  }
+
   for (const message of messages) {
     switch (message.role) {
       case 'system':
-        if (message.content) system.push(message.content)
+        if (typeof message.content === 'string' && message.content) system.push(message.content)
         break
       case 'user':
-        if (message.content) push('user', [{ type: 'text', text: message.content }])
+        push('user', userBlocks(message.content))
         break
       case 'assistant': {
         const blocks: AnthropicBlock[] = []
-        if (message.content) blocks.push({ type: 'text', text: message.content })
+        const text = typeof message.content === 'string' ? message.content : ''
+        if (text) blocks.push({ type: 'text', text })
         for (const call of message.toolCalls ?? []) {
           blocks.push({
             type: 'tool_use',
@@ -125,7 +146,11 @@ export function toAnthropicMessages(messages: readonly LlmMessage[]): {
         if (!message.toolCallId) break
         push(
           'user',
-          [{ type: 'tool_result', tool_use_id: message.toolCallId, content: message.content }],
+          [{
+            type: 'tool_result',
+            tool_use_id: message.toolCallId,
+            content: typeof message.content === 'string' ? message.content : '',
+          }],
           true,
         )
         break

@@ -29,13 +29,43 @@ declare module '@deepseek-ai/cordis' {
 
 export type LlmRole = 'system' | 'user' | 'assistant' | 'tool'
 
+/** 用户消息里的图片。`data` 是 base64 内容，不带 `data:` 前缀。 */
+export interface LlmImagePart {
+  readonly type: 'image'
+  readonly mediaType: string
+  readonly data: string
+}
+
+/** 文本块。纯文本消息可以只写字符串，需要图文混排时才用块数组。 */
+export interface LlmTextPart {
+  readonly type: 'text'
+  readonly text: string
+}
+
+export type LlmPart = LlmTextPart | LlmImagePart
+
 export interface LlmMessage {
   readonly role: LlmRole
-  readonly content: string
+  /**
+   * 消息正文。字符串是纯文本的简写；块数组用于图文混排。
+   * 工具结果与助手回复始终是字符串，只有用户消息会带图片。
+   */
+  readonly content: string | readonly LlmPart[]
   /** assistant 消息中由模型发起的工具调用。 */
   readonly toolCalls?: readonly LlmToolCall[]
   /** tool 消息对应的调用 id。 */
   readonly toolCallId?: string
+}
+
+/** 取消息里的纯文本部分；忽略图片。 */
+export function messageText(content: LlmMessage['content']): string {
+  if (typeof content === 'string') return content
+  return content.filter((part) => part.type === 'text').map((part) => part.text).join('\n')
+}
+
+/** 消息里是否带图片。适配器据此决定要不要走多模态分支。 */
+export function hasImage(content: LlmMessage['content']): boolean {
+  return typeof content !== 'string' && content.some((part) => part.type === 'image')
 }
 
 export interface LlmToolCall {

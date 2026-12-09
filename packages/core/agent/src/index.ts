@@ -25,13 +25,16 @@ declare module '@deepseek-ai/cordis' {
 
 export type AgentStatus = 'idle' | 'running' | 'failed'
 
+/** 送入 inbox 的一条用户输入：文本，或图文混排的内容块。 */
+export type AgentInput = string | readonly unknown[]
+
 /** 一个会话在内存中的执行句柄。 */
 export interface Agent {
   readonly id: string
   readonly session: Session
   readonly status: AgentStatus
-  /** 把一条用户消息送入 inbox；会唤醒一个 turn。 */
-  send(text: string): Promise<void>
+  /** 把一条用户消息送入 inbox；会唤醒一个 turn。传块数组时图文混排。 */
+  send(text: AgentInput): Promise<void>
   /** 取消当前 step 与 turn。 */
   cancel(): void
   /** 当前使用的 provider 名。 */

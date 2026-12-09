@@ -48,7 +48,8 @@ export const Config: z<Config> = z.object({
 /** 从事件投影出的最小模型消息形状；避免 core 反向依赖 llm 包。 */
 interface ProjectedMessage {
   readonly role: 'system' | 'user' | 'assistant' | 'tool'
-  readonly content: string
+  /** 纯文本，或图文混排的内容块数组（`user/message` 事件带 `parts` 时）。 */
+  readonly content: string | readonly unknown[]
   readonly toolCalls?: readonly unknown[]
   readonly toolCallId?: string
 }
@@ -74,9 +75,15 @@ class InMemorySession implements Session {
     for (const event of this.log) {
       const data = event.data as Record<string, unknown> | undefined
       switch (event.type) {
-        case 'user/message':
-          out.push({ role: 'user', content: String(data?.['text'] ?? '') })
+        case 'user/message': {
+          // 带图片的轮次把内容块一起记下来：模型看到过的输入必须能从日志原样重建
+          const parts = data?.['parts'] as readonly unknown[] | undefined
+          out.push({
+            role: 'user',
+            content: parts?.length ? parts : String(data?.['text'] ?? ''),
+          })
           break
+        }
         case 'assistant/message':
           out.push({
             role: 'assistant',

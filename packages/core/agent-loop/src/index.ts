@@ -56,7 +56,7 @@ function toFunctionSchema(schema: ToolSchema): Record<string, unknown> {
 
 class LoopAgent implements Agent {
   readonly id = randomUUID()
-  private readonly inputs: string[] = []
+  private readonly inputs: (string | readonly unknown[])[] = []
   private controller: AbortController | undefined
   private current: AgentStatus = 'idle'
   private running: Promise<void> | undefined
@@ -78,7 +78,7 @@ class LoopAgent implements Agent {
     this.loop.notifyStatus(this, value)
   }
 
-  async send(text: string): Promise<void> {
+  async send(text: string | readonly unknown[]): Promise<void> {
     this.inputs.push(text)
     const previous = this.running ?? Promise.resolve()
     this.running = previous.then(() => this.loop.run(this))
@@ -95,7 +95,7 @@ class LoopAgent implements Agent {
     this.model = model
   }
 
-  nextInput(): string | undefined {
+  nextInput(): string | readonly unknown[] | undefined {
     return this.inputs.shift()
   }
 
@@ -135,7 +135,7 @@ export default class AgentLoop extends Service {
   }
 
   /** 为会话创建 Agent 并提交首条输入。 */
-  async submit(sessionId: string, text: string): Promise<void> {
+  async submit(sessionId: string, text: string | readonly unknown[]): Promise<void> {
     const existing = this.ctx.agents.findBySession(sessionId)
     const agent = existing ?? (await this.ctx.agents.create({
       sessionId,
@@ -155,7 +155,22 @@ export default class AgentLoop extends Service {
         const input = loop.nextInput()
         if (input === undefined) break
         loop.session.append({ type: 'turn/start', at: Date.now(), data: {} })
-        loop.session.append({ type: 'user/message', at: Date.now(), data: { text: input } })
+        // 图文混排的输入同时记下纯文本与内容块：`text` 供日志与界面显示，
+        // `parts` 供 `messages()` 原样重建模型输入
+        loop.session.append(
+          typeof input === 'string'
+            ? { type: 'user/message', at: Date.now(), data: { text: input } }
+            : {
+                type: 'user/message',
+                at: Date.now(),
+                data: {
+                  text: input.filter((part) => (part as { type?: string }).type === 'text')
+                    .map((part) => (part as { text?: string }).text ?? '')
+                    .join('\n'),
+                  parts: input,
+                },
+              },
+        )
 
         for (let step = 0; ; step += 1) {
           if (step >= this.maxSteps) {

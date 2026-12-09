@@ -27,16 +27,29 @@ export interface OpenAiCompatibleOptions {
   maxTokens?: number
 }
 
+type WirePart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+
 interface WireMessage {
   role: string
-  content: string | null
+  content: string | WirePart[] | null
   tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[]
   tool_call_id?: string
 }
 
 /** 把内部消息投影为各家通用线上格式。 */
 export function toWireMessage(message: LlmMessage): WireMessage {
-  const base: WireMessage = { role: message.role, content: message.content }
+  const base: WireMessage = { role: message.role, content: message.content as string | null }
+  if (typeof message.content !== 'string') {
+    // OpenAI 兼容协议用 `image_url` 承载图片，base64 走 data URL
+    base.content = message.content.flatMap((part): WirePart[] => {
+      if (part.type === 'text') return part.text ? [{ type: 'text', text: part.text }] : []
+      if (part.type === 'image')
+        return [{ type: 'image_url', image_url: { url: `data:${part.mediaType};base64,${part.data}` } }]
+      return []
+    })
+  }
   if (message.toolCalls?.length) {
     base.tool_calls = message.toolCalls.map((call) => ({
       id: call.id,

@@ -72,6 +72,10 @@ test('常见的字段规则写法都能解析', async () => {
   // `attr:href` 是 `@href` 的别名，取条目自身属性；条目 div 没有 href，返回空串而不是报错
   const alias = await ctx.html.query({ html: page, ...target, fields: { link: 'attr:href' } })
   assert.equal(alias.rows[0]?.['link'], '')
+
+  // `a@text` 与 `a` 同义：都是取该节点的文本，不会被当成属性名而拿到空串
+  const text = await ctx.html.query({ html: page, ...target, fields: { title: '.entry-title a@text' } })
+  assert.equal(text.rows[0]?.['title'], '标题')
 })
 
 test('无法解析的选择器报可操作的错误，而不是底层伪类异常', async () => {

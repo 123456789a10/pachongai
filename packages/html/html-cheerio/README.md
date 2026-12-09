@@ -3,7 +3,7 @@
 基于 cheerio 的 `ctx.html` 实现。
 
 - 纯静态解析：不请求网络、不执行脚本。
-- `query()` 按 `itemSelector` 取条目，按 `fields` 逐行抽取。取值规则四种：`@href` 取条目自身属性；`@tagName` 取条目标签名；`a@href` 取条目内 `a` 的属性；其余为条目内选择器，取文本。`attr:href` 视作 `@href` 的别名。
+- `query()` 按 `itemSelector` 取条目，按 `fields` 逐行抽取。取值规则四种：`@href` 取条目自身属性；`@tagName` 取条目标签名；`a@href` 取条目内 `a` 的属性；其余为条目内选择器，取文本。`attr:href` 视作 `@href` 的别名，`a@text` 视作 `a`（取文本）。
 - 选择器无法解析时抛错，错误里列出支持的四种写法：模型常把 `div|span`、`attr:href` 这类猜法当成 CSS，直接透传底层异常会浪费好几轮调用去试。
 - `text()` 先移除 `script/style/noscript/svg/iframe/canvas/template`，再折叠空白。
 - `outline()` 返回结构骨架：只列带 class / id 的节点，无名的容器层层穿透，同类兄弟

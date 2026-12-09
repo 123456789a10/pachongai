@@ -129,7 +129,7 @@ interface Rule {
  *
  * 支持四种写法：`@href`（条目自身属性）、`@tagName`（条目标签名）、
  * `a@href`（条目内 a 的属性）、`.title`（条目内文本）。
- * 模型常猜成 `attr:href`，这里一并接受，省得它为语法反复试探。
+ * 模型常猜成 `attr:href` 或 `a@text`，这里一并接受，省得它为语法反复试探。
  */
 export function parseRule(raw: string): Rule {
   const rule = raw.trim()
@@ -143,7 +143,12 @@ export function parseRule(raw: string): Rule {
     const attribute = rule.slice(1).trim()
     return attribute === 'tagName' ? { selector: '', attribute: '@tagName' } : { selector: '', attribute }
   }
-  if (at > 0) return { selector: rule.slice(0, at).trim(), attribute: rule.slice(at + 1).trim() }
+  if (at > 0) {
+    const selector = rule.slice(0, at).trim()
+    const attribute = rule.slice(at + 1).trim()
+    // `span.date@text` 是「取该节点的文本」，与省略属性同义
+    return attribute.toLowerCase() === 'text' ? { selector } : { selector, attribute }
+  }
   return { selector: rule }
 }
 

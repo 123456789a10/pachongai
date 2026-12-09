@@ -57,11 +57,11 @@ export function apply(ctx: Context, config: Config): void {
       defineTool<ExtractArgs, string>({
         name: 'html_extract',
         description:
-          '从 HTML 抽取结构化数据。给 item_selector 时每个命中项输出一行；不给时返回整页标题与正文。',
+          '解析一段已经在你手里的 HTML 源码，按条目抽字段或取正文。抓在线网页不要用它：你拿不到页面的原始 HTML，web_fetch 默认只回清洗后的正本，猜着填 html 只会得到「命中 0 项」。在线页面直接用 crawl_pages（多页列表）或 web_fetch（单页正文）。',
         parameters: {
           type: 'object',
           properties: {
-            html: { type: 'string', description: '待解析的 HTML 源码' },
+            html: { type: 'string', description: '待解析的 HTML 源码；必须是真实内容，不能是占位符' },
             item_selector: {
               type: 'string',
               description: '条目选择器，例如 ul.list > li；省略则返回整页正文',

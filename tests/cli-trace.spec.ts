@@ -105,19 +105,13 @@ test('实时工具行不超过对话区宽度', () => {
   }
 })
 
-test('超长参数折行而不是截断，长串内容不会被省略号吃掉', () => {
-  const urls = ['https://a.example.com/1', 'https://b.example.com/2', 'https://c.example.com/3']
-  const tool = { id: 'c1', name: 'web_fetch', args: { urls }, durationMs: 300 }
+test('超长参数保持单行并截断，不再折行', () => {
+  const url = `https://example.com/${'a'.repeat(300)}`
+  const tool = { id: 'c1', name: 'web_fetch', args: { url }, durationMs: 300 }
   const rows = formatToolStart(tool).map(stripAnsi)
-  assert.ok(rows.length > 1, '应折成多行')
-  // 去掉边框与续行的悬挂缩进，剩下的就是被折开的原文
-  const joined = rows
-    .map((row, index) => (index === 0 ? row.slice(2, -2) : row.slice(4, -2)))
-    .join('')
-  assert.ok(joined.includes('https://a.example.com/1'))
-  assert.ok(joined.includes('https://b.example.com/2'))
-  assert.ok(joined.includes('https://c.example.com/3'))
-  assert.ok(!joined.includes('…'), '不应用省略号截断')
+  assert.equal(rows.length, 1, '一次调用只占一行')
+  assert.ok(rows[0]!.includes('…'), '超宽部分应以省略号收尾')
+  assert.ok(!rows[0]!.includes('a'.repeat(200)), '不应整段铺开')
 })
 
 test('成功的工具只留名称与耗时，失败的带上原因', () => {

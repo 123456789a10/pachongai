@@ -299,6 +299,44 @@ test('页码步长为 2 时跳过奇数页', async () => {
   }
 })
 
+test('单页超时后停下并保留已抓到的行', async () => {
+  const { server, base } = await startServer()
+  try {
+    const ctx = await setup({ timeBudgetMs: 1_000 })
+    let call = 0
+    ctx.web.registerFetchProvider({
+      id: 'firecrawl',
+      available: () => true,
+      async fetch(request, signal) {
+        call += 1
+        if (call === 1) {
+          return {
+            url: request.url,
+            status: 200,
+            contentType: 'text/html',
+            text: `<html><body><ul class="list"><li><a href="/d/1">标题1</a></li></ul></body></html>`,
+          }
+        }
+        await new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('已取消')))
+        })
+        throw new Error('unreachable')
+      },
+    })
+    const [result] = await crawl(ctx, {
+      url: `${base}/list?page={page}`,
+      item_selector: '.list li',
+      fields: { 标题: 'a' },
+      max_pages: 3,
+    })
+    assert.equal(result.isError, undefined, result.content)
+    assert.match(result.content, /标题1/)
+    assert.match(result.content, /抓取失败/, result.content)
+  } finally {
+    server.close()
+  }
+})
+
 test('表格回执超过字符上限时按整行裁剪，并在汇总里说明', async () => {
   const { server, base } = await startServer()
   try {

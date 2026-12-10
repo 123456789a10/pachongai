@@ -37,6 +37,8 @@ export interface Config {
   maxRows?: number
   /** 单次回执的字符上限；超出时丢掉尾部行并在汇总里说明。 */
   maxOutputChars?: number
+  /** 单次调用的总时间预算（ms）；抓得慢的站点不该把整轮拖死。 */
+  timeBudgetMs?: number
 }
 
 export const Config: z<Config> = z.object({
@@ -44,6 +46,7 @@ export const Config: z<Config> = z.object({
   delayMs: z.number().step(1).min(0).default(0),
   maxRows: z.number().step(1).min(1).default(5_000),
   maxOutputChars: z.number().step(1).min(100).default(30_000),
+  timeBudgetMs: z.number().step(1).min(1_000).default(60_000),
 })
 
 interface PageStrategy {
@@ -128,6 +131,7 @@ export function apply(ctx: Context, config: Config): void {
   const delayMs = config.delayMs ?? 0
   const maxRows = config.maxRows ?? 5_000
   const maxOutputChars = config.maxOutputChars ?? 30_000
+  const timeBudgetMs = config.timeBudgetMs ?? 60_000
 
   /**
    * 分页抽取依赖 CSS 选择器，需要 HTML，而默认抓取后端通常返回 Markdown。
@@ -225,9 +229,10 @@ export function apply(ctx: Context, config: Config): void {
             Math.min(args.max_pages ?? maxPages, maxPages, planLimits.maxPages ?? Number.POSITIVE_INFINITY),
           )
           const rowCap = Math.max(1, Math.min(maxRows, planLimits.maxRows ?? Number.POSITIVE_INFINITY))
-          const deadline = planLimits.timeBudgetMs
-            ? Date.now() + Math.max(1, planLimits.timeBudgetMs)
-            : Number.POSITIVE_INFINITY
+          const deadline = Math.min(
+            Date.now() + timeBudgetMs,
+            planLimits.timeBudgetMs ? Date.now() + Math.max(1, planLimits.timeBudgetMs) : Number.POSITIVE_INFINITY,
+          )
           const fields = args.fields ?? {}
           const start = args.page?.start ?? 1
           const step = args.page?.step ?? 1
@@ -279,7 +284,11 @@ export function apply(ctx: Context, config: Config): void {
             }
             seen.add(key)
 
-            const verdict = await ctx.robots.check(pageUrl, exec.signal)
+            // 单页也受总预算约束：站点迟迟不响应时，等它比跳过它更亏
+            const remaining = Math.max(1, deadline - Date.now())
+            const pageSignal = AbortSignal.any([exec.signal, AbortSignal.timeout(remaining)])
+
+            const verdict = await ctx.robots.check(pageUrl, pageSignal)
             if (!verdict.allowed) {
               const rule = verdict.pattern ?? verdict.reason
               const source = verdict.robotsUrl ? ` · ${verdict.robotsUrl}` : ''
@@ -289,7 +298,18 @@ export function apply(ctx: Context, config: Config): void {
               break
             }
 
-            const page = await fetchPage(pageUrl, args.provider, exec.signal)
+            let page: Awaited<ReturnType<typeof ctx.web.fetch>>
+            try {
+              page = await fetchPage(pageUrl, args.provider, pageSignal)
+            } catch (error) {
+              // 显式指定的后端不可用是调用方的配置问题，要原样报出来；
+              // 自动挑选后端时的失败才降级成「这一页没抓到」
+              if (args.provider || exec.signal.aborted) throw error
+              stopped =
+                `第 ${index + 1} 页抓取失败（${error instanceof Error ? error.message : String(error)}），停止。` +
+                '该页可能是慢页面或临时故障；已抓到的行仍然有效，可稍后补抓这一页'
+              break
+            }
             visited += 1
             const result = await ctx.html.query({
               html: page.text,

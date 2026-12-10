@@ -86,6 +86,10 @@
 
 - id: tool-paginate
   name: '@coridis/tool-paginate'
+  config:
+    # 单次调用最多 60 秒：站点迟迟不响应时，等它比跳过它更亏，
+    # 而一道题的总预算只有 180 秒
+    timeBudgetMs: 60000
 
 - id: crawl-planner
   name: '@coridis/crawl-planner'

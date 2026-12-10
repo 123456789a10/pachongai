@@ -20,9 +20,9 @@ import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
-import { completePath, describeAttachments, extractAttachments, type Attachment } from './attachment.js'
+import { completePath, describeAttachments, extractAttachments, extractImageUrls, type Attachment } from './attachment.js'
 import { CAPABILITY_ORDER, TERMINAL_CAPABILITIES } from './capabilities.js'
-import { loadImages, renderImageFile } from './image.js'
+import { loadImageUrls, loadImages, renderImageFile } from './image.js'
 import { loadEnv } from './env.js'
 import {
   attachmentNote,
@@ -465,15 +465,38 @@ export async function main(argv: readonly string[]): Promise<void> {
 
   const reply = async (text: string): Promise<{ answer: string; trace: TurnTrace }> => {
     interrupted = false
-    const { files, note } = extractAttachments(text, process.cwd())
+    const { files, note, unresolved } = extractAttachments(text, process.cwd())
+    // 宿主机是 Linux 时 Windows 路径读不到。若原样留在消息里，模型会以为文件就在本机，
+    // 反复调 read 直到撞满步数；这里换成一句说明，让模型改用用户重新提供的方式
+    let body = text
+    if (unresolved.length > 0) {
+      for (const path of unresolved) {
+        console.log(failureMark(`${path} 读不到：终端运行在 Linux 上，无法访问 Windows 本地文件`))
+        body = body.split(path).join('[用户提到的 Windows 路径，当前环境无法访问]')
+      }
+      console.log(hint('可先把文件复制到服务器，或贴一张图片的公开链接。'))
+    }
     if (files.length > 0) console.log(attachmentNote(describeAttachments(files)))
     const images = files.filter((file) => file.kind === 'image')
     // 图片在终端里先画出来：用户要确认「发出去的确实是这张」，模型侧再按内容块收到原图
     if (images.length > 0) showImages(images)
     const loaded = loadImages(images.map((file) => file.path))
     for (const skip of loaded.skipped) console.log(failureMark(`${skip.path} 未发送：${skip.reason}`))
-    const input = buildInput(note ? `${note}\n\n${text}` : text, loaded.parts)
 
+    // 图片链接直接下载成内容块：远端终端读不到用户电脑上的文件，
+    // 但公开链接可以，这是「看这张图」唯一可靠的入口
+    const parts = [...loaded.parts]
+    const urls = extractImageUrls(body)
+    if (urls.length > 0) {
+      const remote = await loadImageUrls(urls, AbortSignal.timeout(20_000))
+      for (const skip of remote.skipped) console.log(failureMark(`${skip.path} 未下载：${skip.reason}`))
+      if (remote.parts.length > 0) {
+        console.log(attachmentNote(`已下载 ${remote.parts.length} 张图片`))
+        parts.push(...remote.parts)
+      }
+    }
+
+    const input = buildInput(note ? `${note}\n\n${body}` : body, parts)
     const before = session.events.length
     const startedAt = Date.now()
     const since = (): TurnTrace =>

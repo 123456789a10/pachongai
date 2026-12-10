@@ -98,13 +98,32 @@ function readSize(bytes: Uint8Array, format: ImageFormat): { width: number; heig
  */
 export function loadImage(path: string): LoadedImage {
   const bytes = readFileSync(path)
+  return decodeImageBytes(bytes)
+}
+
+/** 把图片字节转成内容块；本地文件与远端下载共用这一段校验。 */
+export function decodeImageBytes(bytes: Uint8Array): LoadedImage {
   if (bytes.byteLength > MAX_BYTES) {
     throw new Error(`图片超过 ${MAX_BYTES / 1024 / 1024} MB，未发送`)
   }
   const format = detectImageFormat(bytes)
   if (!format) throw new Error('不是可识别的图片格式（支持 PNG、JPEG、GIF、WebP）')
   const { width, height } = readSize(bytes, format)
-  return { mediaType: format.mediaType, data: bytes.toString('base64'), width, height }
+  return { mediaType: format.mediaType, data: Buffer.from(bytes).toString('base64'), width, height }
+}
+
+/**
+ * 从网络地址取图片。终端跑在服务器上时，用户电脑里的图片到不了这里，
+ * 但一张公开的图片链接可以——这是「给我看这张图」在远端环境里唯一可行的入口。
+ */
+export async function loadImageUrl(url: string, signal?: AbortSignal): Promise<LoadedImage> {
+  const response = await fetch(url, {
+    signal: signal ?? AbortSignal.timeout(20_000),
+    headers: { accept: 'image/png,image/jpeg,image/gif,image/webp,image/*' },
+  })
+  if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}`)
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  return decodeImageBytes(bytes)
 }
 
 /** 解码成 RGBA 像素；终端渲染需要。GIF/WebP 只读首帧，暂不支持。 */
@@ -211,6 +230,24 @@ export function loadImages(paths: readonly string[]): LoadedImages {
       parts.push({ type: 'image', mediaType: image.mediaType, data: image.data })
     } catch (error) {
       skipped.push({ path, reason: (error as Error).message })
+    }
+  }
+  return { parts, skipped }
+}
+
+/** 与 `loadImages` 同构，只是来源换成网络地址。 */
+export async function loadImageUrls(
+  urls: readonly string[],
+  signal?: AbortSignal,
+): Promise<{ parts: readonly LlmImagePart[]; skipped: readonly { path: string; reason: string }[] }> {
+  const parts: LlmImagePart[] = []
+  const skipped: { path: string; reason: string }[] = []
+  for (const url of urls) {
+    try {
+      const image = await loadImageUrl(url, signal)
+      parts.push({ type: 'image', mediaType: image.mediaType, data: image.data })
+    } catch (error) {
+      skipped.push({ path: url, reason: (error as Error).message })
     }
   }
   return { parts, skipped }

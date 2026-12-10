@@ -6,6 +6,8 @@
 
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -13,9 +15,11 @@ import jpeg from 'jpeg-js'
 import { PNG } from 'pngjs'
 
 import {
+  decodeImageBytes,
   decodePixels,
   detectImageFormat,
   loadImage,
+  loadImageUrl,
   loadImages,
   renderImage,
 } from '../apps/cli/src/image.ts'
@@ -72,6 +76,40 @@ test('loadImage 对非图片文件给出可读错误', () => {
   const path = join(dir, 'note.txt')
   writeFileSync(path, 'not an image')
   assert.throws(() => loadImage(path), /不是可识别的图片格式/)
+})
+
+test('decodeImageBytes 与本地读取走同一套校验', () => {
+  const image = decodeImageBytes(new Uint8Array(pngFile(3, 2, red)))
+  assert.equal(image.mediaType, 'image/png')
+  assert.equal(image.width, 3)
+  assert.equal(image.height, 2)
+  assert.throws(() => decodeImageBytes(new Uint8Array(Buffer.from('nope'))), /不是可识别的图片格式/)
+})
+
+test('loadImageUrl 把远端字节读成内容块', async (t) => {
+  const bytes = pngFile(4, 3, red)
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'image/png' })
+    res.end(bytes)
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const { port } = server.address() as AddressInfo
+  const image = await loadImageUrl(`http://127.0.0.1:${port}/a.png`)
+  assert.equal(image.mediaType, 'image/png')
+  assert.equal(image.width, 4)
+  assert.equal(image.height, 3)
+})
+
+test('loadImageUrl 对 404 报错，而不是把错误页当图片', async (t) => {
+  const server = createServer((_req, res) => {
+    res.writeHead(404)
+    res.end('not found')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const { port } = server.address() as AddressInfo
+  await assert.rejects(() => loadImageUrl(`http://127.0.0.1:${port}/missing.png`), /HTTP 404/)
 })
 
 test('一张坏图不会拖垮同批的其他图片', () => {

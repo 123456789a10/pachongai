@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PNG } from 'pngjs'
-import { extractAttachments, completePath, describeAttachments } from '../apps/cli/src/attachment.ts'
+import { extractAttachments, completePath, describeAttachments, extractImageUrls } from '../apps/cli/src/attachment.ts'
 
 function sandbox() {
   const dir = mkdtempSync(join(tmpdir(), 'coridis-attach-'))
@@ -118,4 +118,39 @@ test('@ 补全插入的路径也算附件', () => {
 test('不存在的 @ 片段不会误判', () => {
   const dir = sandbox()
   assert.equal(extractAttachments('用 @ 补全路径', dir).files.length, 0)
+})
+
+test('Windows 路径在 Linux 宿主上读不到，但会被记为 unresolved', () => {
+  const dir = sandbox()
+  const result = extractAttachments("'c:\\Users\\liurenyi\\Downloads\\OIP-C.StrDRqennoZNbzSPZapKZwhAEj'你能识别这个图片吗", dir)
+  assert.equal(result.files.length, 0)
+  assert.deepEqual(result.unresolved, ['c:\\Users\\liurenyi\\Downloads\\OIP-C.StrDRqennoZNbzSPZapKZwhAEj'])
+})
+
+test('盘符、反斜杠、UNC 三种 Windows 写法都能认出来', () => {
+  const dir = sandbox()
+  for (const path of ['C:\\Users\\a.png', 'D:/photo.jpg', '\\\\server\\share\\x.jpg']) {
+    assert.deepEqual(extractAttachments(path, dir).unresolved, [path], path)
+  }
+})
+
+test('普通 Linux 路径不会被误报为 unresolved', () => {
+  const dir = sandbox()
+  assert.deepEqual(extractAttachments('看下 /tmp/nope.png', dir).unresolved, [])
+})
+
+test('图片链接被识别出来，网页链接不算', () => {
+  assert.deepEqual(extractImageUrls('看这个 https://example.com/a.png'), ['https://example.com/a.png'])
+  assert.deepEqual(extractImageUrls('https://example.com/page.html 这是网页'), [])
+})
+
+test('跳转地址里的百分号编码图片链接能解开', () => {
+  const url =
+    'https://m.sm.cn/s?q=x&mediaurl=https%3A%2F%2Fimg.shetu66.com%2F2023%2F06%2F26%2F1687770031227597.png&expr=1'
+  assert.deepEqual(extractImageUrls(url), ['https://img.shetu66.com/2023/06/26/1687770031227597.png'])
+})
+
+test('图片链接去重', () => {
+  const url = 'https://example.com/a.png'
+  assert.deepEqual(extractImageUrls(`${url} 和 ${url}`), [url])
 })

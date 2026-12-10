@@ -26,6 +26,8 @@ export interface ExtractResult {
   readonly files: readonly Attachment[]
   /** 直接拼在用户消息前面的说明；没有附件时为空串。 */
   readonly note: string
+  /** 看起来像路径、但本机读不到（典型是 Windows 路径）；调用方据此提醒用户。 */
+  readonly unresolved: readonly string[]
 }
 
 /** 只读文件头：整张图随后还要读一遍，这里不能先把 20 MB 全读进来。 */
@@ -45,8 +47,8 @@ function sniffImage(path: string): string | undefined {
 
 /** 引号包裹的片段优先，因为 Windows 路径常带空格。 */
 const QUOTED = /"([^"]+)"|'([^']+)'/g
-/** 未加引号但明显是路径的片段：盘符、根路径或 `./` `../` 开头。 */
-const BARE = /(?:^|[\s（(])((?:[A-Za-z]:[\\/]|\/|\.{1,2}[\\/])[^\s"'`]+)/g
+/** 未加引号但明显是路径的片段：盘符、UNC 共享、根路径或 `./` `../` 开头。 */
+const BARE = /(?:^|[\s（(])((?:[A-Za-z]:[\\/]|\\\\|\/|\.{1,2}[\\/])[^\s"'`]+)/g
 /**
  * `@` 补全插入的相对路径（`@docs/a.png`）。
  *
@@ -54,6 +56,12 @@ const BARE = /(?:^|[\s（(])((?:[A-Za-z]:[\\/]|\/|\.{1,2}[\\/])[^\s"'`]+)/g
  * 这类句子里恰好存在的同名文件会被误当附件。
  */
 const AT = /(?:^|[\s（(])@([^\s"'`]+)/g
+
+/**
+ * Windows 盘符路径。Linux 宿主上它永远读不到，但必须认出来：
+ * 认不出时路径会原样留在消息里，模型以为文件在本地，反复调 `read` 直到撞满步数。
+ */
+const WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/
 
 function readableSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -98,14 +106,22 @@ export function extractAttachments(text: string, cwd: string): ExtractResult {
 
   const seen = new Set<string>()
   const files: Attachment[] = []
+  const unresolved: string[] = []
   for (const candidate of candidates) {
     const file = toAttachment(candidate, cwd)
-    if (!file || seen.has(file.path)) continue
+    if (!file) {
+      // Windows 路径在 Linux 宿主上按相对路径解析会得到 `cwd/c:/...` 这种荒谬结果，
+      // 这里单独记下，交给启动器提醒用户，而不是让模型自己去猜
+      const trimmed = candidate.trim().replace(/[，。,.;；]$/, '')
+      if (WINDOWS_PATH.test(trimmed) && !unresolved.includes(trimmed)) unresolved.push(trimmed)
+      continue
+    }
+    if (seen.has(file.path)) continue
     seen.add(file.path)
     files.push(file)
   }
 
-  if (files.length === 0) return { files, note: '' }
+  if (files.length === 0) return { files, note: '', unresolved }
 
   const images = files.filter((file) => file.kind === 'image')
   const lines = files.map((file) => `- ${file.path}（${readableSize(file.size)}）`)
@@ -119,7 +135,7 @@ export function extractAttachments(text: string, cwd: string): ExtractResult {
     ...lines,
   ].join('\n')
 
-  return { files, note }
+  return { files, note, unresolved }
 }
 
 /** `@` 开头的片段补全为当前目录下的文件名。 */
@@ -147,4 +163,38 @@ export function completePath(line: string, cwd: string): [string[], string] {
 /** 给终端显示用的单行摘要。 */
 export function describeAttachments(files: readonly Attachment[]): string {
   return files.map((file) => `${file.name} · ${readableSize(file.size)}`).join('  ')
+}
+
+const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp)(?:$|[?#])/i
+/** 搜索结果与图片站常用的跳转地址，真实图片在查询参数里。 */
+const ENCODED_URL = /(?:mediaurl|imgurl|url)=([^&\s]+)/i
+
+/**
+ * 从文本里挑出图片地址。
+ *
+ * 用户电脑上的图片在远端服务器上读不到，但图片链接可以——把链接直接当附件，
+ * 比让模型自己决定要不要 `web_fetch` 可靠得多。只认能一眼看出是图片的地址：
+ * 扩展名是图片，或跳转参数里包着一个图片地址。
+ */
+export function extractImageUrls(text: string): string[] {
+  const found = new Set<string>()
+  for (const match of text.matchAll(/https?:\/\/[^\s"'`）)]+/g)) {
+    const url = match[0]
+    if (IMAGE_EXT.test(url)) {
+      found.add(url)
+      continue
+    }
+    // 跳转地址里的真实图片地址是百分号编码的，解开后再判一次
+    const inner = url.match(ENCODED_URL)?.[1]
+    if (inner) {
+      let decoded = inner
+      try {
+        decoded = decodeURIComponent(inner)
+      } catch {
+        // 编码损坏就按原样判，判不出图片就放弃
+      }
+      if (/^https?:\/\//i.test(decoded) && IMAGE_EXT.test(decoded)) found.add(decoded)
+    }
+  }
+  return [...found]
 }

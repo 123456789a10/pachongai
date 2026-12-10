@@ -148,6 +148,31 @@ test('thinTextChars=0 关闭自动升级', async () => {
   assert.ok(!content.includes('已改用'), content)
 })
 
+test('默认后端本身就是 firecrawl 时，骨架重抓不再问它一遍', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'firecrawl' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: false })
+
+  let firecrawlCalls = 0
+  ctx.web.registerFetchProvider({
+    id: 'firecrawl',
+    available: () => true,
+    fetch: async (request) => {
+      firecrawlCalls += 1
+      return { url: request.url, status: 200, contentType: 'text/markdown', text: THIN.text }
+    },
+  })
+  ctx.web.registerFetchProvider(provider('chrome', { ...RICH, contentType: 'text/html; rendered' }))
+
+  const outcome = await ctx.tools.execute([{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/' } }], {})
+  const content = String(outcome[0]?.content ?? '')
+  assert.match(content, /已改用 chrome 重抓/)
+  assert.equal(firecrawlCalls, 1, '同一个后端不该被问第二遍')
+})
+
 test('contentChars 只数非空白字符', () => {
   assert.equal(contentChars('  \n\t '), 0)
   assert.equal(contentChars('ab cd\ne'), 5)

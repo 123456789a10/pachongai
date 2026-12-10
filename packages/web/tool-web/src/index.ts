@@ -124,25 +124,24 @@ export function apply(ctx: Context, config: Config): void {
     // 首选后端整体失败（例如 DeepSeek Fetch API 对某些站点直接 404）时，
     // 换下一个可用后端再试一次，而不是把整次调用判死
     let result: Awaited<ReturnType<typeof ctx.web.fetch>>
-    let fallback: string | undefined
+    let used = ctx.web.defaultFetchProvider()
     try {
       result = await ctx.web.fetch({ url }, signal)
     } catch (error) {
       if (signal.aborted) throw error
-      const other = ctx.web
-        .fetchProviders()
-        .find((item) => item.id !== ctx.web.defaultFetchProvider() && item.available())
+      const other = ctx.web.fetchProviders().find((item) => item.id !== used && item.available())
       if (!other) throw error
       result = await ctx.web.fetch({ url, provider: other.id }, signal)
-      fallback = other.id
+      used = other.id
     }
+    const fallback = used === ctx.web.defaultFetchProvider() ? undefined : used
 
     const text = await toText(result)
     if (thinTextChars <= 0 || contentChars(text) >= thinTextChars) return { result, text, switch: fallback }
 
-    // 按 UPGRADE_ORDER 依次试，取第一个能给出更完整正文的后端
+    // 按 UPGRADE_ORDER 依次试，取第一个能给出更完整正文的后端；刚用过的那个不再问一遍
     const candidates = UPGRADE_ORDER.map((id) => ctx.web.fetchProviders().find((item) => item.id === id))
-      .filter((item): item is NonNullable<typeof item> => item !== undefined && item.available() && item.id !== fallback)
+      .filter((item): item is NonNullable<typeof item> => item !== undefined && item.available() && item.id !== used)
 
     for (const renderer of candidates) {
       try {

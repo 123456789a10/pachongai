@@ -13,7 +13,10 @@
   name: '@coridis/web'
   config:
     searchProvider: 'deepseek-search-api'
-    fetchProvider: 'deepseek-fetch-api'
+    # DeepSeek Fetch 对中文政府站与新闻站基本只回导航骨架（实测 12 个目标站点
+    # 全部 97～2083 字符，慢的还要 12～14 秒），Firecrawl 同样的页面 1 秒内回
+    # 3000～58000 字符。因此默认走 Firecrawl，DeepSeek Fetch 留作兜底。
+    fetchProvider: 'firecrawl'
 
 # ---- 搜索后端 -------------------------------------------------------------
 

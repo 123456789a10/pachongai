@@ -48,21 +48,55 @@ function isHtml(contentType: string | undefined, text: string): boolean {
 }
 
 /** 已知能同时产出正文与 HTML 的抓取后端，骨架抓取时优先问它们。 */
-const HTML_CAPABLE = ['firecrawl', 'chrome']
+const HTML_CAPABLE = ['http', 'chrome', 'firecrawl']
 
 /**
  * 正文不足时的重抓顺序。
  *
- * Firecrawl 在远端渲染，实测比本机 Chrome 快 5～10 倍（0.8～1 秒对 5～10 秒），
- * 内容还更完整：Chrome 导出的 DOM 经正文清洗后常丢掉列表项，Firecrawl 的
- * onlyMainContent 反而保留得更多。Chrome 留作兜底——Firecrawl 未配置凭据、
- * 余额不足或被站点拒绝时仍能拿到页面。
+ * 直连（`http`）零成本、无配额，且中文政府站与新闻站多为服务端渲染，直连就能
+ * 拿到完整 HTML，实测 73～733 ms，因此排在第一位。它拿不到依赖 JS 渲染的内容，
+ * 那时再升级。
+ *
+ * Chrome 排第二：本机渲染不要钱、不限次，代价是慢（5～15 秒）。Firecrawl 远端
+ * 渲染更快（0.8～1 秒）且内容更完整，但按次计费、有配额上限，因此只在 Chrome
+ * 也拿不到内容时才用——积分耗尽后它会直接 402，排在前面只会白等一次失败。
  */
-const UPGRADE_ORDER = ['firecrawl', 'chrome']
+const UPGRADE_ORDER = ['http', 'chrome', 'firecrawl']
 
 /** 计数正文里真正有内容的字符，用于判断静态抓取是否只拿到页脚骨架。 */
 export function contentChars(text: string): number {
   return text.replace(/\s+/gu, '').length
+}
+
+/**
+ * 正文里长度够、像标题的链接数。
+ *
+ * 绝对字数分不出「服务端渲染但内容少」和「列表靠 JS 拼出来、只剩导航」：
+ * 中国政府网最新政策页清洗后有 491 字，看着不算空，但那 491 字全是页眉页脚，
+ * 49 个链接里只有 4 个超过 8 字。服务端渲染的同类页面有 16～254 个长链接
+ * （统计局 59、财政部 27、中新网 254），因此长链接数比总字数可靠得多。
+ */
+export function substantiveLinks(html: string): number {
+  const anchors = html.match(/<a\b[^>]*>([\s\S]*?)<\/a>/gi) ?? []
+  return anchors.filter((anchor) => {
+    const label = anchor.replace(/<[^>]+>/g, '').replace(/\s+/gu, '').length
+    return label >= 8
+  }).length
+}
+
+/**
+ * 判定「只拿到空壳」。
+ *
+ * 判据是「没有像标题的链接，正文也不多」。只看字数会漏掉最典型的一类：
+ * 中国政府网最新政策页清洗后还有 491 字，看着不算空，但那全是页眉页脚——
+ * 49 个链接里只有 4 个超过 8 字。反过来，长链接一旦有十几个，就说明条目已经
+ * 渲染出来了（实测统计局 59、财政部 27、中新网 254），不必再看字数。
+ *
+ * 字数门槛取两倍：短公告、单条通知可能只有一两百字，但也不会长链接稀少，
+ * 这里放宽是为了宁可多给一次机会，也不把真实内容判成空壳。
+ */
+export function looksShell(html: string, text: string, thinTextChars: number): boolean {
+  return substantiveLinks(html) < 8 && contentChars(text) < thinTextChars * 2
 }
 
 /**
@@ -137,7 +171,14 @@ export function apply(ctx: Context, config: Config): void {
     const fallback = used === ctx.web.defaultFetchProvider() ? undefined : used
 
     const text = await toText(result)
-    if (thinTextChars <= 0 || contentChars(text) >= thinTextChars) return { result, text, switch: fallback }
+    // 直连拿到的原文是判断「空壳」的依据：清洗后的正文会丢掉链接标签，
+    // 只剩导航文字，看不出这一页到底有没有内容
+    const shell =
+      thinTextChars > 0 &&
+      (isHtml(result.contentType, result.text)
+        ? looksShell(result.text, text, thinTextChars)
+        : contentChars(text) < thinTextChars)
+    if (!shell) return { result, text, switch: fallback }
 
     // 按 UPGRADE_ORDER 依次试，取第一个能给出更完整正文的后端；刚用过的那个不再问一遍
     const candidates = UPGRADE_ORDER.map((id) => ctx.web.fetchProviders().find((item) => item.id === id))
@@ -202,7 +243,7 @@ export function apply(ctx: Context, config: Config): void {
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。要按 CSS 选择器批量抽取时直接用 crawl_pages：选择器不匹配时它的回执会带上页面结构骨架，不必先用本工具探路。默认由 DeepSeek Fetch API 抓取；默认后端抓取失败、或静态抓取只拿到页面骨架时会自动改用渲染后端（Firecrawl，失败再退到本机 Chrome）重抓。命中 robots.txt 禁止时不会发起请求；返回验证页或登录墙时报失败，不会绕过。',
+            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。要按 CSS 选择器批量抽取时直接用 crawl_pages：选择器不匹配时它的回执会带上页面结构骨架，不必先用本工具探路。默认由 HTTP 直连抓取（零成本、最快）；直连失败、或只拿到依赖 JS 渲染的空壳时会自动升级到本机 Chrome，再退到 Firecrawl 重抓。命中 robots.txt 禁止时不会发起请求；返回验证页或登录墙时报失败，不会绕过。',
           parameters: {
             type: 'object',
             properties: {
@@ -210,7 +251,7 @@ export function apply(ctx: Context, config: Config): void {
               provider: {
                 type: 'string',
                 description:
-                  '抓取后端：chrome（本机渲染，慢但能拿到 JS 内容）、firecrawl（远端渲染，适合静态与 Chrome 都失败的站点）；省略则用默认后端',
+                  '抓取后端：http（直连，零成本最快，默认）、firecrawl（远端渲染，适合直连只拿到空壳的站点）、chrome（本机渲染，慢但能拿到 JS 内容）；省略则用默认后端',
               },
               format: {
                 type: 'string',

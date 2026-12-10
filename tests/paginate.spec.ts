@@ -201,13 +201,13 @@ test('没有渲染后端时自动退回默认后端，不因缺 chrome 失败', 
   }
 })
 
-test('有 firecrawl 时优先用它取 HTML，而不是本机 chrome', async () => {
+test('有 chrome 时优先用它取 HTML，不消耗 Firecrawl 配额', async () => {
   const { server, base } = await startServer()
   try {
     const ctx = await setup()
     const calls: string[] = []
     const html = `<html><body><ul class="list"><li><a href="/d/1">标题1</a></li></ul></body></html>`
-    for (const id of ['chrome', 'firecrawl']) {
+    for (const id of ['firecrawl', 'chrome']) {
       ctx.web.registerFetchProvider({
         id,
         available: () => true,
@@ -224,26 +224,26 @@ test('有 firecrawl 时优先用它取 HTML，而不是本机 chrome', async () 
       max_pages: 1,
     })
     assert.equal(result.isError, undefined, result.content)
-    assert.deepEqual(calls, ['firecrawl'], 'firecrawl 可用时不该起 Chrome')
+    assert.deepEqual(calls, ['chrome'], 'Chrome 可用时不该消耗 Firecrawl 配额')
   } finally {
     server.close()
   }
 })
 
-test('firecrawl 抓取失败时退到 chrome，单页失败不中断翻页', async () => {
+test('chrome 抓取失败时退到 firecrawl，单页失败不中断翻页', async () => {
   const { server, base } = await startServer()
   try {
     const ctx = await setup()
     const html = `<html><body><ul class="list"><li><a href="/d/1">标题1</a></li></ul></body></html>`
     ctx.web.registerFetchProvider({
-      id: 'firecrawl',
+      id: 'chrome',
       available: () => true,
       async fetch() {
-        throw new Error('Firecrawl 402：余额不足')
+        throw new Error('Chrome 启动失败')
       },
     })
     ctx.web.registerFetchProvider({
-      id: 'chrome',
+      id: 'firecrawl',
       available: () => true,
       async fetch(request) {
         return { url: request.url, status: 200, contentType: 'text/html', text: html }

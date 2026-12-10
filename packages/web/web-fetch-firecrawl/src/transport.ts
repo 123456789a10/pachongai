@@ -68,10 +68,9 @@ export async function postScrape(
   if (!response.ok) {
     const detail = await errorMessage(response)
     const hint = retryable(response.status) ? '（可稍后重试）' : ''
-    throw new WebError(
-      `Firecrawl ${response.status}：${detail}${hint}`,
-      'WEB_PROVIDER_ERROR',
-    )
+    // 402 是余额不足：额度按账号计，重试不会自愈，要能让 provider 记住并退出选择
+    const code = response.status === 402 ? 'WEB_PROVIDER_UNAVAILABLE' : 'WEB_PROVIDER_ERROR'
+    throw new WebError(`Firecrawl ${response.status}：${detail}${hint}`, code)
   }
 
   return await response.json()

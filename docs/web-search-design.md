@@ -158,7 +158,8 @@ packages/web/
 |---|---|---|
 | 搜索默认后端 | `web-search` | `<vendor>-search-api`，当前为 `deepseek-search-api` |
 | 追加搜索后端 | `web-search-<vendor>` | `<vendor>-search-api`，如 `serper-search-api`、`tavily-search-api` |
-| 抓取默认后端 | `web-fetch-deepseek` | `deepseek-fetch-api` |
+| 直连抓取后端（默认） | `web-fetch-http` | `http` |
+| 托管抓取后端 | `web-fetch-deepseek` | `deepseek-fetch-api` |
 | 渲染抓取后端 | `web-render-chrome` | `chrome` |
 | 远端渲染后端 | `web-fetch-firecrawl` | `firecrawl` |
 
@@ -392,7 +393,7 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
 - id: web
   name: '@coridis/web'
   config:
-    fetchProvider: 'firecrawl'
+    fetchProvider: 'http'
     searchProvider: 'deepseek-search-api'
     fetchCacheSize: 64
 
@@ -418,6 +419,12 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
     searchDepth: basic
 
 # ---- 抓取后端 ----
+- id: web-fetch-http
+  name: '@coridis/web-fetch-http'
+  config:
+    userAgent: coridis-bot/0.1
+    acceptLanguage: zh-CN,zh;q=0.9,en;q=0.8
+
 - id: web-fetch-deepseek
   name: '@coridis/web-fetch-deepseek'
   config:
@@ -455,18 +462,23 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
 自动使用它，注册多个时必须显式配置。默认后端抛错时，`web_fetch` 会按注册顺序换下一个
 可用后端重试，并在结果里注明换成了哪个。
 
-三个抓取后端的输出形态不同，按用途挑：
+四个抓取后端的输出形态与成本不同，按用途挑：
 
-| 后端 | id | 返回 | 适用 |
-|---|---|---|---|
-| DeepSeek Fetch API | `deepseek-fetch-api` | 页面 Markdown | 直接读正文、给模型总结 |
-| 本机无头 Chrome | `chrome` | 渲染后的 HTML | 需要 CSS 选择器抽取、依赖 JS 的页面 |
-| Firecrawl | `firecrawl` | Markdown 或 HTML | 前两者都失败的站点；远端渲染，不受本机网络影响 |
+| 后端 | id | 返回 | 成本 | 适用 |
+|---|---|---|---|---|
+| HTTP 直连 | `http` | 原始 HTML | 零 | 服务端渲染的站点（中文政府站、新闻站大多如此） |
+| 本机无头 Chrome | `chrome` | 渲染后的 HTML | 零（耗时 5～15 秒） | 依赖 JS 的页面 |
+| Firecrawl | `firecrawl` | Markdown 或 HTML | 按次计费 | 前两者都失败的站点 |
+| DeepSeek Fetch API | `deepseek-fetch-api` | 页面 Markdown | 按次计费 | 直接读正文、给模型总结 |
+
+默认后端是 `http`：自己发请求、自己按响应头与 `<meta>` 声明的字符集解码，
+零成本、无配额，实测中文政府站 73～733 ms。它拿不到依赖 JS 渲染的内容，
+那类页面由工具自动升级。
 
 `WebFetchRequest.format` 区分要正文还是要 HTML：能同时产出两者的后端（Firecrawl）
 据此切换 `formats` 与 `onlyMainContent`，其余后端按自身能力返回，消费者据
 `contentType` 判断实际拿到的是什么。`format=outline` 要 HTML 时按
-`firecrawl` → `chrome` → 其余后端的顺序询问，避免先向只回正文的后端白跑一次。
+`http` → `chrome` → `firecrawl` → 其余后端的顺序询问，避免先向只回正文的后端白跑一次。
 
 `web_fetch` 拿到 HTML 时会先经 `ctx.html.text()` 清洗成「标题 + 正文」再交给模型：
 整页 DOM 动辄几百 KB 的标签噪声，模型既读不起也读不懂。实测新浪首页 385 KB DOM
@@ -485,28 +497,34 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
 这两处是实测补的：统计局列表页的选择器试错从每次 3 轮降到 1 轮，同一任务从 34 秒
 降到 13 秒。
 
-静态后端常常只拿到服务端渲染的骨架：栏目列表靠 JS 填充时，返回的 HTML 里只剩页脚
-版权信息，却照样是 HTTP 200。实测国家统计局 `www.stats.gov.cn/sj/zxfb/` 经
-DeepSeek Fetch 只有 108 字节（纯页脚），模型会误判为「页面没内容」。因此正文清洗后
-不足 `thinTextChars`（默认 400 字）时，按 `firecrawl` → `chrome` 的顺序找渲染后端重抓：
+直连只拿到服务端渲染的空壳时也会升级：栏目列表靠 JS 填充时，返回的 HTML 里只剩
+页眉页脚，却照样是 HTTP 200。实测中国政府网 `www.gov.cn/zhengce/zuixin/` 直连
+清洗后 491 字，看着不算空，但那 491 字全是导航——49 个链接里只有 4 个超过 8 字。
+因此判据不是字数，而是**像标题的链接数**：
 
-```text
-静态抓取内容过少，已改用 firecrawl 重抓
-HTTP 200 text/markdown
-
-数据发布 - 国家统计局
-…（完整列表）
+```ts
+looksShell(html, text, thinTextChars) =
+  substantiveLinks(html) < 8 && contentChars(text) < thinTextChars * 2
 ```
 
-Firecrawl 排在 Chrome 前面是因为实测差距明显：同一页面远端渲染 0.8～1.2 秒返回，
-本机 Chrome 要 5～10 秒；内容也更完整，Chrome 导出的 DOM 经正文清洗后常丢掉列表项，
-Firecrawl 的 `onlyMainContent` 反而保留得更多。这一项直接决定选择器试错的成本——
-每轮试错都要重抓同一页。国家统计局列表页的端到端从 36 秒降到 14.5 秒，
-`crawl_pages` 单次调用从 5.8 秒降到 1.5 秒。Chrome 留作兜底：Firecrawl 未配置凭据、
-余额不足或被站点拒绝时仍能拿到页面。
+长链接一旦有十几个，就说明条目已经渲染出来了（实测统计局 59、财政部 27、中新网
+254），不必再看字数。命中空壳时按 `chrome` → `firecrawl` 的顺序重抓：
+
+```text
+静态抓取内容过少，已改用 chrome 重抓
+HTTP 200 text/html; rendered
+
+最新政策_政策_中国政府网
+中共中央办公厅 国务院办公厅关于深入推进基础教育高质量发展的意见 2026-12-02
+…
+```
+
+Chrome 排在 Firecrawl 前面是因为本机渲染不要钱、不限次，而 Firecrawl 按次计费、
+有配额上限——积分耗尽后它会直接返回 402。Firecrawl 因此只在 Chrome 也拿不到内容
+时才用；provider 记住 402 后 `available()` 转 false，后续调用不再白等一次失败。
 
 四条边界：显式传 `provider` 时完全尊重调用方；候选后端逐个试，第一个给出更完整正文的
-胜出；候选都失败时退回静态结果，只有用户取消才抛出；`thinTextChars: 0` 可整体关闭。
+胜出；候选都失败时退回直连结果，只有用户取消才抛出；`thinTextChars: 0` 可整体关闭。
 
 默认后端**整体失败**（不是内容偏少，而是抛错，例如 DeepSeek Fetch API 对某些站点直接
 返回 404）时，换下一个可用抓取后端再试一次，并在结果开头注明：
@@ -527,14 +545,16 @@ Firecrawl 按次计费，额度按账号计。实测一轮 7 题跑分里，同�
 是重复 URL——选择器每改一次就重抓同一页，`www.stats.gov.cn/sj/zxfb/` 在历史记录里
 被抓过 42 次。这类开销对结果没有任何贡献，却照样扣费。
 
-两层保护：
+三层保护：
 
+- **默认走零成本的直连后端**：`http` 不发远端请求、无配额，服务端渲染的站点根本
+  碰不到计费后端。这是最有效的一层。
 - **接缝层 LRU 缓存**：`ctx.web.fetch()` 对同一 `(后端, 格式, URL)` 复用已完成的
   结果（`fetchCacheSize`，默认 64）。只缓存成功结果，抛错不留条目；键里带后端 id
   与格式，切换后端或改要 HTML 都不会拿到另一份产物。缓存只在进程内，不落盘。
-- **Firecrawl 自带两道闸**：`.pdf` 地址直接拒绝——PDF 按**页**计费，一本几百页的
-  年鉴一次就能吃掉整月配额；`maxCalls` 限制单进程累计计费次数，达到上限后
-  `available()` 转 false，工具自动改用其他后端。
+- **Firecrawl 自带三道闸**：`.pdf` 地址直接拒绝——PDF 按**页**计费，一本几百页的
+  年鉴一次就能吃掉整月配额；`maxCalls` 限制单进程累计计费次数；收到 402（额度耗尽）
+  后记住并让 `available()` 转 false，后续调用不再白等一次失败。
 
 PDF 也因此明确不在抓取范围内：本地解析需要引入 pdf.js 一类的重依赖，而按页计费的
 远端路径不可接受。需要 PDF 里的数据时，改抓该 PDF 所在页面的文字说明。
@@ -664,6 +684,7 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/web-search-relevance.spec.ts` | 查询语言判定、匹配单元切分、相关性只看前 5 条 |
 | `tests/web-search-memory.spec.ts` | `.dsh` 写入与恢复、损坏回退、未知版本只读 |
 | `tests/web-provider.spec.ts` | 抓取 provider 的选择、配置缺失与歧义 |
+| `tests/web-fetch-http.spec.ts` | 直连抓取、GBK/GB2312 解码、二进制拒绝、体积上限 |
 | `tests/web-cache.spec.ts` | 同 URL 命中缓存、格式与后端隔离、容量淘汰、失败不缓存 |
 | `tests/firecrawl-guard.spec.ts` | PDF 地址拒绝且不发请求、`maxCalls` 上限与退出选择 |
 | `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果 |

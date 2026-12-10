@@ -85,6 +85,9 @@
       "@coridis/web-fetch-deepseek": [
         "packages/web/web-fetch-deepseek/src/index.ts"
       ],
+      "@coridis/web-fetch-http": [
+        "packages/web/web-fetch-http/src/index.ts"
+      ],
       "@coridis/web-render-chrome": [
         "packages/web/web-render-chrome/src/index.ts"
       ],

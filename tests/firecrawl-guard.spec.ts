@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { Context } from '@deepseek-ai/cordis'
+import Web from '@coridis/web'
 import { FirecrawlFetchProvider } from '../packages/web/web-fetch-firecrawl/src/provider.ts'
 
 const signal = new AbortController().signal
@@ -76,6 +78,34 @@ test('maxCalls=0 表示不限', async () => {
       await item.fetch({ url: `https://x.test/${index}` }, signal)
     }
     assert.equal(item.available(), true)
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('额度耗尽（402）后退出选择，不再反复白等', async () => {
+  const item = provider()
+  let attempts = 0
+  const original = globalThis.fetch
+  globalThis.fetch = (async () => {
+    attempts += 1
+    return new Response(JSON.stringify({ error: 'Insufficient credits' }), {
+      status: 402,
+      headers: { 'content-type': 'application/json' },
+    })
+  }) as typeof fetch
+
+  try {
+    const ctx = new Context()
+    await ctx.plugin(Web, { fetchProvider: 'firecrawl' })
+    ctx.web.registerFetchProvider(item)
+
+    await assert.rejects(() => ctx.web.fetch({ url: 'https://x.test/a' }, signal), /Insufficient credits/)
+    assert.equal(item.available(), false, '402 不会自愈，应记住并退出后端选择')
+
+    // 接缝按 available() 选后端，第二次调用会在选择阶段就报不可用
+    await assert.rejects(() => ctx.web.fetch({ url: 'https://x.test/b' }, signal), /不可用/)
+    assert.equal(attempts, 1, '第二次不该再打到接口')
   } finally {
     globalThis.fetch = original
   }

@@ -13,10 +13,9 @@
   name: '@coridis/web'
   config:
     searchProvider: 'deepseek-search-api'
-    # DeepSeek Fetch 对中文政府站与新闻站基本只回导航骨架（实测 12 个目标站点
-    # 全部 97～2083 字符，慢的还要 12～14 秒），Firecrawl 同样的页面 1 秒内回
-    # 3000～58000 字符。因此默认走 Firecrawl，DeepSeek Fetch 留作兜底。
-    fetchProvider: 'firecrawl'
+    # 直连抓取自己发请求、自己解码，零成本、无配额，实测中文政府站 73～733 ms。
+    # 它拿不到依赖 JS 渲染的内容，那类页面由工具自动升级到 Firecrawl / Chrome。
+    fetchProvider: 'http'
     # 同一 URL 的抓取结果留在进程内复用。模型每改一次选择器就要重抓同一页，
     # 实测同一轮任务里 34% 的抓取是重复 URL；Firecrawl 按次计费，这部分全是白花。
     fetchCacheSize: 64
@@ -52,6 +51,16 @@
 
 # ---- 抓取后端 -------------------------------------------------------------
 
+# 直连抓取：零成本、无配额，作为默认后端。中文政府站与新闻站多为服务端渲染，
+# 直连就能拿到完整 HTML；依赖 JS 的页面由工具升级到 Firecrawl / Chrome。
+- id: web-fetch-http
+  name: '@coridis/web-fetch-http'
+  config:
+    userAgent: coridis-bot/0.1
+    acceptLanguage: zh-CN,zh;q=0.9,en;q=0.8
+    timeoutMs: 20000
+    maxBytesMb: 8
+
 - id: web-fetch-deepseek
   name: '@coridis/web-fetch-deepseek'
   config:
@@ -59,9 +68,9 @@
     baseUrlEnv: DEEPSEEK_BASE_URL
     timeoutMs: 30000
 
-# Firecrawl 作为第二个抓取后端：DeepSeek Fetch 对部分站点直接 404，或静态抓取
-# 只剩骨架时由工具自动换过来。未配置 FIRECRAWL_API_KEY 时它不参与选择。
-# 远端渲染比本机 Chrome 慢，但不受本机网络与浏览器状态影响。
+# Firecrawl 作为渲染兜底：直连只拿到骨架、或直连失败时由工具自动换过来。
+# 未配置 FIRECRAWL_API_KEY 时它不参与选择。远端渲染比本机 Chrome 慢，
+# 但不受本机网络与浏览器状态影响，且按次计费，只在必要时使用。
 - id: web-fetch-firecrawl
   name: '@coridis/web-fetch-firecrawl'
   config:

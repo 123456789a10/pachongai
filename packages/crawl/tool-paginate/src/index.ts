@@ -96,8 +96,8 @@ function normalize(url: string): string {
 /** 单个单元格的字符上限：一列超长文本（整段正文、一长串 class）不该吃掉整份回执。 */
 const MAX_CELL = 400
 
-/** 能产出 HTML 的抓取后端，按快慢排序；抽取依赖标签，必须问它们。 */
-const HTML_CAPABLE = ['firecrawl', 'chrome']
+/** 能产出 HTML 的抓取后端，按成本与快慢排序；抽取依赖标签，必须问它们。 */
+const HTML_CAPABLE = ['http', 'chrome', 'firecrawl']
 
 /**
  * 按字符预算裁剪表格：整行整行地留，不切半行。
@@ -134,11 +134,12 @@ export function apply(ctx: Context, config: Config): void {
   const timeBudgetMs = config.timeBudgetMs ?? 60_000
 
   /**
-   * 分页抽取依赖 CSS 选择器，需要 HTML，而默认抓取后端通常返回 Markdown。
-   * 因此先试能产出 HTML 的渲染后端，只有在都不可用时才退回装配里的默认后端。
+   * 分页抽取依赖 CSS 选择器，需要 HTML，而只回正文的后端给不了。
    *
-   * Firecrawl 在远端渲染，实测比本机 Chrome 快 5～10 倍；选择器试错时每轮都要
-   * 重抓同一页，这个差距会按试错次数放大。Chrome 留作兜底。
+   * 顺序按成本：直连（`http`）零成本且中文政府站多为服务端渲染，实测 73～733 ms；
+   * Chrome 本机渲染不要钱、不限次，慢一些；Firecrawl 最快也最完整，但按次计费、
+   * 有配额上限，积分耗尽后直接 402，因此排在最后。选择器试错时每轮都要重抓
+   * 同一页，这个顺序能保证重试不烧配额。
    */
   const fetchPage = async (
     url: string,
@@ -168,7 +169,7 @@ export function apply(ctx: Context, config: Config): void {
       defineTool<Args, string>({
         name: 'crawl_pages',
         description:
-          '按分页规则连续抓取多页并汇总成一张表。优先用能产出 HTML 的渲染后端（Firecrawl，不可用时退到本机 Chrome），因此可按 CSS 选择器抽取；都没有时退回默认抓取后端。选择器没猜中时回执会带上该页的结构骨架，直接按骨架改选择器重试即可，不必先用 web_fetch 探路。url 含 {page} 时按页码自增翻页，page.mode=next 时跟随下一页链接；只抓一页时给页面地址即可。每页先过 robots.txt，每行自动附带 _source_url、_fetched_at 与本次 robots 判定 _robots。表格回执有字符上限，超出只返回前面的行并在汇总里说明；要完整数据请用 format=json 再交给 export_rows。',
+          '按分页规则连续抓取多页并汇总成一张表。优先用能产出 HTML 的抓取后端（HTTP 直连，零成本最快；直连拿不到 JS 内容时退到本机 Chrome，再退到 Firecrawl），因此可按 CSS 选择器抽取；都没有时退回默认抓取后端。选择器没猜中时回执会带上该页的结构骨架，直接按骨架改选择器重试即可，不必先用 web_fetch 探路。url 含 {page} 时按页码自增翻页，page.mode=next 时跟随下一页链接；只抓一页时给页面地址即可。每页先过 robots.txt，每行自动附带 _source_url、_fetched_at 与本次 robots 判定 _robots。表格回执有字符上限，超出只返回前面的行并在汇总里说明；要完整数据请用 format=json 再交给 export_rows。',
         parameters: {
           type: 'object',
           properties: {
@@ -198,7 +199,7 @@ export function apply(ctx: Context, config: Config): void {
             provider: {
               type: 'string',
               description:
-                '抓取后端；省略时优先 firecrawl（返回 HTML 供 CSS 选择器抽取，不可用时退到 chrome），都没有才退回默认后端',
+                '抓取后端；省略时优先 http（直连，零成本最快，返回 HTML 供 CSS 选择器抽取），不可用时依次退到 chrome、firecrawl，都没有才退回默认后端',
             },
             format: { type: 'string', description: 'tsv（默认）或 json' },
             plan: {

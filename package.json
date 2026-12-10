@@ -51,6 +51,7 @@
     "@coridis/web": "workspace:*",
     "@coridis/web-fetch-deepseek": "workspace:*",
     "@coridis/web-fetch-firecrawl": "workspace:*",
+    "@coridis/web-fetch-http": "workspace:*",
     "@coridis/web-render-chrome": "workspace:*",
     "@coridis/web-search": "workspace:*",
     "@coridis/web-search-serper": "workspace:*",

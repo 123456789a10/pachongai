@@ -7,7 +7,7 @@ import ToolsPlugin from '@coridis/tools'
 import WebPlugin from '../packages/web/web/src/index.ts'
 import RobotsPlugin from '../packages/web/robots/src/index.ts'
 import CheerioParser from '../packages/html/html-cheerio/src/index.ts'
-import { apply as applyWebTool, contentChars } from '../packages/web/tool-web/src/index.ts'
+import { apply as applyWebTool, contentChars, looksShell, substantiveLinks } from '../packages/web/tool-web/src/index.ts'
 
 const RICH = { text: '<!doctype html><html><body><div>正文第一段 正文第二段</div></body></html>' }
 const THIN = { text: '<!doctype html><html><body><div>页脚</div></body></html>' }
@@ -49,37 +49,53 @@ async function setup(options: { thinTextChars?: number } = {}): Promise<Setup> {
   }
 }
 
-test('同时有 firecrawl 与 chrome 时优先 firecrawl：它更快，且不限流', async () => {
+test('同时有 chrome 与 firecrawl 时优先 chrome：本机渲染不烧配额', async () => {
   const { register, run } = await setup()
   register(provider('statik', THIN))
-  let chromeCalls = 0
+  register(provider('chrome', { ...RICH, contentType: 'text/html; rendered' }))
+  let firecrawlCalls = 0
   register({
-    ...provider('chrome', { ...RICH, contentType: 'text/html; rendered' }),
+    ...provider('firecrawl', { ...RICH, contentType: 'text/markdown' }),
     fetch: async (request) => {
-      chromeCalls += 1
-      return { url: request.url, status: 200, contentType: 'text/html; rendered', text: RICH.text }
+      firecrawlCalls += 1
+      return { url: request.url, status: 200, contentType: 'text/markdown', text: RICH.text }
+    },
+  })
+
+  const content = await run('https://www.stats.gov.cn/sj/zxfb/')
+  assert.match(content, /已改用 chrome 重抓/)
+  assert.equal(firecrawlCalls, 0, 'Chrome 成功时不该消耗 Firecrawl 配额')
+})
+
+test('chrome 也拿不到内容时才退到 firecrawl', async () => {
+  const { register, run } = await setup()
+  register(provider('statik', THIN))
+  register({
+    ...provider('chrome', RICH),
+    fetch: async () => {
+      throw new Error('Chrome 启动失败')
     },
   })
   register(provider('firecrawl', { ...RICH, contentType: 'text/markdown' }))
 
   const content = await run('https://www.stats.gov.cn/sj/zxfb/')
   assert.match(content, /已改用 firecrawl 重抓/)
-  assert.equal(chromeCalls, 0, 'firecrawl 成功时不该再起 Chrome 进程')
+  assert.match(content, /正文第一段/)
 })
 
-test('firecrawl 失败时退回 chrome，不是空手而归', async () => {
+test('chrome 抛错时退回 firecrawl，不是空手而归', async () => {
   const { register, run } = await setup()
   register(provider('statik', THIN))
   register({
-    ...provider('firecrawl', RICH),
+    ...provider('chrome', RICH),
     fetch: async () => {
-      throw new Error('Firecrawl 402：余额不足')
+      throw new Error('Chrome 启动失败')
     },
   })
-  register(provider('chrome', { ...RICH, contentType: 'text/html; rendered' }))
+  register(provider('firecrawl', { ...RICH, contentType: 'text/markdown' }))
 
   const content = await run('https://www.stats.gov.cn/sj/zxfb/')
-  assert.match(content, /已改用 chrome 重抓/)
+  assert.match(content, /已改用 firecrawl 重抓/)
   assert.match(content, /正文第一段/)
 })
 
@@ -176,4 +192,76 @@ test('默认后端本身就是 firecrawl 时，骨架重抓不再问它一遍', 
 test('contentChars 只数非空白字符', () => {
   assert.equal(contentChars('  \n\t '), 0)
   assert.equal(contentChars('ab cd\ne'), 5)
+})
+
+test('substantiveLinks 只数标签够长的链接', () => {
+  const html = '<a href="/a">首页</a><a href="/b">2026年11月份居民消费价格同比上涨0.6%</a>'
+  assert.equal(substantiveLinks(html), 1)
+})
+
+test('导航骨架判为空壳：正文不少但只有零星长链接', () => {
+  // 中国政府网最新政策页的形态：491 字导航，49 个链接里 4 个够长
+  const anchors = Array.from({ length: 45 }, (_, i) => `<a href="/n${i}">导航</a>`).join('')
+  const titles = ['中华人民共和国国务院部门网站导航', '全国人民代表大会官方网站入口', '中国人民政治协商会议网站', '最高人民法院官方门户网站']
+    .map((t) => `<a href="/t">${t}</a>`)
+    .join('')
+  const html = `<!doctype html><html><body>${anchors}${titles}</body></html>`
+
+  assert.equal(substantiveLinks(html), 4)
+  assert.equal(looksShell(html, '首页 简 繁 EN 登录 个人中心 退出 邮箱', 400), true)
+})
+
+test('服务端渲染的列表页不算空壳，即使正文偏短', () => {
+  const titles = Array.from({ length: 12 }, (_, i) => `第 ${i} 条关于促进民营经济发展壮大的政策文件完整标题`)
+  const html = `<!doctype html><html><body>${titles.map((t) => `<a href="/n">${t}</a>`).join('')}</body></html>`
+
+  // 清洗后的正文包含全部链接文字，这正是「有内容」的证据
+  assert.equal(looksShell(html, titles.join(' '), 400), false)
+})
+
+test('长链接稀少时放宽字数门槛，导航页即便四百多字也算空壳', () => {
+  // 中国政府网最新政策页清洗后 430 字左右，单看字数会被当成真实内容
+  const nav = Array.from({ length: 45 }, (_, i) => `<a href="/n${i}">导航</a>`).join('')
+  const html = `<!doctype html><html><body>${nav}${'页眉页脚'.repeat(60)}</body></html>`
+
+  assert.equal(looksShell(html, '页眉页脚'.repeat(60), 400), true)
+})
+
+test('正文充足时不论链接多少都不算空壳', () => {
+  assert.equal(looksShell('<html><body><p>正文</p></body></html>', '正文'.repeat(400), 400), false)
+})
+
+test('直连只拿到 JS 空壳时升级到渲染后端', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'http' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: false })
+
+  const nav = Array.from({ length: 20 }, (_, i) => `<a href="/n${i}">导航</a>`).join('')
+  ctx.web.registerFetchProvider({
+    id: 'http',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      text: `<!doctype html><html><body>${nav} 首页 登录 退出</body></html>`,
+    }),
+  })
+  ctx.web.registerFetchProvider({
+    id: 'firecrawl',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'text/markdown',
+      text: `最新政策\n\n${'政策正文'.repeat(300)}`,
+    }),
+  })
+
+  const outcome = await ctx.tools.execute([{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/' } }], {})
+  const content = String(outcome[0]?.content ?? '')
+  assert.match(content, /已改用 firecrawl 重抓/)
 })

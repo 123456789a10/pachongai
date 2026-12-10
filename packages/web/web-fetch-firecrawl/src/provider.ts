@@ -23,10 +23,13 @@ function isPdfUrl(url: string): boolean {
 export class FirecrawlFetchProvider implements WebFetchProvider {
   readonly id = FIRECRAWL_FETCH_PROVIDER_ID
   private calls = 0
+  /** 额度耗尽后置位：402 不会自愈，重试只是白等一次失败。 */
+  private exhausted = false
 
   constructor(private readonly options: FirecrawlOptions) {}
 
   available(): boolean {
+    if (this.exhausted) return false
     if (this.options.apiKey.length === 0) return false
     const max = this.options.maxCalls ?? 0
     return max <= 0 || this.calls < max
@@ -41,7 +44,14 @@ export class FirecrawlFetchProvider implements WebFetchProvider {
     }
     this.calls += 1
     const format = request.format === 'html' ? 'html' : 'markdown'
-    const payload = await postScrape(this.options, request.url, { format }, signal)
+    let payload: unknown
+    try {
+      payload = await postScrape(this.options, request.url, { format }, signal)
+    } catch (error) {
+      // 402 意味着本月额度已用尽，记下来让后续调用直接跳过本后端
+      if (error instanceof WebError && error.code === 'WEB_PROVIDER_UNAVAILABLE') this.exhausted = true
+      throw error
+    }
     const data = isRecord(payload) && isRecord(payload['data']) ? payload['data'] : undefined
     const text = typeof data?.[format] === 'string' ? (data[format] as string) : undefined
     if (text === undefined) {

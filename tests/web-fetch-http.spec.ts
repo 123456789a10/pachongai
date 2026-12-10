@@ -1,0 +1,133 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { Context } from '@deepseek-ai/cordis'
+import Web from '@coridis/web'
+import { HttpFetchProvider, decode, isTextual } from '../packages/web/web-fetch-http/src/index.ts'
+
+const signal = new AbortController().signal
+
+function provider(overrides: Partial<{ timeoutMs: number; maxBytes: number }> = {}) {
+  return new HttpFetchProvider({
+    timeoutMs: overrides.timeoutMs ?? 5_000,
+    maxBytes: overrides.maxBytes ?? 1024 * 1024,
+    userAgent: 'coridis-test/0.1',
+    acceptLanguage: 'zh-CN,zh;q=0.9',
+  })
+}
+
+/** 用本地构造的响应替换 fetch，避免测试访问网络。 */
+function stubFetch(response: () => Response): () => void {
+  const original = globalThis.fetch
+  globalThis.fetch = (async () => response()) as typeof fetch
+  return () => {
+    globalThis.fetch = original
+  }
+}
+
+test('直连返回 HTML 原文与状态码', async () => {
+  const restore = stubFetch(
+    () =>
+      new Response('<html><body><h1>标题</h1></body></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      }),
+  )
+  try {
+    const result = await provider().fetch({ url: 'https://x.test/' }, signal)
+    assert.equal(result.status, 200)
+    assert.match(result.text, /标题/)
+  } finally {
+    restore()
+  }
+})
+
+test('GBK 页面按 meta 声明的字符集解码，不出现乱码', async () => {
+  // 「中文」的 GBK 编码
+  const gbk = new Uint8Array([0xd6, 0xd0, 0xce, 0xc4])
+  const html = Buffer.concat([
+    Buffer.from('<html><head><meta charset="gbk"></head><body>'),
+    Buffer.from(gbk),
+    Buffer.from('</body></html>'),
+  ])
+  const restore = stubFetch(() => new Response(html, { status: 200, headers: { 'content-type': 'text/html' } }))
+  try {
+    const result = await provider().fetch({ url: 'https://x.test/' }, signal)
+    assert.match(result.text, /中文/)
+  } finally {
+    restore()
+  }
+})
+
+test('响应头 charset 优先于 meta', () => {
+  const utf8 = new TextEncoder().encode('<meta charset="gbk">中文')
+  assert.equal(decode(utf8, 'text/html; charset=utf-8'), '<meta charset="gbk">中文')
+})
+
+test('gb2312 与 gbk 都按 gb18030 超集解码', () => {
+  const gbk = new Uint8Array([0xd6, 0xd0, 0xce, 0xc4])
+  assert.equal(decode(gbk, 'text/html; charset=gb2312'), '中文')
+  assert.equal(decode(gbk, 'text/html; charset=gbk'), '中文')
+})
+
+test('二进制响应判为非文本', () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01])
+  assert.equal(isTextual('image/png', png), false)
+  assert.equal(isTextual(undefined, png), false, '没有类型时靠 NUL 字节判断')
+})
+
+test('octet-stream 但内容是 HTML 时仍按文本处理', () => {
+  const html = new TextEncoder().encode('<!doctype html><html></html>')
+  assert.equal(isTextual('application/octet-stream', html), true)
+})
+
+test('PDF 被明确拒绝，不会把二进制塞进上下文', async () => {
+  const restore = stubFetch(
+    () =>
+      new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]), {
+        status: 200,
+        headers: { 'content-type': 'application/pdf' },
+      }),
+  )
+  try {
+    await assert.rejects(() => provider().fetch({ url: 'https://x.test/a.pdf' }, signal), /不是网页文本/)
+  } finally {
+    restore()
+  }
+})
+
+test('非 2xx 抛出带状态码的错误', async () => {
+  const restore = stubFetch(() => new Response('not found', { status: 404, statusText: 'Not Found' }))
+  try {
+    await assert.rejects(() => provider().fetch({ url: 'https://x.test/' }, signal), /HTTP 404/)
+  } finally {
+    restore()
+  }
+})
+
+test('超过体积上限时中止', async () => {
+  const big = new Uint8Array(2048).fill(0x61)
+  const restore = stubFetch(() => new Response(big, { status: 200, headers: { 'content-type': 'text/html' } }))
+  try {
+    await assert.rejects(
+      () => provider({ maxBytes: 1024 }).fetch({ url: 'https://x.test/' }, signal),
+      /上限/,
+    )
+  } finally {
+    restore()
+  }
+})
+
+test('注册到 ctx.web 后可作为默认抓取后端', async () => {
+  const restore = stubFetch(
+    () => new Response('<html><body>直连正文</body></html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+  )
+  try {
+    const ctx = new Context()
+    await ctx.plugin(Web, { fetchProvider: 'http' })
+    ctx.web.registerFetchProvider(provider())
+    const result = await ctx.web.fetch({ url: 'https://x.test/' }, signal)
+    assert.match(result.text, /直连正文/)
+  } finally {
+    restore()
+  }
+})

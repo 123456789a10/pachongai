@@ -47,15 +47,20 @@ ctx.web（Definition：注册与发现）
 一个独立包，只实现契约里的 `id`、`available()`、`search()`，不 import 工具，也不
 知道其他后端存在；`web_search` 只读 `ctx.web.searchProviders()`，把每个可用
 provider 收窄成 `SearchBackend` 后交给质量排序器。抓取侧走同一套接缝：
-`web-fetch-deepseek`、`web-render-chrome` 与 `web-fetch-firecrawl` 实现
-`WebFetchProvider` 并注册到 `ctx.web`，由 `web.fetchProvider` 选定默认后端。两者的差别只在使用策略——
+`web-fetch-http`、`web-fetch-deepseek`、`web-render-chrome` 与
+`web-fetch-firecrawl` 实现 `WebFetchProvider` 并注册到 `ctx.web`，由
+`web.fetchProvider` 选定默认后端。两者的差别只在使用策略——
 搜索按查询语言选出单个后端并积累经验，抓取每次只用一个后端。
+
+默认后端是 `http`：自己发请求、自己按响应头与 `<meta>` 解码，零成本、无配额。
+服务端渲染的站点根本碰不到计费后端，这是最有效的省钱手段。拿不到 JS 渲染内容时
+由工具升级到 `chrome`（本机渲染，不要钱）或 `firecrawl`（按次计费，排最后）。
 
 抓取结果在 `ctx.web.fetch()` 里做进程内 LRU 缓存（`fetchCacheSize`，默认 64），
 键为「后端 + 格式 + URL」。选择器试错会反复重抓同一页，远端后端按次计费，
-这层缓存消掉的是纯重复开销；只缓存成功结果，不落盘。Firecrawl 另外自带两道闸：
+这层缓存消掉的是纯重复开销；只缓存成功结果，不落盘。Firecrawl 另外自带三道闸：
 `.pdf` 地址直接拒绝（PDF 按页计费，一本年鉴能耗掉整月配额），`maxCalls` 限制
-单进程累计计费次数。PDF 不在抓取范围内。
+单进程累计计费次数，收到 402 后记住额度耗尽并退出后端选择。PDF 不在抓取范围内。
 
 ## 2. 请求与响应映射
 
@@ -354,6 +359,14 @@ Web 相关的配置集中在仓库根目录的 `web.yml`，含接缝、搜索与
     searchDepth: basic
 
 # ---- 抓取后端 ----
+- id: web-fetch-http
+  name: '@coridis/web-fetch-http'
+  config:
+    userAgent: coridis-bot/0.1
+    acceptLanguage: zh-CN,zh;q=0.9,en;q=0.8
+    timeoutMs: 20000
+    maxBytesMb: 8
+
 - id: web-fetch-deepseek
   name: '@coridis/web-fetch-deepseek'
   config:

@@ -686,6 +686,18 @@ export async function main(argv: readonly string[]): Promise<void> {
     })
     // 提示里当前高亮的行；列表出现时默认落在第一项，Enter 直接采用
     let hintIndex = 0
+    /**
+     * 底边与提示行画在输入行下方，readline 并不知道它们存在。
+     *
+     * 折行时必须先让 readline 按新内容重绘一次：它自己会算好第二行该落在哪，
+     * 而我们的底边正占着那一行，直接补画就会把文字叠到底边上。
+     * `prompt(true)` 走 readline 的重绘路径（含折行），之后再把底边补回去。
+     */
+    const repaintInput = (): void => {
+      rl.prompt(true)
+      paintBottom()
+    }
+
     // 提示行画在输入行与下边框之间，清单和输入框是同一块，视觉上没有额外的空档。
     // \n 贴边时会滚屏，因此只用相对位移回位，不保存绝对坐标。
     const paintBottom = (): void => {
@@ -697,20 +709,16 @@ export async function main(argv: readonly string[]): Promise<void> {
       const lines = hints.length > 0 ? formatCommandHints(hints, replyWidth(), hintIndex) : []
       const block = lines.length + 1
 
-      // 跨行后 readline 靠终端自然折行逐字写入，上一次单行时画的底边
-      // 会残留在文字后面。从光标处清到屏幕末尾即可，不动光标、也不再画底边。
-      if (totalRows > 1) {
-        process.stdout.write('\u001b[J')
-        return
-      }
-      // 从光标所在输入行移到末行下方；至少下一行，避免把底边画在输入行上
+      // 从光标所在行移到输入末行下方；至少下一行，避免把底边画在输入行上。
+      // 跨行时同样要画底边：拖入长路径会折成两三行，若此时收起底边，
+      // 输入框就只剩上边框，看起来像「下面那部分没了」。
       const down = Math.max(1, totalRows - rows)
 
       // 下方只预留了一行给底边，提示要几行就先挤出几行：
       // 贴底时这一步会滚屏，内容与光标一起上移，回退后位置不变。
       if (lines.length > 0) process.stdout.write(`${'\n'.repeat(lines.length)}\u001b[${lines.length}A`)
 
-      // 清到屏幕末尾：上次残留的提示行也一并抹掉
+      // 清到屏幕末尾：上次残留的提示行与折行后残留的旧底边也一并抹掉
       process.stdout.write(`\u001b[${down}B\r\u001b[2K\u001b[J`)
       process.stdout.write(`${[...lines, inputClose()].join('\n')}\r`)
       process.stdout.write(`\u001b[${down + block - 1}A\r`)
@@ -802,7 +810,7 @@ export async function main(argv: readonly string[]): Promise<void> {
         // 其余按键都会改动输入，命中列表随之变化，高亮回到第一项
         hintIndex = 0
         forward.call(rl, str, key)
-        paintBottom()
+        repaintInput()
       }
 
       return () => {

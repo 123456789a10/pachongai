@@ -154,3 +154,32 @@ test('图片链接去重', () => {
   const url = 'https://example.com/a.png'
   assert.deepEqual(extractImageUrls(`${url} 和 ${url}`), [url])
 })
+
+test('VSCode 拖拽写入的转义路径能还原成真实文件', () => {
+  const dir = sandbox()
+  const escaped = join(dir, 'a.csv').replace(/\//g, '\\/')
+  const result = extractAttachments(escaped, dir)
+  assert.equal(result.files.length, 1)
+  assert.equal(result.files[0]?.name, 'a.csv')
+})
+
+test('file:// 地址去掉协议后能读到文件', () => {
+  const dir = sandbox()
+  const result = extractAttachments(`file://${join(dir, 'a.csv')}`, dir)
+  assert.equal(result.files.length, 1)
+  assert.equal(result.files[0]?.name, 'a.csv')
+})
+
+test('百分号编码的空格路径能解码', () => {
+  const dir = sandbox()
+  const encoded = join(dir, '带空格 的文件.txt').replace(/ /g, '%20')
+  const result = extractAttachments(`看下 ${encoded}`, dir)
+  assert.equal(result.files.length, 1)
+  assert.equal(result.files[0]?.name, '带空格 的文件.txt')
+})
+
+test('反引号包裹的路径也算附件', () => {
+  const dir = sandbox()
+  const result = extractAttachments(`看下 \`${join(dir, 'a.csv')}\``, dir)
+  assert.equal(result.files.length, 1)
+})

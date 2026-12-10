@@ -45,10 +45,15 @@ function sniffImage(path: string): string | undefined {
   }
 }
 
-/** 引号包裹的片段优先，因为 Windows 路径常带空格。 */
-const QUOTED = /"([^"]+)"|'([^']+)'/g
-/** 未加引号但明显是路径的片段：盘符、UNC 共享、根路径或 `./` `../` 开头。 */
-const BARE = /(?:^|[\s（(])((?:[A-Za-z]:[\\/]|\\\\|\/|\.{1,2}[\\/])[^\s"'`]+)/g
+/** 引号包裹的片段优先，因为 Windows 路径常带空格。反引号是 Markdown 与终端的常见写法。 */
+const QUOTED = /"([^"]+)"|'([^']+)'|`([^`]+)`/g
+/**
+ * 未加引号但明显是路径的片段：盘符、UNC 共享、根路径或 `./` `../` 开头。
+ * 允许斜杠前带转义反斜杠，VSCode 拖拽写入的就是 `\/root\/…`。
+ */
+const BARE = /(?:^|[\s（(])((?:[A-Za-z]:[\\/]|\\\\|\\?\/|\.{1,2}[\\/])[^\s"'`]+)/g
+/** 浏览器与文件管理器复制出的地址，`file:///` 之后是真实路径。 */
+const FILE_URL = /(?:^|[\s（(])(file:\/\/[^\s"'`]+)/g
 /**
  * `@` 补全插入的相对路径（`@docs/a.png`）。
  *
@@ -63,6 +68,25 @@ const AT = /(?:^|[\s（(])@([^\s"'`]+)/g
  */
 const WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/
 
+/**
+ * 把终端拖拽写入的转义形态还原成真实路径。
+ *
+ * VSCode 等终端拖文件进终端时会做两层转义：反斜杠转义斜杠（`\/root\/a.png`），
+ * 以及把空格、括号、引号写成 `%20` 这类百分号编码。不还原就永远读不到文件，
+ * 用户只会看到「拖进去只出来一行路径，没当成附件」。
+ */
+function unescapeDropPath(raw: string): string {
+  let path = raw.replace(/\\\//g, '/')
+  if (/%[0-9A-Fa-f]{2}/.test(path)) {
+    try {
+      path = decodeURIComponent(path)
+    } catch {
+      // 编码损坏就按原样用，交给 existsSync 判
+    }
+  }
+  return path
+}
+
 function readableSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
@@ -70,9 +94,11 @@ function readableSize(bytes: number): string {
 }
 
 function toAttachment(raw: string, cwd: string): Attachment | undefined {
-  const trimmed = raw.trim().replace(/[，。,.;；]$/, '')
+  const trimmed = unescapeDropPath(raw.trim()).replace(/[，。,.;；]$/, '')
   if (!trimmed) return undefined
-  const absolute = isAbsolute(trimmed) ? trimmed : resolve(cwd, trimmed)
+  // `file://` 是浏览器与文件管理器复制出来的地址，去掉协议后才是真实路径
+  const plain = trimmed.startsWith('file://') ? trimmed.slice('file://'.length) : trimmed
+  const absolute = isAbsolute(plain) ? plain : resolve(cwd, plain)
   if (!existsSync(absolute)) return undefined
   try {
     const info = statSync(absolute)
@@ -94,10 +120,13 @@ function toAttachment(raw: string, cwd: string): Attachment | undefined {
 export function extractAttachments(text: string, cwd: string): ExtractResult {
   const candidates: string[] = []
   for (const match of text.matchAll(QUOTED)) {
-    const value = match[1] ?? match[2]
+    const value = match[1] ?? match[2] ?? match[3]
     if (value) candidates.push(value)
   }
   for (const match of text.matchAll(BARE)) {
+    if (match[1]) candidates.push(match[1])
+  }
+  for (const match of text.matchAll(FILE_URL)) {
     if (match[1]) candidates.push(match[1])
   }
   for (const match of text.matchAll(AT)) {

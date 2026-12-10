@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { AnthropicAdapter } from '../packages/providers/llm-anthropic/src/index.ts'
+import { AnthropicAdapter, toAnthropicMessages } from '../packages/providers/llm-anthropic/src/index.ts'
 
 const SIGNAL = new AbortController().signal
 
@@ -233,4 +233,37 @@ test('HTTP 错误会把状态码带进异常信息', async () => {
   } finally {
     server.close()
   }
+})
+
+test('用户消息里的图片投影为 image/base64 内容块', () => {
+  const { messages } = toAnthropicMessages([
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: '这张图是什么' },
+        { type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' },
+      ],
+    },
+  ])
+  assert.deepEqual(messages, [
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: '这张图是什么' },
+        {
+          type: 'image',
+          source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' },
+        },
+      ],
+    },
+  ])
+})
+
+test('空文本块不产出空 text 块，图片仍保留', () => {
+  const { messages } = toAnthropicMessages([
+    { role: 'user', content: [{ type: 'text', text: '' }, { type: 'image', mediaType: 'image/jpeg', data: 'AA==' }] },
+  ])
+  assert.deepEqual(messages[0]?.content, [
+    { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'AA==' } },
+  ])
 })

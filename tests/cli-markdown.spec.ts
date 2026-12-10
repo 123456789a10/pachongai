@@ -51,3 +51,18 @@ test('代码块去掉围栏并保留内容', () => {
 test('plainInline 去掉内联标记', () => {
   assert.equal(plainInline('**粗体**与`代码`'), '粗体与代码')
 })
+
+test('图片语法退成「[图] 说明 + 地址」，不显示原始标记', () => {
+  const out = renderMarkdown('看图 ![柱状图](https://example.com/a.png)', 60).join('\n')
+  assert.doesNotMatch(out, /!\[/)
+  assert.match(out, /\[图\]/)
+  assert.match(out, /柱状图/)
+  assert.match(out, /example\.com\/a\.png/)
+})
+
+test('没有说明文字的图片只保留地址', () => {
+  const out = renderMarkdown('![](https://example.com/b.png)', 60).join('\n')
+  assert.match(out, /\[图\]/)
+  assert.match(out, /example\.com\/b\.png/)
+  assert.doesNotMatch(out, /!\[/)
+})

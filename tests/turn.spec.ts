@@ -140,3 +140,45 @@ test('模型无限发起工具调用时由 maxSteps 中止', async () => {
   assert.equal((error?.data as { reason: string }).reason, 'max-steps')
   assert.equal(agent.status, 'failed')
 })
+
+test('带图片的输入：会话日志同时记下 text 与 parts，模型侧收到内容块', async () => {
+  const ctx = new Context()
+  await ctx.plugin(SessionStore, {})
+  await ctx.plugin(ToolRegistry, {})
+  await ctx.plugin(SystemPrompt, {})
+  await ctx.plugin(LlmRuntime, {})
+  await ctx.plugin(AgentRegistry, {})
+  await ctx.plugin(AgentLoop, {})
+  await ctx.plugin(LocalFileSystem as never, { cwd: PROJECT_ROOT })
+  await ctx.plugin(toolFs as never, {})
+
+  const seen: unknown[] = []
+  const vision: LlmAdapter = {
+    provider: 'fake',
+    async *stream(request) {
+      for (const message of request.messages) seen.push(message.content)
+      yield { type: 'text-delta', text: '是一张红色的图。' }
+      yield { type: 'finish', reason: 'stop' }
+    },
+  }
+  ctx.llm.registerAdapter(vision)
+
+  const session = ctx.sessions.create()
+  const agent = await ctx.agents.create({ sessionId: session.id, provider: 'fake', model: 'fake' })
+  await agent.send([
+    { type: 'text', text: '这张图是什么颜色' },
+    { type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' },
+  ])
+
+  const event = session.events.find((item) => item.type === 'user/message')
+  const data = event?.data as { text: string; parts: readonly unknown[] }
+  assert.equal(data.text, '这张图是什么颜色')
+  assert.equal(data.parts.length, 2)
+
+  // 模型收到的是内容块，不是被拍平的字符串
+  const user = seen.find((content) => Array.isArray(content)) as readonly Record<string, unknown>[]
+  assert.deepEqual(user, [
+    { type: 'text', text: '这张图是什么颜色' },
+    { type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' },
+  ])
+})

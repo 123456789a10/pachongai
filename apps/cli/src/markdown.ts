@@ -17,6 +17,10 @@ function inline(text: string): string {
     return `\u0000${codes.length - 1}\u0000`
   })
 
+  // 图片语法在终端里画不出来，退成「[图] 说明 + 地址」：至少能看出这里本该有图，
+  // 并保留可点/可复制的 URL，不至于像链接那样只剩文字
+  out = out.replace(/!\[([^\]]*)\]\(([^)]+)\)/gu, (_, alt: string, url: string) =>
+    `${faint('[图]')} ${alt || url}${alt ? ` ${dim(url)}` : ''}`)
   out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/gu, (_, label: string, url: string) =>
     label === url ? label : `${label} ${dim(`(${url})`)}`)
   out = out.replace(/\*\*([^*]+)\*\*/gu, (_, text: string) => bold(text))

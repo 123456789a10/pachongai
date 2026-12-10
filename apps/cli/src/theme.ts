@@ -213,6 +213,25 @@ export function attachmentNote(text: string): string {
   return `${green('[附件]')} ${dim(text)}`
 }
 
+/**
+ * 图片卡：终端里把附件画成色块，宽度按版心收。
+ *
+ * 半格渲染的每个字符占一列、两像素高；卡片留左右边框各一列与一格内边距，
+ * 可用列数是 `版心 - 4`。
+ */
+export function imageCard(title: string, lines: readonly string[], aside = '', width = replyWidth()): string {
+  return [
+    boxTop(`${teal('▨')} ${bold(title)}`, width, aside),
+    ...lines.map((line) => boxLine(line, width)),
+    boxBottom('', width),
+  ].join('\n')
+}
+
+/** 图片卡里色块可用的列数。 */
+export function imageInnerWidth(width = replyWidth()): number {
+  return Math.max(8, width - 4)
+}
+
 /** 失败提示。 */
 export function failureMark(message: string): string {
   return `${red('✗')} ${message}`

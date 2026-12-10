@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PNG } from 'pngjs'
 import { extractAttachments, completePath, describeAttachments } from '../apps/cli/src/attachment.ts'
 
 function sandbox() {
@@ -74,4 +75,47 @@ test('描述行输出文件名与大小', () => {
   const text = describeAttachments(result.files)
   assert.ok(text.includes('a.csv'))
   assert.ok(/B|KB|MB/.test(text))
+})
+
+test('图片按内容块识别，普通文件仍算文本', () => {
+  const dir = sandbox()
+  const png = new PNG({ width: 2, height: 2 })
+  const imagePath = join(dir, 'chart.png')
+  writeFileSync(imagePath, PNG.sync.write(png))
+  const result = extractAttachments(`"${imagePath}" 和 "${join(dir, 'a.csv')}"`, dir)
+  const image = result.files.find((file) => file.name === 'chart.png')
+  const text = result.files.find((file) => file.name === 'a.csv')
+  assert.equal(image?.kind, 'image')
+  assert.equal(image?.mediaType, 'image/png')
+  assert.equal(text?.kind, 'text')
+  assert.equal(text?.mediaType, undefined)
+})
+
+test('只附图片时说明改为「图片已随消息发送」', () => {
+  const dir = sandbox()
+  const imagePath = join(dir, 'shot.png')
+  writeFileSync(imagePath, PNG.sync.write(new PNG({ width: 1, height: 1 })))
+  const result = extractAttachments(`"${imagePath}" 这张图是什么`, dir)
+  assert.match(result.note, /图片内容已随消息发送/)
+  assert.doesNotMatch(result.note, /仅作为资料参考/)
+})
+
+test('图文混附时仍保留「仅作为资料」的说明', () => {
+  const dir = sandbox()
+  const imagePath = join(dir, 'shot.png')
+  writeFileSync(imagePath, PNG.sync.write(new PNG({ width: 1, height: 1 })))
+  const result = extractAttachments(`"${imagePath}" "${join(dir, 'a.csv')}"`, dir)
+  assert.match(result.note, /仅作为资料参考/)
+})
+
+test('@ 补全插入的路径也算附件', () => {
+  const dir = sandbox()
+  const result = extractAttachments('看一下 @a.csv 的内容', dir)
+  assert.equal(result.files.length, 1)
+  assert.equal(result.files[0]?.name, 'a.csv')
+})
+
+test('不存在的 @ 片段不会误判', () => {
+  const dir = sandbox()
+  assert.equal(extractAttachments('用 @ 补全路径', dir).files.length, 0)
 })

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { OpenAiCompatibleAdapter } from '@coridis/llm-openai-compatible'
+import { OpenAiCompatibleAdapter, toWireMessage } from '@coridis/llm-openai-compatible'
 
 const SIGNAL = new AbortController().signal
 
@@ -122,4 +122,25 @@ test('HTTP 错误会把状态码带进异常信息', async () => {
   } finally {
     server.close()
   }
+})
+
+test('用户消息里的图片投影为 image_url data URL', () => {
+  const wire = toWireMessage({
+    role: 'user',
+    content: [
+      { type: 'text', text: '看图' },
+      { type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' },
+    ],
+  })
+  assert.deepEqual(wire, {
+    role: 'user',
+    content: [
+      { type: 'text', text: '看图' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+    ],
+  })
+})
+
+test('纯文本消息仍按字符串发送', () => {
+  assert.deepEqual(toWireMessage({ role: 'user', content: '你好' }), { role: 'user', content: '你好' })
 })

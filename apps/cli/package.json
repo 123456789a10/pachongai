@@ -50,9 +50,12 @@
     "@coridis/web-search-tavily": "workspace:*",
     "@deepseek-ai/cordis": "^4.0.5",
     "@deepseek-ai/cordis-plugin-loader": "^1.0.6",
-    "@deepseek-ai/cordis-plugin-timer": "^1.1.7"
+    "@deepseek-ai/cordis-plugin-timer": "^1.1.7",
+    "jpeg-js": "^0.4.4",
+    "pngjs": "^7.0.0"
   },
   "devDependencies": {
-    "@types/node": "^22.20.5"
+    "@types/node": "^22.20.5",
+    "@types/pngjs": "^6.0.5"
   }
 }

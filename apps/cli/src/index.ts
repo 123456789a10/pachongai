@@ -9,8 +9,10 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@coridis/session'
+import type {} from '@coridis/system-prompt'
 import type {} from '@coridis/agent-loop'
 import type {} from '@coridis/llm'
+import type { LlmPart } from '@coridis/llm'
 import type {} from '@coridis/llm-retry'
 import type { Agent } from '@coridis/agent'
 import { existsSync } from 'node:fs'
@@ -18,7 +20,9 @@ import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
-import { completePath, describeAttachments, extractAttachments } from './attachment.js'
+import { completePath, describeAttachments, extractAttachments, type Attachment } from './attachment.js'
+import { CAPABILITY_ORDER, TERMINAL_CAPABILITIES } from './capabilities.js'
+import { loadImages, renderImageFile } from './image.js'
 import { loadEnv } from './env.js'
 import {
   attachmentNote,
@@ -29,6 +33,8 @@ import {
   failureMark,
   faint,
   hint,
+  imageCard,
+  imageInnerWidth,
   inputClose,
   inputCollapse,
   inputOpen,
@@ -276,6 +282,26 @@ export function catalogEntries(providers: readonly string[]): { provider: string
 }
 
 /**
+ * 组装一轮输入：没有图片时就是字符串，有图片时把文字放前、图片随后。
+ *
+ * 文字在前是因为多数模型对首块文本的注意力更强；图片顺序与用户附上的顺序一致。
+ */
+export function buildInput(
+  text: string,
+  images: readonly { mediaType: string; data: string }[],
+): string | readonly LlmPart[] {
+  if (images.length === 0) return text
+  return [
+    { type: 'text', text },
+    ...images.map((image): LlmPart => ({
+      type: 'image',
+      mediaType: image.mediaType,
+      data: image.data,
+    })),
+  ]
+}
+
+/**
  * 解析 `/model` 的三种写法：
  * - `/model <编号>` 按清单切换
  * - `/model <provider> <model>` 直接指定
@@ -341,6 +367,15 @@ export async function main(argv: readonly string[]): Promise<void> {
   }
 
   const session = ctx.sessions.create()
+  // 只有启动器知道宿主是纯文本终端；模型据此决定怎么给用户看图
+  ctx.effect(
+    () => ctx.systemPrompt.section({
+      name: 'terminal-capabilities',
+      order: CAPABILITY_ORDER,
+      text: TERMINAL_CAPABILITIES,
+    }),
+    'cli:capabilities',
+  )
   const message = options.message
   // 历史跨进程保留：启动时读回最近若干天，每轮结束后写盘。
   const turns: HistoryEntry[] = loadHistory(historyPath(HISTORY_STORAGE), HISTORY_DAYS)
@@ -410,10 +445,34 @@ export async function main(argv: readonly string[]): Promise<void> {
     internal.delete(failed.id)
   }
 
+  /**
+   * 在终端里把图片画出来。终端没有图形协议时用半格色块近似：能看出构图与配色，
+   * 但读不清小字。解码失败（GIF/WebP 首帧、损坏文件）时只留一行说明，不影响发送。
+   */
+  const showImages = (files: readonly Attachment[]): void => {
+    for (const file of files) {
+      const lines = renderImageFile(file.path, {
+        maxWidth: imageInnerWidth(),
+        maxHeight: Math.max(12, Math.min(40, Math.floor((process.stdout.rows || 40) / 2))),
+      })
+      if (!lines) {
+        console.log(hint(`${file.name} 无法在终端预览，已照常发送给模型。`))
+        continue
+      }
+      console.log(imageCard(file.name, lines, file.mediaType ?? ''))
+    }
+  }
+
   const reply = async (text: string): Promise<{ answer: string; trace: TurnTrace }> => {
     interrupted = false
     const { files, note } = extractAttachments(text, process.cwd())
     if (files.length > 0) console.log(attachmentNote(describeAttachments(files)))
+    const images = files.filter((file) => file.kind === 'image')
+    // 图片在终端里先画出来：用户要确认「发出去的确实是这张」，模型侧再按内容块收到原图
+    if (images.length > 0) showImages(images)
+    const loaded = loadImages(images.map((file) => file.path))
+    for (const skip of loaded.skipped) console.log(failureMark(`${skip.path} 未发送：${skip.reason}`))
+    const input = buildInput(note ? `${note}\n\n${text}` : text, loaded.parts)
 
     const before = session.events.length
     const startedAt = Date.now()
@@ -466,7 +525,7 @@ export async function main(argv: readonly string[]): Promise<void> {
     const stopDelta = ctx.on('llm/delta', onDelta)
     try {
       retireFailedAgent()
-      await ctx.agentLoop.submit(session.id, note ? `${note}\n\n${text}` : text)
+      await ctx.agentLoop.submit(session.id, input)
 
       const trace = since()
       const answer = lastAnswer('(没有回复)')

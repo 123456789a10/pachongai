@@ -56,7 +56,10 @@
     "@coridis/web-search-tavily": "workspace:*",
     "@deepseek-ai/cordis": "^4.0.5",
     "@types/node": "^22.15.0",
+    "@types/pngjs": "^6.0.5",
     "eslint": "^9.39.1",
+    "jpeg-js": "^0.4.4",
+    "pngjs": "^7.0.0",
     "tsx": "^4.19.0",
     "typescript": "^5.8.0",
     "typescript-eslint": "^8.46.3"

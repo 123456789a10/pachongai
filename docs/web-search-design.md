@@ -463,7 +463,7 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
 `WebFetchRequest.format` 区分要正文还是要 HTML：能同时产出两者的后端（Firecrawl）
 据此切换 `formats` 与 `onlyMainContent`，其余后端按自身能力返回，消费者据
 `contentType` 判断实际拿到的是什么。`format=outline` 要 HTML 时按
-`chrome` → `firecrawl` → 其余后端的顺序询问，避免先向只回正文的后端白跑一次。
+`firecrawl` → `chrome` → 其余后端的顺序询问，避免先向只回正文的后端白跑一次。
 
 `web_fetch` 拿到 HTML 时会先经 `ctx.html.text()` 清洗成「标题 + 正文」再交给模型：
 整页 DOM 动辄几百 KB 的标签噪声，模型既读不起也读不懂。实测新浪首页 385 KB DOM
@@ -475,32 +475,38 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
 静态后端常常只拿到服务端渲染的骨架：栏目列表靠 JS 填充时，返回的 HTML 里只剩页脚
 版权信息，却照样是 HTTP 200。实测国家统计局 `www.stats.gov.cn/sj/zxfb/` 经
 DeepSeek Fetch 只有 108 字节（纯页脚），模型会误判为「页面没内容」。因此正文清洗后
-不足 `thinTextChars`（默认 400 字）且 `chrome` 可用时，自动改用渲染后端重抓：
+不足 `thinTextChars`（默认 400 字）时，按 `firecrawl` → `chrome` 的顺序找渲染后端重抓：
 
 ```text
-静态抓取内容过少，已改用 chrome 重抓
-HTTP 200 text/html; rendered
+静态抓取内容过少，已改用 firecrawl 重抓
+HTTP 200 text/markdown
 
 数据发布 - 国家统计局
 …（完整列表）
 ```
 
-同一页面从 108 字节变成 3.3 KB，端到端从「模型试错两次 33 秒」降到「一次调用 10 秒」。
-三条边界：显式传 `provider` 时完全尊重调用方；渲染结果并不更长时保留原结果；
-渲染失败时退回静态结果，只有用户取消才抛出。`thinTextChars: 0` 可整体关闭。
+Firecrawl 排在 Chrome 前面是因为实测差距明显：同一页面远端渲染 0.8～1.2 秒返回，
+本机 Chrome 要 5～10 秒；内容也更完整，Chrome 导出的 DOM 经正文清洗后常丢掉列表项，
+Firecrawl 的 `onlyMainContent` 反而保留得更多。这一项直接决定选择器试错的成本——
+每轮试错都要重抓同一页。国家统计局列表页的端到端从 36 秒降到 14.5 秒，
+`crawl_pages` 单次调用从 5.8 秒降到 1.5 秒。Chrome 留作兜底：Firecrawl 未配置凭据、
+余额不足或被站点拒绝时仍能拿到页面。
+
+四条边界：显式传 `provider` 时完全尊重调用方；候选后端逐个试，第一个给出更完整正文的
+胜出；候选都失败时退回静态结果，只有用户取消才抛出；`thinTextChars: 0` 可整体关闭。
 
 默认后端**整体失败**（不是内容偏少，而是抛错，例如 DeepSeek Fetch API 对某些站点直接
 返回 404）时，换下一个可用抓取后端再试一次，并在结果开头注明：
 
 ```text
-默认后端抓取失败，已改用 chrome 重抓
-HTTP 200 text/html; rendered
+默认后端抓取失败，已改用 firecrawl 重抓
+HTTP 200 text/markdown
 ```
 
 实测 `www.stats.gov.cn/sj/zxfb/` 与 `www.pcauto.com.cn/newcar/` 经 DeepSeek Fetch 都是
-`404：failed to fetch URL`，换成 Chrome 分别得到 67 KB 与 31 KB 的完整页面。旧实现下这类
+`404：failed to fetch URL`，换成渲染后端分别得到 67 KB 与 31 KB 的完整页面。旧实现下这类
 站点整次调用直接判定失败，模型只能自己再指定一次 `provider=chrome`。两处边界：
-显式传 `provider` 时不切换；备用后端本身就是 `chrome` 且内容仍然偏少时，不再拿它重抓一遍。
+显式传 `provider` 时不切换；换过的后端本身内容仍然偏少时，不再拿它重抓一遍。
 
 截图抓取会遇到拦截墙：Chrome 不做反爬对抗，验证中心、安全检测、扫码登录页会原样交回，
 且 `status` 恒为 200。`web_fetch` 因此在正文**开头 400 字**内匹配拦截特征
@@ -508,7 +514,7 @@ HTTP 200 text/html; rendered
 `access denied` 等），命中就判为失败并给出合规出路，而不是把「请完成验证」当正文交给模型：
 
 ```text
-静态抓取内容过少，已改用 chrome 重抓
+静态抓取内容过少，已改用 firecrawl 重抓
 抓取被站点拦截：返回的是验证 / 登录页面，而不是正文，本工具不会绕过。
 页面提示：大众点评网 登录APP扫码，享七天免登录二维码已失效…
 可改用 web_search 找同主题的其他来源，或改抓同一站点的公开列表页。

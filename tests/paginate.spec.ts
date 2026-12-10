@@ -180,6 +180,67 @@ test('没有渲染后端时自动退回默认后端，不因缺 chrome 失败', 
   }
 })
 
+test('有 firecrawl 时优先用它取 HTML，而不是本机 chrome', async () => {
+  const { server, base } = await startServer()
+  try {
+    const ctx = await setup()
+    const calls: string[] = []
+    const html = `<html><body><ul class="list"><li><a href="/d/1">标题1</a></li></ul></body></html>`
+    for (const id of ['chrome', 'firecrawl']) {
+      ctx.web.registerFetchProvider({
+        id,
+        available: () => true,
+        async fetch(request) {
+          calls.push(id)
+          return { url: request.url, status: 200, contentType: 'text/html', text: html }
+        },
+      })
+    }
+    const [result] = await crawl(ctx, {
+      url: `${base}/list?page={page}`,
+      item_selector: '.list li',
+      fields: { 标题: 'a' },
+      max_pages: 1,
+    })
+    assert.equal(result.isError, undefined, result.content)
+    assert.deepEqual(calls, ['firecrawl'], 'firecrawl 可用时不该起 Chrome')
+  } finally {
+    server.close()
+  }
+})
+
+test('firecrawl 抓取失败时退到 chrome，单页失败不中断翻页', async () => {
+  const { server, base } = await startServer()
+  try {
+    const ctx = await setup()
+    const html = `<html><body><ul class="list"><li><a href="/d/1">标题1</a></li></ul></body></html>`
+    ctx.web.registerFetchProvider({
+      id: 'firecrawl',
+      available: () => true,
+      async fetch() {
+        throw new Error('Firecrawl 402：余额不足')
+      },
+    })
+    ctx.web.registerFetchProvider({
+      id: 'chrome',
+      available: () => true,
+      async fetch(request) {
+        return { url: request.url, status: 200, contentType: 'text/html', text: html }
+      },
+    })
+    const [result] = await crawl(ctx, {
+      url: `${base}/list?page={page}`,
+      item_selector: '.list li',
+      fields: { 标题: 'a' },
+      max_pages: 1,
+    })
+    assert.equal(result.isError, undefined, result.content)
+    assert.match(result.content, /标题1/)
+  } finally {
+    server.close()
+  }
+})
+
 test('显式指定的后端不可用时报错，不静默改用其他后端', async () => {
   const { server, base } = await startServer()
   try {

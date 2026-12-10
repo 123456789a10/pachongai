@@ -48,7 +48,17 @@ function isHtml(contentType: string | undefined, text: string): boolean {
 }
 
 /** 已知能同时产出正文与 HTML 的抓取后端，骨架抓取时优先问它们。 */
-const HTML_CAPABLE = ['chrome', 'firecrawl']
+const HTML_CAPABLE = ['firecrawl', 'chrome']
+
+/**
+ * 正文不足时的重抓顺序。
+ *
+ * Firecrawl 在远端渲染，实测比本机 Chrome 快 5～10 倍（0.8～1 秒对 5～10 秒），
+ * 内容还更完整：Chrome 导出的 DOM 经正文清洗后常丢掉列表项，Firecrawl 的
+ * onlyMainContent 反而保留得更多。Chrome 留作兜底——Firecrawl 未配置凭据、
+ * 余额不足或被站点拒绝时仍能拿到页面。
+ */
+const UPGRADE_ORDER = ['firecrawl', 'chrome']
 
 /** 计数正文里真正有内容的字符，用于判断静态抓取是否只拿到页脚骨架。 */
 export function contentChars(text: string): number {
@@ -130,20 +140,23 @@ export function apply(ctx: Context, config: Config): void {
     const text = await toText(result)
     if (thinTextChars <= 0 || contentChars(text) >= thinTextChars) return { result, text, switch: fallback }
 
-    const renderer = ctx.web.fetchProviders().find((item) => item.id === 'chrome' && item.available())
-    if (!renderer || renderer.id === fallback) return { result, text, switch: fallback }
+    // 按 UPGRADE_ORDER 依次试，取第一个能给出更完整正文的后端
+    const candidates = UPGRADE_ORDER.map((id) => ctx.web.fetchProviders().find((item) => item.id === id))
+      .filter((item): item is NonNullable<typeof item> => item !== undefined && item.available() && item.id !== fallback)
 
-    try {
-      const rendered = await ctx.web.fetch({ url, provider: renderer.id }, signal)
-      const renderedText = await toText(rendered)
-      // 渲染也拿不到更完整的内容时保留原始结果，不假装升级成功
-      if (contentChars(renderedText) <= contentChars(text)) return { result, text, switch: fallback }
-      return { result: rendered, text: renderedText, upgrade: renderer.id, switch: fallback }
-    } catch (error) {
-      // 取消要如实抛出；其余失败退回已有结果，至少不是空手而归
-      if (signal.aborted) throw error
-      return { result, text, switch: fallback }
+    for (const renderer of candidates) {
+      try {
+        const rendered = await ctx.web.fetch({ url, provider: renderer.id }, signal)
+        const renderedText = await toText(rendered)
+        // 重抓也拿不到更完整的内容时换下一个，不假装升级成功
+        if (contentChars(renderedText) <= contentChars(text)) continue
+        return { result: rendered, text: renderedText, upgrade: renderer.id, switch: fallback }
+      } catch (error) {
+        // 取消要如实抛出；其余失败换下一个后端，至少不是空手而归
+        if (signal.aborted) throw error
+      }
     }
+    return { result, text, switch: fallback }
   }
 
   /**
@@ -161,7 +174,7 @@ export function apply(ctx: Context, config: Config): void {
     const providers = requested
       ? [requested]
       : ctx.web.fetchProviders().filter((item) => item.available()).map((item) => item.id)
-    // 已知能产出 HTML 的后端排前面：本机 Chrome 免费且最快，Firecrawl 远端兜底；
+    // 已知能产出 HTML 的后端排前面，顺序与 UPGRADE_ORDER 一致；
     // 只回正文的后端放最后，问到它基本是白跑一次
     const ordered = [
       ...providers.filter((id) => HTML_CAPABLE.includes(id)),
@@ -190,7 +203,7 @@ export function apply(ctx: Context, config: Config): void {
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。要按 CSS 选择器抽取（crawl_pages）前，先用 format=outline 看清页面结构，避免猜选择器。默认由 DeepSeek Fetch API 抓取；默认后端抓取失败、或静态抓取只拿到页面骨架时会自动改用本机 Chrome 渲染重抓。命中 robots.txt 禁止时不会发起请求；返回验证页或登录墙时报失败，不会绕过。',
+            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。要按 CSS 选择器抽取（crawl_pages）前，先用 format=outline 看清页面结构，避免猜选择器。默认由 DeepSeek Fetch API 抓取；默认后端抓取失败、或静态抓取只拿到页面骨架时会自动改用渲染后端（Firecrawl，失败再退到本机 Chrome）重抓。命中 robots.txt 禁止时不会发起请求；返回验证页或登录墙时报失败，不会绕过。',
           parameters: {
             type: 'object',
             properties: {

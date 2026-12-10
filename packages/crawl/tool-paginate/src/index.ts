@@ -93,6 +93,9 @@ function normalize(url: string): string {
 /** 单个单元格的字符上限：一列超长文本（整段正文、一长串 class）不该吃掉整份回执。 */
 const MAX_CELL = 400
 
+/** 能产出 HTML 的抓取后端，按快慢排序；抽取依赖标签，必须问它们。 */
+const HTML_CAPABLE = ['firecrawl', 'chrome']
+
 /**
  * 按字符预算裁剪表格：整行整行地留，不切半行。
  *
@@ -128,7 +131,10 @@ export function apply(ctx: Context, config: Config): void {
 
   /**
    * 分页抽取依赖 CSS 选择器，需要 HTML，而默认抓取后端通常返回 Markdown。
-   * 因此先试本机渲染后端；只有在它没注册 / 不可用时才退回装配里的默认后端。
+   * 因此先试能产出 HTML 的渲染后端，只有在都不可用时才退回装配里的默认后端。
+   *
+   * Firecrawl 在远端渲染，实测比本机 Chrome 快 5～10 倍；选择器试错时每轮都要
+   * 重抓同一页，这个差距会按试错次数放大。Chrome 留作兜底。
    */
   const fetchPage = async (
     url: string,
@@ -136,15 +142,21 @@ export function apply(ctx: Context, config: Config): void {
     signal: AbortSignal,
   ): Promise<Awaited<ReturnType<typeof ctx.web.fetch>>> => {
     if (requested) return await ctx.web.fetch({ url, provider: requested }, signal)
-    try {
-      return await ctx.web.fetch({ url, provider: 'chrome' }, signal)
-    } catch (error) {
-      const code = (error as { code?: string }).code
-      if (code === 'WEB_PROVIDER_CONFIGURED_MISSING' || code === 'WEB_PROVIDER_CONFIGURED_UNAVAILABLE') {
-        return await ctx.web.fetch({ url }, signal)
+    const candidates = HTML_CAPABLE.map((id) => ctx.web.fetchProviders().find((item) => item.id === id))
+      .filter((item): item is NonNullable<typeof item> => item !== undefined && item.available())
+    let last: unknown
+    for (const renderer of candidates) {
+      try {
+        // 抽取要的是标签，Firecrawl 默认回 Markdown，必须显式要 HTML
+        return await ctx.web.fetch({ url, provider: renderer.id, format: 'html' }, signal)
+      } catch (error) {
+        // 取消要如实抛出；其余失败换下一个后端，别让单页失败中断整轮翻页
+        if (signal.aborted) throw error
+        last = error
       }
-      throw error
     }
+    if (candidates.length > 0) throw last
+    return await ctx.web.fetch({ url }, signal)
   }
 
   ctx.effect(() =>
@@ -152,7 +164,7 @@ export function apply(ctx: Context, config: Config): void {
       defineTool<Args, string>({
         name: 'crawl_pages',
         description:
-          '按分页规则连续抓取多页并汇总成一张表。优先用本机 Chrome 渲染取 HTML，因此可按 CSS 选择器抽取；没有 Chrome 时退回默认抓取后端。url 含 {page} 时按页码自增翻页，page.mode=next 时跟随下一页链接。每页先过 robots.txt，每行自动附带 _source_url、_fetched_at 与本次 robots 判定 _robots。表格回执有字符上限，超出只返回前面的行并在汇总里说明；要完整数据请用 format=json 再交给 export_rows。',
+          '按分页规则连续抓取多页并汇总成一张表。优先用能产出 HTML 的渲染后端（Firecrawl，不可用时退到本机 Chrome），因此可按 CSS 选择器抽取；都没有时退回默认抓取后端。url 含 {page} 时按页码自增翻页，page.mode=next 时跟随下一页链接。每页先过 robots.txt，每行自动附带 _source_url、_fetched_at 与本次 robots 判定 _robots。表格回执有字符上限，超出只返回前面的行并在汇总里说明；要完整数据请用 format=json 再交给 export_rows。',
         parameters: {
           type: 'object',
           properties: {
@@ -181,7 +193,7 @@ export function apply(ctx: Context, config: Config): void {
             provider: {
               type: 'string',
               description:
-                '抓取后端；省略时优先 chrome（返回 HTML 供 CSS 选择器抽取），不可用才退回默认后端',
+                '抓取后端；省略时优先 firecrawl（返回 HTML 供 CSS 选择器抽取，不可用时退到 chrome），都没有才退回默认后端',
             },
             format: { type: 'string', description: 'tsv（默认）或 json' },
             plan: {

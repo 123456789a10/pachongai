@@ -18,8 +18,12 @@
 
 | 情形 | 触发条件 | 输出首行 |
 |---|---|---|
-| 默认后端整体失败 | `ctx.web.fetch` 抛错（如 DeepSeek Fetch 404） | `默认后端抓取失败，已改用 chrome 重抓` |
-| 静态内容偏少 | 正文不足 `thinTextChars` 且 chrome 可用 | `静态抓取内容过少，已改用 chrome 重抓` |
+| 默认后端整体失败 | `ctx.web.fetch` 抛错（如 DeepSeek Fetch 404） | `默认后端抓取失败，已改用 firecrawl 重抓` |
+| 静态内容偏少 | 正文不足 `thinTextChars` 且渲染后端可用 | `静态抓取内容过少，已改用 firecrawl 重抓` |
+
+重抓按 `firecrawl` → `chrome` 的顺序试，取第一个能给出更完整正文的后端。Firecrawl
+在远端渲染，实测比本机 Chrome 快 5～10 倍（0.8～1 秒对 5～10 秒），清洗后的列表也更完整；
+Chrome 留作兜底——Firecrawl 未配置凭据、余额不足或被站点拒绝时仍能拿到页面。
 
 调用方显式传 `provider` 时两者都不发生。没有可换的后端时如实抛出原错误。
 

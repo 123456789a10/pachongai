@@ -49,6 +49,40 @@ async function setup(options: { thinTextChars?: number } = {}): Promise<Setup> {
   }
 }
 
+test('同时有 firecrawl 与 chrome 时优先 firecrawl：它更快，且不限流', async () => {
+  const { register, run } = await setup()
+  register(provider('statik', THIN))
+  let chromeCalls = 0
+  register({
+    ...provider('chrome', { ...RICH, contentType: 'text/html; rendered' }),
+    fetch: async (request) => {
+      chromeCalls += 1
+      return { url: request.url, status: 200, contentType: 'text/html; rendered', text: RICH.text }
+    },
+  })
+  register(provider('firecrawl', { ...RICH, contentType: 'text/markdown' }))
+
+  const content = await run('https://www.stats.gov.cn/sj/zxfb/')
+  assert.match(content, /已改用 firecrawl 重抓/)
+  assert.equal(chromeCalls, 0, 'firecrawl 成功时不该再起 Chrome 进程')
+})
+
+test('firecrawl 失败时退回 chrome，不是空手而归', async () => {
+  const { register, run } = await setup()
+  register(provider('statik', THIN))
+  register({
+    ...provider('firecrawl', RICH),
+    fetch: async () => {
+      throw new Error('Firecrawl 402：余额不足')
+    },
+  })
+  register(provider('chrome', { ...RICH, contentType: 'text/html; rendered' }))
+
+  const content = await run('https://www.stats.gov.cn/sj/zxfb/')
+  assert.match(content, /已改用 chrome 重抓/)
+  assert.match(content, /正文第一段/)
+})
+
 test('静态抓取只拿到骨架时自动换 chrome 重抓', async () => {
   const { register, run } = await setup()
   register(provider('statik', THIN))

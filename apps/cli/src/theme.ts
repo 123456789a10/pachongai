@@ -138,11 +138,18 @@ export function boxBottom(note = '', width = replyWidth()): string {
  * @param lines - 正文行；过长时按显示宽度自动换行。
  * @param width - 边框总宽度。
  * @param aside - 右上角附注。
+ * @param note - 右下角附注，例如折叠摘要与 token 用量。
  */
-export function box(title: string, lines: readonly string[], width = replyWidth(), aside = ''): string {
+export function box(
+  title: string,
+  lines: readonly string[],
+  width = replyWidth(),
+  aside = '',
+  note = '',
+): string {
   const inner = width - 4
   const body = lines.flatMap((line) => wrapText(line, inner).map((part) => boxLine(part, width)))
-  return [boxTop(title, width, aside), ...body, boxBottom('', width)].join('\n')
+  return [boxTop(title, width, aside), ...body, boxBottom(note, width)].join('\n')
 }
 
 /** 启动横幅：一张卡片，词标在标题栏，会话信息在正文。 */

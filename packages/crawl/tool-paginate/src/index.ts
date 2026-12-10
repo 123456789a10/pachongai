@@ -35,12 +35,15 @@ export interface Config {
   delayMs?: number
   /** 单次调用最多产出多少行。 */
   maxRows?: number
+  /** 单次回执的字符上限；超出时丢掉尾部行并在汇总里说明。 */
+  maxOutputChars?: number
 }
 
 export const Config: z<Config> = z.object({
   maxPages: z.number().step(1).min(1).default(5),
   delayMs: z.number().step(1).min(0).default(0),
   maxRows: z.number().step(1).min(1).default(5_000),
+  maxOutputChars: z.number().step(1).min(100).default(30_000),
 })
 
 interface PageStrategy {
@@ -87,17 +90,41 @@ function normalize(url: string): string {
   }
 }
 
-function renderTsv(rows: readonly Record<string, string>[], columns: readonly string[]): string {
-  const cell = (value: string): string => value.replace(/\t/g, ' ')
-  const lines = [columns.join('\t')]
-  for (const row of rows) lines.push(columns.map((column) => cell(row[column] ?? '')).join('\t'))
-  return lines.join('\n')
+/** 单个单元格的字符上限：一列超长文本（整段正文、一长串 class）不该吃掉整份回执。 */
+const MAX_CELL = 400
+
+/**
+ * 按字符预算裁剪表格：整行整行地留，不切半行。
+ *
+ * 行数上限挡不住「每行很长」的情况，而回执会整段进入下一轮请求的上下文。
+ * 超预算时只返回前面的行，由调用方在汇总里说明，模型据此收窄字段或分批抓取。
+ */
+function fitRows(
+  rows: readonly Record<string, string>[],
+  columns: readonly string[],
+  maxChars: number,
+): { text: string; kept: number } {
+  const cell = (value: string): string => {
+    const flat = value.replace(/\t/g, ' ')
+    return flat.length > MAX_CELL ? `${flat.slice(0, MAX_CELL)}…` : flat
+  }
+  const header = columns.join('\t')
+  const lines = [header]
+  let used = header.length
+  for (const row of rows) {
+    const line = columns.map((column) => cell(row[column] ?? '')).join('\t')
+    if (used + line.length + 1 > maxChars) break
+    lines.push(line)
+    used += line.length + 1
+  }
+  return { text: lines.join('\n'), kept: lines.length - 1 }
 }
 
 export function apply(ctx: Context, config: Config): void {
   const maxPages = config.maxPages ?? 5
   const delayMs = config.delayMs ?? 0
   const maxRows = config.maxRows ?? 5_000
+  const maxOutputChars = config.maxOutputChars ?? 30_000
 
   /**
    * 分页抽取依赖 CSS 选择器，需要 HTML，而默认抓取后端通常返回 Markdown。
@@ -125,7 +152,7 @@ export function apply(ctx: Context, config: Config): void {
       defineTool<Args, string>({
         name: 'crawl_pages',
         description:
-          '按分页规则连续抓取多页并汇总成一张表。优先用本机 Chrome 渲染取 HTML，因此可按 CSS 选择器抽取；没有 Chrome 时退回默认抓取后端。url 含 {page} 时按页码自增翻页，page.mode=next 时跟随下一页链接。每页先过 robots.txt，每行自动附带 _source_url、_fetched_at 与本次 robots 判定 _robots。',
+          '按分页规则连续抓取多页并汇总成一张表。优先用本机 Chrome 渲染取 HTML，因此可按 CSS 选择器抽取；没有 Chrome 时退回默认抓取后端。url 含 {page} 时按页码自增翻页，page.mode=next 时跟随下一页链接。每页先过 robots.txt，每行自动附带 _source_url、_fetched_at 与本次 robots 判定 _robots。表格回执有字符上限，超出只返回前面的行并在汇总里说明；要完整数据请用 format=json 再交给 export_rows。',
         parameters: {
           type: 'object',
           properties: {
@@ -318,13 +345,23 @@ export function apply(ctx: Context, config: Config): void {
 
           const final = rows.slice(0, rowCap)
           const columns = Object.keys(final[0] ?? {})
-          const summary = [`共访问 ${visited} 页，得到 ${final.length} 行`, ...log]
-          if (stopped) summary.push(stopped)
 
           if ((args.format ?? 'tsv').toLowerCase() === 'json') {
+            // JSON 是交给 export_rows 的机器格式，按字符裁剪会得到不合法的数据；
+            // 它的体积由 maxRows 约束
             return JSON.stringify(final)
           }
-          return `${summary.join('\n')}\n\n${renderTsv(final, columns)}`
+
+          const table = fitRows(final, columns, maxOutputChars)
+          const summary = [`共访问 ${visited} 页，得到 ${final.length} 行`, ...log]
+          if (stopped) summary.push(stopped)
+          if (table.kept < final.length) {
+            summary.push(
+              `回执超过 ${maxOutputChars} 字符，只返回前 ${table.kept} 行；` +
+                '需要完整数据时缩小 fields、改用更精确的 item_selector，或分批抓取',
+            )
+          }
+          return `${summary.join('\n')}\n\n${table.text}`
         },
       }),
     ),

@@ -87,6 +87,29 @@ test('观测桥从 llm/stream 转发逐片增量，且不改变原流', async ()
   assert.equal((assistant.data as { text: string }).text, '你好')
 })
 
+test('观测桥把用量帧转成 obs/llm-usage，逐轮可累计', async () => {
+  const ctx = new Context()
+  await ctx.plugin(Tools)
+  await ctx.plugin(Llm, { defaultProvider: 'fake' })
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: () =>
+      (async function* () {
+        yield { type: 'text-delta', text: '好' }
+        yield { type: 'usage', inputTokens: 1200, outputTokens: 30 }
+        yield { type: 'finish', reason: 'stop' }
+      })(),
+  })
+  await ctx.plugin(Bridge)
+
+  const seen: string[] = []
+  ctx.on('obs/llm-usage', (usage) => seen.push(`${usage.inputTokens}/${usage.outputTokens}`))
+  for await (const _ of ctx.llm.stream({ provider: 'fake', model: 'm', messages: [] }, new AbortController().signal)) {
+    void _
+  }
+  assert.deepEqual(seen, ['1200/30'])
+})
+
 test('分页采集每翻一页播报一次进度', async () => {
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1')

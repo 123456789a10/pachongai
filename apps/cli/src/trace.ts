@@ -33,11 +33,18 @@ export interface ToolTrace {
   durationMs?: number
 }
 
+export interface TokenUsage {
+  readonly inputTokens: number
+  readonly outputTokens: number
+}
+
 export interface TurnTrace {
   readonly steps: number
   readonly tools: readonly ToolTrace[]
   readonly startedAt: number
   readonly endedAt: number
+  /** 本轮各步请求的 token 合计；适配器没回报用量时缺省。 */
+  readonly usage?: TokenUsage
 }
 
 export interface TurnRecord {
@@ -58,10 +65,12 @@ export interface TraceRecorder {
   snapshot(steps: number, startedAt: number): TurnTrace
 }
 
-/** 订阅观测桥事件，按轮收集工具调用。 */
+/** 订阅观测桥事件，按轮收集工具调用与 token 用量。 */
 export function createTraceRecorder(ctx: Context, hooks: TraceHooks = {}): TraceRecorder {
   const pending = new Map<string, ToolTrace>()
   let tools: ToolTrace[] = []
+  let inputTokens = 0
+  let outputTokens = 0
 
   ctx.on('obs/tool-start', (call) => {
     if (tools.length === 0) hooks.onOpen?.()
@@ -81,13 +90,21 @@ export function createTraceRecorder(ctx: Context, hooks: TraceHooks = {}): Trace
     hooks.onEnd?.(tool)
   })
 
+  ctx.on('obs/llm-usage', (usage) => {
+    inputTokens += usage.inputTokens
+    outputTokens += usage.outputTokens
+  })
+
   return {
     reset() {
       tools = []
       pending.clear()
+      inputTokens = 0
+      outputTokens = 0
     },
     snapshot(steps, startedAt) {
-      return { steps, tools: [...tools], startedAt, endedAt: Date.now() }
+      const usage = inputTokens > 0 || outputTokens > 0 ? { inputTokens, outputTokens } : undefined
+      return { steps, tools: [...tools], startedAt, endedAt: Date.now(), usage }
     },
   }
 }
@@ -160,6 +177,13 @@ export function formatTraceClose(trace: TurnTrace): string {
 export function traceSummary(trace: TurnTrace): string {
   const seconds = ((trace.endedAt - trace.startedAt) / 1000).toFixed(1)
   return `${trace.steps} 步 · ${trace.tools.length} 个工具 · ${seconds}s`
+}
+
+/** token 用量压成短标注；一轮里动辄上万，千位以上换成 `1.2 万` 更好读。 */
+export function formatTokens(usage: TokenUsage): string {
+  const compact = (value: number): string =>
+    value >= 10_000 ? `${(value / 10_000).toFixed(1)} 万` : String(value)
+  return `输入 ${compact(usage.inputTokens)} / 输出 ${compact(usage.outputTokens)}`
 }
 
 /** 展开一轮的工具明细，不含标题，供边框复用。 */

@@ -38,14 +38,14 @@ async function startServer({ disallow = false } = {}) {
   return { server, base: `http://127.0.0.1:${port}` }
 }
 
-async function setup() {
+async function setup(config = {}) {
   const ctx = new Context()
   await ctx.plugin(Tools)
   await ctx.plugin(Web, {})
   registerLocalFetch(ctx)
   await ctx.plugin(Html, {})
   await ctx.plugin(Robots, { userAgent: 'coridis-bot/0.1' })
-  Paginate.apply(ctx, {})
+  Paginate.apply(ctx, config)
   return ctx
 }
 
@@ -212,6 +212,56 @@ test('页码步长为 2 时跳过奇数页', async () => {
     const rows = JSON.parse(result.content)
     assert.equal(rows[0]._source_url.includes('page=1'), true)
     assert.equal(rows[2]._source_url.includes('page=3'), true)
+  } finally {
+    server.close()
+  }
+})
+
+test('表格回执超过字符上限时按整行裁剪，并在汇总里说明', async () => {
+  const { server, base } = await startServer()
+  try {
+    // 三页六行，每行约 90 字符；预算只够放前两行
+    const ctx = await setup({ maxOutputChars: 300 })
+    const [result] = await crawl(ctx, {
+      url: `${base}/list?page={page}`,
+      item_selector: '.list li',
+      fields: FIELDS,
+      max_pages: TOTAL_PAGES,
+    })
+    assert.match(result.content, /回执超过 300 字符，只返回前 \d+ 行/)
+    assert.doesNotMatch(result.content, /…/, '整行裁剪不应把某一行切一半')
+    const table = result.content.split('\n\n')[1]!.split('\n')
+    assert.ok(table.length < ROWS_PER_PAGE * TOTAL_PAGES + 1, result.content)
+  } finally {
+    server.close()
+  }
+})
+
+test('单元格过长时截断，不让一列吃掉整份回执', async () => {
+  const long = 'x'.repeat(2_000)
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1')
+    if (url.pathname === '/robots.txt') {
+      res.end('User-agent: *\nAllow: /\n')
+      return
+    }
+    res.setHeader('content-type', 'text/html; charset=utf-8')
+    res.end(`<html><body><ul class="list"><li><a href="/d">${long}</a></li></ul></body></html>`)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  try {
+    const ctx = await setup()
+    const [result] = await crawl(ctx, {
+      url: `http://127.0.0.1:${port}/list?page={page}`,
+      item_selector: '.list li',
+      fields: { 标题: 'a' },
+      max_pages: 1,
+    })
+    const row = result.content.split('\n\n')[1]!.split('\n')[1]!
+    const cell = row.split('\t')[0]!
+    assert.ok(cell.length < 500, `单元格没有截断：${cell.length} 字符`)
+    assert.ok(cell.endsWith('…'), cell.slice(-20))
   } finally {
     server.close()
   }

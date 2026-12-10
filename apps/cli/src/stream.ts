@@ -67,12 +67,12 @@ export class ReplyStream {
   }
 
   /** 收束整轮最后一张卡；返回 false 表示本轮没有任何流式正文。 */
-  close(): boolean {
+  close(note = ''): boolean {
     if (!this.open) return false
     // 模型常在结尾补一个换行；照抄会在卡片里多出一行空白
     this.paint(this.text.replace(/\s+$/u, ''))
     this.last = this.text.replace(/\s+$/u, '')
-    console.log(boxBottom('', replyWidth()))
+    console.log(boxBottom(note, replyWidth()))
     this.open = false
     return true
   }

@@ -9,6 +9,7 @@ import {
   formatHistoryList,
   formatToolEnd,
   formatToolStart,
+  formatTokens,
   formatTraceClose,
   formatTraceDetails,
   formatTurnRecord,
@@ -43,6 +44,24 @@ test('录制工具开始与结束，并生成折叠摘要', () => {
   assert.match(formatToolStart(tool).join('\n'), /web_search/)
   assert.match(formatToolEnd(tool).join('\n'), /✓/)
   assert.match(formatTraceDetails(trace, 1), /第 1 轮/)
+})
+
+test('累计用量帧，并格式化成短标注', () => {
+  const ctx = new Context()
+  const recorder = createTraceRecorder(ctx)
+  recorder.reset()
+  ctx.emit('obs/llm-usage', { inputTokens: 9_000, outputTokens: 300 })
+  ctx.emit('obs/llm-usage', { inputTokens: 12_500, outputTokens: 700 })
+  const trace = recorder.snapshot(2, Date.now() - 3000)
+
+  assert.deepEqual(trace.usage, { inputTokens: 21_500, outputTokens: 1_000 })
+  assert.match(formatTokens(trace.usage), /输入 2\.\d 万 \/ 输出 1000/)
+  assert.equal(formatTokens({ inputTokens: 800, outputTokens: 40 }), '输入 800 / 输出 40')
+  assert.doesNotMatch(traceSummary(trace), /输入/, '用量标在回复卡底边，不塞进折叠摘要')
+
+  // 适配器没回报用量时不硬凑一个 0
+  recorder.reset()
+  assert.equal(recorder.snapshot(1, Date.now()).usage, undefined)
 })
 
 test('历史列表与展开记录', () => {

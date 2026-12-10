@@ -26,7 +26,7 @@ export interface Config {
   fetch?: boolean
   /** 单次工具调用超时（ms）。 */
   timeoutMs?: number
-  /** `web_fetch` 输出的字符上限。 */
+  /** `web_fetch` 输出的字符上限；回执会整段进入下一轮请求，默认按一篇文章的长度取。 */
   fetchMaxOutputChars?: number
   /** 是否在抓取前判定 robots.txt。 */
   respectRobots?: boolean
@@ -37,7 +37,7 @@ export interface Config {
 export const Config: z<Config> = z.object({
   fetch: z.boolean().default(true),
   timeoutMs: z.number().step(1).min(1).default(30_000),
-  fetchMaxOutputChars: z.number().step(1).min(1).default(200_000),
+  fetchMaxOutputChars: z.number().step(1).min(1).default(30_000),
   respectRobots: z.boolean().default(true),
   thinTextChars: z.number().step(1).min(0).default(400),
 })
@@ -86,7 +86,7 @@ export function apply(ctx: Context, config: Config): void {
   const timeoutMs = config.timeoutMs ?? 30_000
   const respectRobots = config.respectRobots !== false
   const thinTextChars = config.thinTextChars ?? 400
-  const limit = config.fetchMaxOutputChars ?? 200_000
+  const limit = config.fetchMaxOutputChars ?? 30_000
 
   /** 把任意抓取结果转成可读正文：HTML 走解析，Markdown 原样。 */
   const toText = async (result: { contentType?: string; text: string }): Promise<string> => {

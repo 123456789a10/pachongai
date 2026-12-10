@@ -95,7 +95,10 @@
     fetch: true
     respectRobots: true
     timeoutMs: 30000
-    fetchMaxOutputChars: 200000
+    fetchMaxOutputChars: 30000
+    # 交回模型的正文上限。回执会整段进入下一轮请求，200000 字符约合六万 token，
+    # 一次抓取就能把上下文与费用推高一个量级；30000 约合一万 token，够读完一篇文章。
+    # 确实需要全文时再用更小的抓取范围（详情页、正文选择器）分次取。
     # 静态抓取只拿到页面骨架（栏目靠 JS 填充时可能只剩页脚）时，
     # 自动改用本机 Chrome 渲染重抓；0 关闭。
     # 默认后端整体抛错（DeepSeek Fetch 对部分站点返回 404）时无需配置，

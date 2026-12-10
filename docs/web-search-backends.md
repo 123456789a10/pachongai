@@ -385,7 +385,7 @@ Web 相关的配置集中在仓库根目录的 `web.yml`，含接缝、搜索与
     fetch: true
     respectRobots: true
     timeoutMs: 30000
-    fetchMaxOutputChars: 200000
+    fetchMaxOutputChars: 30000
 ```
 
 增删后端的规则：

@@ -60,6 +60,7 @@ import {
   formatTraceClose,
   formatTraceOpen,
   formatTurnRecord,
+  formatTokens,
   historyItem,
   historyNote,
   traceSummary,
@@ -537,7 +538,9 @@ export async function main(argv: readonly string[]): Promise<void> {
         console.log(formatTraceClose(trace))
         traceOpen = false
       }
-      if (stream?.close()) return
+      // 用量标在回复卡底边：一轮最后落纸的就是这张，读起来就是本轮的合计
+      const note = trace.usage ? formatTokens(trace.usage) : ''
+      if (stream?.close(note)) return
       // 正文已经逐字画过一张卡（随后又调了工具，所以卡已收口），失败退场时
       // 同一段文字不能再整块画一遍；只有本轮完全没有流式正文时才补画
       if (stream?.lastPainted && stream.lastPainted === answer.trim()) return
@@ -585,7 +588,10 @@ export async function main(argv: readonly string[]): Promise<void> {
     const seconds = ((trace.endedAt - trace.startedAt) / 1000).toFixed(1)
     const model = ctx.agents.findBySession(session.id)?.model
     const aside = [model, `${seconds}s`].filter(Boolean).join(' · ')
-    console.log(box(`${teal('✻')} ${bold('回复')}`, renderMarkdown(answer, width - 4), width, aside))
+    const note = trace.usage ? formatTokens(trace.usage) : ''
+    console.log(
+      box(`${teal('✻')} ${bold('回复')}`, renderMarkdown(answer, width - 4), width, aside, note),
+    )
   }
 
   // 单次执行：跑完即退，供脚本与 CI 使用

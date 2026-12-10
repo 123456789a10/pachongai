@@ -18,6 +18,8 @@ declare module '@deepseek-ai/cordis' {
   interface Events {
     /** 模型输出的文本增量，逐片发出。 */
     'llm/delta'(text: string): void
+    /** 单次模型请求的 token 用量；一轮里每步各发一次。 */
+    'obs/llm-usage'(usage: { readonly inputTokens: number; readonly outputTokens: number }): void
     /** 单次工具调用开始。 */
     'obs/tool-start'(call: ToolCall): void
     /** 单次工具调用结束，带耗时。 */
@@ -29,13 +31,15 @@ export const name = 'event-bridge'
 
 export const inject = ['tools']
 
-/** 透传流，同时把每个文本增量发出去。 */
+/** 透传流，同时把每个文本增量与用量帧发出去。 */
 async function* tapText(
   stream: AsyncIterable<LlmStreamChunk>,
   emit: (text: string) => void,
+  usage: (inputTokens: number, outputTokens: number) => void,
 ): AsyncIterable<LlmStreamChunk> {
   for await (const chunk of stream) {
     if (chunk.type === 'text-delta' && chunk.text) emit(chunk.text)
+    else if (chunk.type === 'usage') usage(chunk.inputTokens, chunk.outputTokens)
     yield chunk
   }
 }
@@ -65,7 +69,11 @@ export function apply(ctx: Context): void {
   ctx.effect(
     () =>
       ctx.on('llm/stream', (request, signal, next) =>
-        tapText(next(), (text) => ctx.emit('llm/delta', text)),
+        tapText(
+          next(),
+          (text) => ctx.emit('llm/delta', text),
+          (inputTokens, outputTokens) => ctx.emit('obs/llm-usage', { inputTokens, outputTokens }),
+        ),
       ),
     'event-bridge:llm',
   )

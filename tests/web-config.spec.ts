@@ -7,13 +7,15 @@ test('web.yml 集中配置接缝、搜索与抓取后端', async () => {
   const byId = new Map(rows.map((row) => [row.id, row]))
 
   assert.equal(byId.get('web')?.config?.['searchProvider'], 'deepseek-search-api')
-  assert.equal(byId.get('web')?.config?.['fetchProvider'], 'deepseek-fetch-api')
+  assert.equal(byId.get('web')?.config?.['fetchProvider'], 'firecrawl')
+  assert.equal(byId.get('web')?.config?.['fetchCacheSize'], 64)
 
   assert.equal(byId.get('web-search')?.config?.['apiKeyEnv'], 'DEEPSEEK_API_KEY')
   assert.equal(byId.get('web-search-serper')?.config?.['apiKeyEnv'], 'SERPER_API_KEY')
   assert.equal(byId.get('web-search-tavily')?.config?.['searchDepth'], 'basic')
 
   assert.equal(byId.get('web-fetch-deepseek')?.config?.['apiKeyEnv'], 'DEEPSEEK_API_KEY')
+  assert.equal(byId.get('web-fetch-firecrawl')?.config?.['maxCalls'], 300)
   assert.equal(byId.get('web-render-chrome')?.config?.['userAgent'], 'coridis-bot/0.1')
 
   const search = byId.get('tool-web-search')

@@ -27,6 +27,10 @@ Chrome 留作兜底——Firecrawl 未配置凭据、余额不足或被站点拒
 
 调用方显式传 `provider` 时两者都不发生。没有可换的后端时如实抛出原错误。
 
+同一 URL 的重复抓取由 `ctx.web.fetch()` 的进程内 LRU 缓存挡掉（`fetchCacheSize`）：
+模型改一次选择器就重抓同一页，远端后端按次计费，这部分开销全部省下。Firecrawl
+还会拒绝 `.pdf` 地址（按页计费）并在累计调用达到 `maxCalls` 后退出后端选择。
+
 ## 输出上限
 
 正文超过 `fetchMaxOutputChars`（默认 30000 字符）时截断并附 `[已截断]`。回执会整段

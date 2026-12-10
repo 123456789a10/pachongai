@@ -51,6 +51,12 @@ provider 收窄成 `SearchBackend` 后交给质量排序器。抓取侧走同一
 `WebFetchProvider` 并注册到 `ctx.web`，由 `web.fetchProvider` 选定默认后端。两者的差别只在使用策略——
 搜索按查询语言选出单个后端并积累经验，抓取每次只用一个后端。
 
+抓取结果在 `ctx.web.fetch()` 里做进程内 LRU 缓存（`fetchCacheSize`，默认 64），
+键为「后端 + 格式 + URL」。选择器试错会反复重抓同一页，远端后端按次计费，
+这层缓存消掉的是纯重复开销；只缓存成功结果，不落盘。Firecrawl 另外自带两道闸：
+`.pdf` 地址直接拒绝（PDF 按页计费，一本年鉴能耗掉整月配额），`maxCalls` 限制
+单进程累计计费次数。PDF 不在抓取范围内。
+
 ## 2. 请求与响应映射
 
 ### 2.1 DeepSeek Search API
@@ -361,6 +367,8 @@ Web 相关的配置集中在仓库根目录的 `web.yml`，含接缝、搜索与
     apiKeyEnv: FIRECRAWL_API_KEY
     baseUrlEnv: FIRECRAWL_BASE_URL
     timeoutMs: 60000
+    # 单进程计费抓取上限；达到后退出后端选择，工具自动改用其他后端
+    maxCalls: 300
 
 - id: web-render-chrome
   name: '@coridis/web-render-chrome'

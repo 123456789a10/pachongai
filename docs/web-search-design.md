@@ -21,7 +21,8 @@
 
 - 不做服务端联网工具（模型回合内搜索），那是另一类 provider，见第 5 节命名约定。
 - 不在本次接入 Fetch API（`POST /v1/tools/fetch`），抓取仍由 `web_fetch` 负责。
-- 不做客户端重试、缓存与结果持久化。
+- 不做客户端重试与结果持久化。抓取结果有一层进程内 LRU 缓存（见第 8 节
+  「计费保护与重复抓取」），只用于消掉同一轮任务里的重复抓取，不落盘、不跨进程。
 
 ## 2. 官方接口事实
 
@@ -391,8 +392,9 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
 - id: web
   name: '@coridis/web'
   config:
-    fetchProvider: 'deepseek-fetch-api'
+    fetchProvider: 'firecrawl'
     searchProvider: 'deepseek-search-api'
+    fetchCacheSize: 64
 
 # ---- 搜索后端 ----
 - id: web-search
@@ -428,6 +430,7 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
     apiKeyEnv: FIRECRAWL_API_KEY
     baseUrlEnv: FIRECRAWL_BASE_URL
     timeoutMs: 60000
+    maxCalls: 300
 
 - id: web-render-chrome
   name: '@coridis/web-render-chrome'
@@ -517,6 +520,24 @@ HTTP 200 text/markdown
 `404：failed to fetch URL`，换成渲染后端分别得到 67 KB 与 31 KB 的完整页面。旧实现下这类
 站点整次调用直接判定失败，模型只能自己再指定一次 `provider=chrome`。两处边界：
 显式传 `provider` 时不切换；换过的后端本身内容仍然偏少时，不再拿它重抓一遍。
+
+### 计费保护与重复抓取
+
+Firecrawl 按次计费，额度按账号计。实测一轮 7 题跑分里，同一轮任务有 34% 的抓取
+是重复 URL——选择器每改一次就重抓同一页，`www.stats.gov.cn/sj/zxfb/` 在历史记录里
+被抓过 42 次。这类开销对结果没有任何贡献，却照样扣费。
+
+两层保护：
+
+- **接缝层 LRU 缓存**：`ctx.web.fetch()` 对同一 `(后端, 格式, URL)` 复用已完成的
+  结果（`fetchCacheSize`，默认 64）。只缓存成功结果，抛错不留条目；键里带后端 id
+  与格式，切换后端或改要 HTML 都不会拿到另一份产物。缓存只在进程内，不落盘。
+- **Firecrawl 自带两道闸**：`.pdf` 地址直接拒绝——PDF 按**页**计费，一本几百页的
+  年鉴一次就能吃掉整月配额；`maxCalls` 限制单进程累计计费次数，达到上限后
+  `available()` 转 false，工具自动改用其他后端。
+
+PDF 也因此明确不在抓取范围内：本地解析需要引入 pdf.js 一类的重依赖，而按页计费的
+远端路径不可接受。需要 PDF 里的数据时，改抓该 PDF 所在页面的文字说明。
 
 截图抓取会遇到拦截墙：Chrome 不做反爬对抗，验证中心、安全检测、扫码登录页会原样交回，
 且 `status` 恒为 200。`web_fetch` 因此在正文**开头 400 字**内匹配拦截特征
@@ -643,6 +664,8 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/web-search-relevance.spec.ts` | 查询语言判定、匹配单元切分、相关性只看前 5 条 |
 | `tests/web-search-memory.spec.ts` | `.dsh` 写入与恢复、损坏回退、未知版本只读 |
 | `tests/web-provider.spec.ts` | 抓取 provider 的选择、配置缺失与歧义 |
+| `tests/web-cache.spec.ts` | 同 URL 命中缓存、格式与后端隔离、容量淘汰、失败不缓存 |
+| `tests/firecrawl-guard.spec.ts` | PDF 地址拒绝且不发请求、`maxCalls` 上限与退出选择 |
 | `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果 |
 | `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断 |
 | `tests/web-search-multi.spec.ts` | 多搜索后端：歧义、配置优先、请求级覆盖、dispose、重复 id、接缝截断、失败切换、取消不切换、工具切换 |

@@ -17,6 +17,9 @@
     # 全部 97～2083 字符，慢的还要 12～14 秒），Firecrawl 同样的页面 1 秒内回
     # 3000～58000 字符。因此默认走 Firecrawl，DeepSeek Fetch 留作兜底。
     fetchProvider: 'firecrawl'
+    # 同一 URL 的抓取结果留在进程内复用。模型每改一次选择器就要重抓同一页，
+    # 实测同一轮任务里 34% 的抓取是重复 URL；Firecrawl 按次计费，这部分全是白花。
+    fetchCacheSize: 64
 
 # ---- 搜索后端 -------------------------------------------------------------
 
@@ -65,6 +68,9 @@
     apiKeyEnv: FIRECRAWL_API_KEY
     baseUrlEnv: FIRECRAWL_BASE_URL
     timeoutMs: 60000
+    # 单进程计费抓取上限。额度按账号计，一次失控的翻页或选择器试错就能耗掉
+    # 整月配额；达到上限后本后端退出选择，工具自动改用其他后端。0 = 不限。
+    maxCalls: 300
 
 - id: web-render-chrome
   name: '@coridis/web-render-chrome'

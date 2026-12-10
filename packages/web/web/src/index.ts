@@ -107,12 +107,19 @@ export interface Config {
   fetchProvider?: string
   /** 搜索失败后是否改用其他可用后端；默认开启。 */
   searchFallback?: boolean
+  /**
+   * 同一 (后端, 格式, URL) 的抓取结果缓存条数；0 关闭。
+   *
+   * 模型改一次选择器就要重抓同一页，远端后端按次计费，重复抓取是纯浪费。
+   */
+  fetchCacheSize?: number
 }
 
 export const Config: z<Config> = z.object({
   searchProvider: z.string(),
   fetchProvider: z.string(),
   searchFallback: z.boolean().default(true),
+  fetchCacheSize: z.number().step(1).min(0).default(64),
 })
 
 /** Web 能力服务。 */
@@ -121,6 +128,8 @@ export default class WebRuntime extends Service {
 
   private readonly searches = new Map<string, WebSearchProvider>()
   private readonly fetches = new Map<string, WebFetchProvider>()
+  /** 已完成的抓取结果，键为「后端 + 格式 + URL」；LRU 由 Map 的插入序维护。 */
+  private readonly cache = new Map<string, WebFetchResult>()
   private readonly config: Config
 
   constructor(ctx: Context, config: Config) {
@@ -220,7 +229,26 @@ export default class WebRuntime extends Service {
 
   async fetch(request: WebFetchRequest, signal: AbortSignal): Promise<WebFetchResult> {
     const provider = this.pick('fetch', request.provider ?? this.config.fetchProvider, this.fetches)
-    return provider.fetch(request, signal)
+    const key = `${provider.id}\u0000${request.format ?? 'text'}\u0000${request.url}`
+    const cached = this.cache.get(key)
+    if (cached) {
+      // 命中后移到队尾，保证淘汰的是最久未用的那条
+      this.cache.delete(key)
+      this.cache.set(key, cached)
+      return cached
+    }
+
+    const result = await provider.fetch(request, signal)
+    const limit = this.config.fetchCacheSize ?? 64
+    if (limit > 0) {
+      this.cache.set(key, result)
+      while (this.cache.size > limit) {
+        const oldest = this.cache.keys().next()
+        if (oldest.done) break
+        this.cache.delete(oldest.value)
+      }
+    }
+    return result
   }
 
   private pick<T extends { id: string; available(): boolean }>(

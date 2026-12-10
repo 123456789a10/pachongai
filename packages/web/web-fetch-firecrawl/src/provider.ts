@@ -3,7 +3,16 @@ import { postScrape, type TransportOptions } from './transport.js'
 
 export const FIRECRAWL_FETCH_PROVIDER_ID = 'firecrawl'
 
-export type FirecrawlOptions = TransportOptions
+export interface FirecrawlOptions extends TransportOptions {
+  /** 本进程最多发起多少次计费抓取；0 表示不限。 */
+  readonly maxCalls?: number
+}
+
+/** PDF 按页计费，一本年鉴就能吃掉整月配额；这类地址直接拒绝，不发起计费请求。 */
+function isPdfUrl(url: string): boolean {
+  // 路径与查询串都要看：下载入口常写成 `/get?id=7&name=report.pdf`
+  return /\.pdf$/i.test(url.split(/[?#]/)[0] ?? '') || /\.pdf(?:$|[&#])/i.test(url)
+}
 
 /**
  * 由 Firecrawl 服务端抓取页面并返回正文或渲染后的 HTML。
@@ -13,14 +22,24 @@ export type FirecrawlOptions = TransportOptions
  */
 export class FirecrawlFetchProvider implements WebFetchProvider {
   readonly id = FIRECRAWL_FETCH_PROVIDER_ID
+  private calls = 0
 
   constructor(private readonly options: FirecrawlOptions) {}
 
   available(): boolean {
-    return this.options.apiKey.length > 0
+    if (this.options.apiKey.length === 0) return false
+    const max = this.options.maxCalls ?? 0
+    return max <= 0 || this.calls < max
   }
 
   async fetch(request: WebFetchRequest, signal: AbortSignal): Promise<WebFetchResult> {
+    if (isPdfUrl(request.url)) {
+      throw new WebError(
+        'Firecrawl 对 PDF 按页计费，不处理这类地址；请改用其他来源，或只抓该 PDF 所在页面的文字说明',
+        'WEB_PROVIDER_ERROR',
+      )
+    }
+    this.calls += 1
     const format = request.format === 'html' ? 'html' : 'markdown'
     const payload = await postScrape(this.options, request.url, { format }, signal)
     const data = isRecord(payload) && isRecord(payload['data']) ? payload['data'] : undefined

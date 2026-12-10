@@ -26,12 +26,20 @@ export interface Config {
   baseUrlEnv?: string
   /** 单次请求超时（ms）；Firecrawl 排队渲染，比静态抓取慢。 */
   timeoutMs?: number
+  /**
+   * 本进程最多发起多少次计费抓取；0 表示不限。
+   *
+   * 额度按账号计，一次失控的翻页或选择器试错就能耗掉整月配额。达到上限后
+   * `available()` 转为 false，工具会改用其他后端，而不是继续扣费。
+   */
+  maxCalls?: number
 }
 
 export const Config: z<Config> = z.object({
   apiKeyEnv: z.string().default('FIRECRAWL_API_KEY'),
   baseUrlEnv: z.string().default('FIRECRAWL_BASE_URL'),
   timeoutMs: z.number().step(1).min(1).default(60_000),
+  maxCalls: z.number().step(1).min(0).default(0),
 })
 
 /** 注册 Firecrawl provider。 */
@@ -42,6 +50,7 @@ export function apply(ctx: Context, config: Config): void {
     apiKey: process.env[apiKeyEnv]?.trim() || '',
     baseUrl: (process.env[baseUrlEnv]?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, ''),
     timeoutMs: config.timeoutMs ?? 60_000,
+    maxCalls: config.maxCalls ?? 0,
   })
   ctx.effect(() => ctx.web.registerFetchProvider(provider), 'web-fetch-firecrawl:register')
 }

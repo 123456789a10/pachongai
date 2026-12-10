@@ -55,6 +55,12 @@ export interface WebFetchRequest {
   readonly url: string
   /** 指定本次使用的抓取后端，覆盖全局配置；用于按需切换静态抓取与渲染。 */
   readonly provider?: string
+  /**
+   * 期望的产物。`text`（默认）要清洗后的正文，`html` 要渲染后的原始标签。
+   * 只有能同时产出两者的后端（如 Firecrawl）才需要区分；其余后端按自身能力返回，
+   * 消费者据 `contentType` 判断拿到的是什么。
+   */
+  readonly format?: 'text' | 'html'
 }
 
 export interface WebFetchResult {

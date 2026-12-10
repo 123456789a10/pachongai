@@ -53,6 +53,16 @@
     baseUrlEnv: DEEPSEEK_BASE_URL
     timeoutMs: 30000
 
+# Firecrawl 作为第二个抓取后端：DeepSeek Fetch 对部分站点直接 404，或静态抓取
+# 只剩骨架时由工具自动换过来。未配置 FIRECRAWL_API_KEY 时它不参与选择。
+# 远端渲染比本机 Chrome 慢，但不受本机网络与浏览器状态影响。
+- id: web-fetch-firecrawl
+  name: '@coridis/web-fetch-firecrawl'
+  config:
+    apiKeyEnv: FIRECRAWL_API_KEY
+    baseUrlEnv: FIRECRAWL_BASE_URL
+    timeoutMs: 60000
+
 - id: web-render-chrome
   name: '@coridis/web-render-chrome'
   config:

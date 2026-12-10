@@ -159,6 +159,7 @@ packages/web/
 | 追加搜索后端 | `web-search-<vendor>` | `<vendor>-search-api`，如 `serper-search-api`、`tavily-search-api` |
 | 抓取默认后端 | `web-fetch-deepseek` | `deepseek-fetch-api` |
 | 渲染抓取后端 | `web-render-chrome` | `chrome` |
+| 远端渲染后端 | `web-fetch-firecrawl` | `firecrawl` |
 
 服务端联网工具（模型回合内搜索）是另一类能力，另建独立包，不与 `web-search` 共用名字；
 provider id 用 `<vendor>-official`。
@@ -421,6 +422,13 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
     apiKeyEnv: DEEPSEEK_API_KEY
     baseUrlEnv: DEEPSEEK_BASE_URL
 
+- id: web-fetch-firecrawl
+  name: '@coridis/web-fetch-firecrawl'
+  config:
+    apiKeyEnv: FIRECRAWL_API_KEY
+    baseUrlEnv: FIRECRAWL_BASE_URL
+    timeoutMs: 60000
+
 - id: web-render-chrome
   name: '@coridis/web-render-chrome'
 
@@ -444,12 +452,18 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
 自动使用它，注册多个时必须显式配置。默认后端抛错时，`web_fetch` 会按注册顺序换下一个
 可用后端重试，并在结果里注明换成了哪个。
 
-两个抓取后端的输出形态不同，按用途挑：
+三个抓取后端的输出形态不同，按用途挑：
 
 | 后端 | id | 返回 | 适用 |
 |---|---|---|---|
 | DeepSeek Fetch API | `deepseek-fetch-api` | 页面 Markdown | 直接读正文、给模型总结 |
 | 本机无头 Chrome | `chrome` | 渲染后的 HTML | 需要 CSS 选择器抽取、依赖 JS 的页面 |
+| Firecrawl | `firecrawl` | Markdown 或 HTML | 前两者都失败的站点；远端渲染，不受本机网络影响 |
+
+`WebFetchRequest.format` 区分要正文还是要 HTML：能同时产出两者的后端（Firecrawl）
+据此切换 `formats` 与 `onlyMainContent`，其余后端按自身能力返回，消费者据
+`contentType` 判断实际拿到的是什么。`format=outline` 要 HTML 时按
+`chrome` → `firecrawl` → 其余后端的顺序询问，避免先向只回正文的后端白跑一次。
 
 `web_fetch` 拿到 HTML 时会先经 `ctx.html.text()` 清洗成「标题 + 正文」再交给模型：
 整页 DOM 动辄几百 KB 的标签噪声，模型既读不起也读不懂。实测新浪首页 385 KB DOM

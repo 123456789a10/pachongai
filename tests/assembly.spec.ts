@@ -23,6 +23,7 @@ test('cordis.yml 与 web.yml 中每一行都能被 cordis 当作插件加载', a
   assert.ok(rows.length >= 20, `只解析出 ${rows.length} 行，装配文件可能没读到`)
   assert.ok(rows.some((row) => row.id === 'web-search-serper'), 'web.yml 应包含 Serper 后端')
   assert.ok(rows.some((row) => row.id === 'web-fetch-deepseek'), 'web.yml 应包含抓取后端')
+  assert.ok(rows.some((row) => row.id === 'web-fetch-firecrawl'), 'web.yml 应包含 Firecrawl 后端')
   assert.ok(rows.some((row) => row.id === 'tool-web-search'), 'web.yml 应包含 web_search 配置')
 
   // 用 apps/cli 的解析上下文，否则 root 依赖里看不到 cli 自己的依赖

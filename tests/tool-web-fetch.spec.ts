@@ -141,3 +141,48 @@ test('outline 直接向渲染后端要 HTML，不做注定没用的正文抓取'
   assert.match(content, /li\.row/)
   assert.equal(plainCalls, 0, '不该先向默认后端抓正文')
 })
+
+test('outline 在 Chrome 缺席时改用其他能产出 HTML 的后端', async () => {
+  const { register, run } = await setup()
+  const asked: string[] = []
+  register({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => {
+      asked.push('stub')
+      return { url: request.url, status: 200, contentType: 'text/markdown', text: '已经是正文了' }
+    },
+  })
+  register({
+    id: 'firecrawl',
+    available: () => true,
+    fetch: async (request) => {
+      asked.push(`firecrawl:${request.format ?? 'none'}`)
+      const cards = Array.from({ length: 6 }, (_, i) => `<div class="card">第${i}条</div>`).join('')
+      return {
+        url: request.url,
+        status: 200,
+        contentType: 'text/html',
+        text: `<body><div class="grid">${cards}</div></body>`,
+      }
+    },
+  })
+
+  const content = await run({ url: 'https://example.com/list', format: 'outline' })
+  assert.match(content, /div\.grid/)
+  assert.match(content, /div\.card[\s\S]*× 6/)
+  // 后端按 format=html 被问，且不先向只回正文的后端白跑一次
+  assert.deepEqual(asked, ['firecrawl:html'])
+})
+
+test('没有后端能产出 HTML 时，错误里说明原因', async () => {
+  const { register, run } = await setup()
+  register({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({ url: request.url, status: 200, contentType: 'text/markdown', text: '正文' }),
+  })
+  const content = await run({ url: 'https://example.com/list', format: 'outline' })
+  assert.match(content, /结构骨架需要 HTML/)
+  assert.match(content, /只返回了 text\/markdown/)
+})

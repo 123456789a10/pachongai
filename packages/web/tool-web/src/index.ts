@@ -47,6 +47,9 @@ function isHtml(contentType: string | undefined, text: string): boolean {
   return /html/i.test(contentType ?? '') || /^\s*<(!doctype|html)/i.test(text)
 }
 
+/** 已知能同时产出正文与 HTML 的抓取后端，骨架抓取时优先问它们。 */
+const HTML_CAPABLE = ['chrome', 'firecrawl']
+
 /** 计数正文里真正有内容的字符，用于判断静态抓取是否只拿到页脚骨架。 */
 export function contentChars(text: string): number {
   return text.replace(/\s+/gu, '').length
@@ -147,21 +150,38 @@ export function apply(ctx: Context, config: Config): void {
    * 取页面原始 HTML，供结构骨架使用。
    *
    * 默认后端（DeepSeek Fetch API）只回 Markdown，标签已丢掉，画不出骨架；
-   * 因此优先找渲染后端，只有它不可用时才退回默认后端碰运气。
+   * 因此按 `format: 'html'` 向后端要 HTML，能产出 HTML 的后端（Chrome、Firecrawl）
+   * 会照办，只有都不行时才退回默认后端碰运气。
    */
   const fetchHtml = async (
     url: string,
     requested: string | undefined,
     signal: AbortSignal,
   ): Promise<Awaited<ReturnType<typeof ctx.web.fetch>>> => {
-    const renderer = requested
-      ? undefined
-      : ctx.web.fetchProviders().find((item) => item.id === 'chrome' && item.available())
-    const result = await ctx.web.fetch({ url, provider: requested ?? renderer?.id }, signal)
-    if (!isHtml(result.contentType, result.text)) {
-      throw new Error(`结构骨架需要 HTML，但后端只返回了 ${result.contentType ?? '未知类型'}。可改用 provider=chrome 再试。`)
+    const providers = requested
+      ? [requested]
+      : ctx.web.fetchProviders().filter((item) => item.available()).map((item) => item.id)
+    // 已知能产出 HTML 的后端排前面：本机 Chrome 免费且最快，Firecrawl 远端兜底；
+    // 只回正文的后端放最后，问到它基本是白跑一次
+    const ordered = [
+      ...providers.filter((id) => HTML_CAPABLE.includes(id)),
+      ...providers.filter((id) => !HTML_CAPABLE.includes(id)),
+    ]
+    let last: unknown
+    for (const id of ordered) {
+      try {
+        const result = await ctx.web.fetch({ url, provider: id, format: 'html' }, signal)
+        if (isHtml(result.contentType, result.text)) return result
+        last = new Error(`${id} 只返回了 ${result.contentType ?? '未知类型'}`)
+      } catch (error) {
+        // 取消要如实抛出，换后端只会延长一次已被放弃的请求
+        if (signal.aborted) throw error
+        last = error
+      }
     }
-    return result
+    throw new Error(
+      `结构骨架需要 HTML，但没有可用的后端返回 HTML（${last instanceof Error ? last.message : '无可用后端'}）。可改用 provider=chrome 再试。`,
+    )
   }
 
   ctx.effect(
@@ -177,7 +197,8 @@ export function apply(ctx: Context, config: Config): void {
               url: { type: 'string', description: '完整 URL' },
               provider: {
                 type: 'string',
-                description: '抓取后端：chrome（本机渲染，慢但能拿到 JS 内容）；省略则用默认后端',
+                description:
+                  '抓取后端：chrome（本机渲染，慢但能拿到 JS 内容）、firecrawl（远端渲染，适合静态与 Chrome 都失败的站点）；省略则用默认后端',
               },
               format: {
                 type: 'string',

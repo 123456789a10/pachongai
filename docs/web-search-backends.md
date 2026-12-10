@@ -47,8 +47,8 @@ ctx.web（Definition：注册与发现）
 一个独立包，只实现契约里的 `id`、`available()`、`search()`，不 import 工具，也不
 知道其他后端存在；`web_search` 只读 `ctx.web.searchProviders()`，把每个可用
 provider 收窄成 `SearchBackend` 后交给质量排序器。抓取侧走同一套接缝：
-`web-fetch-deepseek` 与 `web-render-chrome` 实现 `WebFetchProvider` 并注册到
-`ctx.web`，由 `web.fetchProvider` 选定默认后端。两者的差别只在使用策略——
+`web-fetch-deepseek`、`web-render-chrome` 与 `web-fetch-firecrawl` 实现
+`WebFetchProvider` 并注册到 `ctx.web`，由 `web.fetchProvider` 选定默认后端。两者的差别只在使用策略——
 搜索按查询语言选出单个后端并积累经验，抓取每次只用一个后端。
 
 ## 2. 请求与响应映射
@@ -354,6 +354,13 @@ Web 相关的配置集中在仓库根目录的 `web.yml`，含接缝、搜索与
     apiKeyEnv: DEEPSEEK_API_KEY
     baseUrlEnv: DEEPSEEK_BASE_URL
     timeoutMs: 30000
+
+- id: web-fetch-firecrawl
+  name: '@coridis/web-fetch-firecrawl'
+  config:
+    apiKeyEnv: FIRECRAWL_API_KEY
+    baseUrlEnv: FIRECRAWL_BASE_URL
+    timeoutMs: 60000
 
 - id: web-render-chrome
   name: '@coridis/web-render-chrome'

@@ -203,7 +203,7 @@ export function apply(ctx: Context, config: Config): void {
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。要按 CSS 选择器抽取（crawl_pages）前，先用 format=outline 看清页面结构，避免猜选择器。默认由 DeepSeek Fetch API 抓取；默认后端抓取失败、或静态抓取只拿到页面骨架时会自动改用渲染后端（Firecrawl，失败再退到本机 Chrome）重抓。命中 robots.txt 禁止时不会发起请求；返回验证页或登录墙时报失败，不会绕过。',
+            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。要按 CSS 选择器批量抽取时直接用 crawl_pages：选择器不匹配时它的回执会带上页面结构骨架，不必先用本工具探路。默认由 DeepSeek Fetch API 抓取；默认后端抓取失败、或静态抓取只拿到页面骨架时会自动改用渲染后端（Firecrawl，失败再退到本机 Chrome）重抓。命中 robots.txt 禁止时不会发起请求；返回验证页或登录墙时报失败，不会绕过。',
           parameters: {
             type: 'object',
             properties: {
@@ -217,7 +217,7 @@ export function apply(ctx: Context, config: Config): void {
                 type: 'string',
                 enum: ['text', 'outline'],
                 description:
-                  'text（默认）返回正文；outline 返回带 class / id 的节点骨架，用来看清列表条目容器的选择器',
+                  'text（默认）返回正文；outline 返回带 class / id 的节点骨架。批量抽取不必先用它——crawl_pages 选择器不匹配时会自带骨架',
               },
             },
             required: ['url'],

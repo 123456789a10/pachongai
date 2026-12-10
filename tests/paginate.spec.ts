@@ -153,13 +153,34 @@ test('robots 禁止时一页都不抓', async () => {
   }
 })
 
-test('url 缺少 {page} 时给出明确提示', async () => {
+test('url 缺少 {page} 且要翻多页时给出明确提示', async () => {
   const ctx = await setup()
   const [result] = await crawl(ctx, {
     url: 'https://example.test/list',
     item_selector: 'li',
+    max_pages: 3,
   })
   assert.match(result.content, /必须包含 \{page\}/)
+})
+
+test('只要一页时直接抓该页，不要求 {page} 占位符', async () => {
+  const { server, base } = await startServer()
+  try {
+    const ctx = await setup()
+    const [result] = await crawl(ctx, {
+      url: `${base}/list?page=2`,
+      item_selector: '.list li',
+      fields: FIELDS,
+      max_pages: 1,
+      format: 'json',
+    })
+    assert.equal(result.isError, undefined, result.content)
+    const rows = JSON.parse(result.content)
+    assert.equal(rows.length, ROWS_PER_PAGE)
+    assert.equal(rows[0].标题, '标题3')
+  } finally {
+    server.close()
+  }
 })
 
 test('没有渲染后端时自动退回默认后端，不因缺 chrome 失败', async () => {

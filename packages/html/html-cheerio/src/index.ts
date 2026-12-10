@@ -39,6 +39,9 @@ const SIBLING_LIMIT = 3
 /** 骨架最多输出多少行，防止超大页面撑爆上下文。 */
 const OUTLINE_LINES = 300
 
+/** 匿名但承载「条目集合」的标签；穿透它们会让子选择器落空，必须写进路径。 */
+const STRUCTURAL = new Set(['ul', 'ol', 'table', 'tbody', 'thead', 'dl', 'select'])
+
 function signature(node: Node): string {
   const attribs = node.attribs ?? {}
   // 带数字的 id 多半是逐条递增的（`post-173573`），不能当选择器用，索性不显示
@@ -81,17 +84,40 @@ function collectText(node: Node): string {
 /**
  * 收集骨架行：只记录带 class / id 的节点，无名容器不占层级直接穿透。
  *
+ * 穿透不代表没有这一层。`div.list-content` 下面隔着 `ul` 才是条目 `li`，
+ * 只画命名节点会让模型以为它们是父子，写出 `div.list-content > li` 这种必然
+ * 落空的选择器。因此列表与表格的结构标签作为路径前缀带在子行前面
+ * （`ul > li  × 15`）；重复出现的无名容器本身也单独成行，它多半正是条目容器。
+ *
  * 列表页的条目容器通常同名重复，同类兄弟超过 `SIBLING_LIMIT` 个时折叠成
  * 「× n」，既让模型看出重复结构，又不会把 20 条条目各列一遍。
  */
-function collect(node: Node, depth: number, out: string[]): void {
+function collect(node: Node, depth: number, out: string[], via: readonly string[] = []): void {
   if (node.type !== 'tag' || SKIP.has(node.tagName ?? '')) return
   const kids = (node.children ?? []).filter((child) => child.type === 'tag' && !SKIP.has(child.tagName ?? ''))
   const seen = new Set<string>()
+  const seenAnonymous = new Set<string>()
+  const prefix = via.length > 0 ? `${via.join(' > ')} > ` : ''
 
   for (const child of kids) {
     if (!isNamed(child)) {
-      collect(child, depth, out)
+      const tag = child.tagName ?? ''
+      const nested = (child.children ?? []).some((item) => item.type === 'tag' && !SKIP.has(item.tagName ?? ''))
+      if (!nested) {
+        // 无 class 的叶子常放着日期、点击数这类字段，模型据此才知道怎么取
+        const text = preview(child)
+        if (text) out.push(`${'  '.repeat(depth)}${prefix}${tag}  "${text}"`)
+        continue
+      }
+      const same = kids.filter((item) => !isNamed(item) && item.tagName === tag).length
+      if (same > 1) {
+        if (seenAnonymous.has(tag)) continue
+        seenAnonymous.add(tag)
+        out.push(`${'  '.repeat(depth)}${prefix}${tag}  × ${same}`)
+        collect(child, depth + 1, out)
+        continue
+      }
+      collect(child, depth, out, STRUCTURAL.has(tag) ? [...via, tag] : via)
       continue
     }
     const key = groupKey(child)
@@ -103,7 +129,7 @@ function collect(node: Node, depth: number, out: string[]): void {
     const text = preview(child)
     const label = text ? `${signature(child)}  "${text}"` : signature(child)
     const tail = same > SIBLING_LIMIT ? `  × ${same}` : ''
-    out.push(`${'  '.repeat(depth)}${label}${tail}`)
+    out.push(`${'  '.repeat(depth)}${prefix}${label}${tail}`)
     collect(child, depth + 1, out)
   }
 }

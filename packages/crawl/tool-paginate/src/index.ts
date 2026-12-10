@@ -164,13 +164,14 @@ export function apply(ctx: Context, config: Config): void {
       defineTool<Args, string>({
         name: 'crawl_pages',
         description:
-          '按分页规则连续抓取多页并汇总成一张表。优先用能产出 HTML 的渲染后端（Firecrawl，不可用时退到本机 Chrome），因此可按 CSS 选择器抽取；都没有时退回默认抓取后端。url 含 {page} 时按页码自增翻页，page.mode=next 时跟随下一页链接。每页先过 robots.txt，每行自动附带 _source_url、_fetched_at 与本次 robots 判定 _robots。表格回执有字符上限，超出只返回前面的行并在汇总里说明；要完整数据请用 format=json 再交给 export_rows。',
+          '按分页规则连续抓取多页并汇总成一张表。优先用能产出 HTML 的渲染后端（Firecrawl，不可用时退到本机 Chrome），因此可按 CSS 选择器抽取；都没有时退回默认抓取后端。选择器没猜中时回执会带上该页的结构骨架，直接按骨架改选择器重试即可，不必先用 web_fetch 探路。url 含 {page} 时按页码自增翻页，page.mode=next 时跟随下一页链接；只抓一页时给页面地址即可。每页先过 robots.txt，每行自动附带 _source_url、_fetched_at 与本次 robots 判定 _robots。表格回执有字符上限，超出只返回前面的行并在汇总里说明；要完整数据请用 format=json 再交给 export_rows。',
         parameters: {
           type: 'object',
           properties: {
             url: {
               type: 'string',
-              description: '起始 URL；mode=url 时必须包含 {page} 占位符，例如 https://x/list?page={page}',
+              description:
+                '起始 URL；mode=url 且要翻多页时必须包含 {page} 占位符，例如 https://x/list?page={page}；只抓一页（max_pages=1）时直接给页面地址即可',
             },
             item_selector: { type: 'string', description: '条目选择器，每命中一项产出一行' },
             fields: {
@@ -231,7 +232,10 @@ export function apply(ctx: Context, config: Config): void {
           const start = args.page?.start ?? 1
           const step = args.page?.step ?? 1
 
-          if (mode === 'url' && !startUrl.includes('{page}')) {
+          // 只要一页时不需要翻页规则：模型常拿它当「按选择器抽取一张表」用，
+          // 为此报错再让它改写法只是白跑一轮
+          const single = mode === 'url' && !startUrl.includes('{page}')
+          if (single && limit > 1) {
             return 'mode=url 时 url 必须包含 {page} 占位符；若站点靠「下一页」链接翻页，请用 page.mode=next'
           }
           if (mode === 'next' && !args.page?.next_selector) {

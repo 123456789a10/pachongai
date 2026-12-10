@@ -115,6 +115,22 @@ test('结构骨架折叠重复条目并忽略无名容器', async () => {
   assert.ok(text.includes('h3.entry-title'))
 })
 
+test('结构骨架画出名条目容器，模型不会把选择器写成跨层的严格父子', async () => {
+  const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+  const items = Array.from(
+    { length: 5 },
+    (_, i) => `<li><a class="fl pc_1600" title="t${i}">标题${i}</a><span>2026-12-0${i + 1}</span></li>`,
+  ).join('')
+  const page = `<html><body><div class="list-content"><ul>${items}</ul></div></body></html>`
+
+  const { text } = await ctx.html.outline(page)
+  // `ul` 是唯一一层，穿透后仍能看出条目在 li 里
+  assert.match(text, /div\.list-content[\s\S]*ul > li  × 5[\s\S]*a\.fl\.pc_1600/, text)
+  // 无 class 的日期叶子要画出来，否则模型不知道该用哪个选择器取日期
+  assert.match(text, /span  "2026-12-01"/, text)
+})
+
 test('结构骨架不把注释里的片段当文本', async () => {
   const ctx = new Context()
   await ctx.plugin(CheerioParser)

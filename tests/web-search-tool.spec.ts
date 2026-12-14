@@ -166,3 +166,33 @@ test('新一轮开始后清空检索记录，追问可以重搜同一词', async
 
   assert.equal(calls, 2)
 })
+
+test('一轮内检索词总量达上限后拒绝新检索，并催作答', async () => {
+  let calls = 0
+  const counting: WebSearchProvider = {
+    id: 'counting',
+    available: () => true,
+    async search() {
+      calls += 1
+      return { sources: [source('1', '标题一')], truncated: false }
+    },
+  }
+  const ctx = new Context()
+  await ctx.plugin(Tools)
+  await ctx.plugin(Web, { searchProvider: counting.id })
+  ctx.web.registerSearchProvider(counting)
+  await ctx.plugin(ToolWebSearch as never, { maxQueriesPerTurn: 2 } as never)
+
+  await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_search', arguments: { queries: ['甲', '乙'] } }],
+    { signal },
+  )
+  const [blocked] = await ctx.tools.execute(
+    [{ id: 'c2', name: 'web_search', arguments: { queries: ['丙'] } }],
+    { signal },
+  )
+
+  assert.equal(calls, 2, '达到上限后不该再发请求')
+  assert.match(blocked!.content, /已达上限/)
+  assert.match(blocked!.content, /用已经拿到的摘要作答/)
+})

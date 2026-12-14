@@ -99,6 +99,10 @@
   config:
     maxResults: 10
     maxQueries: 10
+    # 一轮内真正发出去的检索词总数。实测有一题为锁定一个实时计数，把
+    # 21526/21527/21528/21530 各搜一遍，14 步、37 万 token；整串去重拦不住
+    # 换数字的试探，靠总量兜底。卡住的是「猜数字」，不是正常的多角度检索。
+    maxQueriesPerTurn: 24
     timeoutMs: 30000
     quality: true
     # 后端经验跨进程保存在 .dsh/memory/search-backends.json；按中英文分别积累，

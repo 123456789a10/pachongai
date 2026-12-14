@@ -85,6 +85,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                 '请直接使用已有的摘要；摘要不够就用 web_fetch 打开其中的链接，或换个更具体的方向。'
               )
             }
+            // 总量上限：换数字、换近义词的试探绕过了整串去重，只能靠总闸拦住
+            if (settings.maxQueriesPerTurn > 0 && asked.size >= settings.maxQueriesPerTurn) {
+              return (
+                `本轮检索次数已达上限（${settings.maxQueriesPerTurn} 次），本次调用没有执行。\n` +
+                '不要再换关键词试探：用已经拿到的摘要作答。' +
+                '查不到确切值时，如实说明数据来源与时点的不确定，也给出一个带出处的结论。'
+              )
+            }
             const backends = resolveBackends(ctx.web.searchProviders(), settings.backends)
             const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(settings.timeoutMs)])
             const result = await searchWithPriority(

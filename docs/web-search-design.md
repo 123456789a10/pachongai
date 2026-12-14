@@ -437,7 +437,7 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
     apiKeyEnv: FIRECRAWL_API_KEY
     baseUrlEnv: FIRECRAWL_BASE_URL
     timeoutMs: 60000
-    maxCalls: 300
+    maxCalls: 100
 
 - id: web-render-chrome
   name: '@coridis/web-render-chrome'

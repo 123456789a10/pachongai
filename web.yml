@@ -79,7 +79,8 @@
     timeoutMs: 60000
     # 单进程计费抓取上限。额度按账号计，一次失控的翻页或选择器试错就能耗掉
     # 整月配额；达到上限后本后端退出选择，工具自动改用其他后端。0 = 不限。
-    maxCalls: 300
+    # 月额度约 1000 点，100 次最多吃掉一成，留足余量给正常使用。
+    maxCalls: 100
 
 - id: web-render-chrome
   name: '@coridis/web-render-chrome'

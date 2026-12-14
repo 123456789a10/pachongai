@@ -16,7 +16,7 @@ test('web.yml 集中配置接缝、搜索与抓取后端', async () => {
 
   assert.equal(byId.get('web-fetch-http')?.config?.['userAgent'], 'coridis-bot/0.1')
   assert.equal(byId.get('web-fetch-deepseek')?.config?.['apiKeyEnv'], 'DEEPSEEK_API_KEY')
-  assert.equal(byId.get('web-fetch-firecrawl')?.config?.['maxCalls'], 300)
+  assert.equal(byId.get('web-fetch-firecrawl')?.config?.['maxCalls'], 100)
   assert.equal(byId.get('web-render-chrome')?.config?.['userAgent'], 'coridis-bot/0.1')
 
   const search = byId.get('tool-web-search')

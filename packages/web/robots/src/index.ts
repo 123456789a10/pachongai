@@ -152,6 +152,9 @@ interface CacheEntry {
   readonly unavailable: boolean
 }
 
+/** 拉取失败（5xx / 网络错误）的缓存时长：远短于成功结果，给抖动留出恢复机会。 */
+const UNAVAILABLE_TTL_MS = 30_000
+
 /** robots.txt 策略服务。 */
 export class RobotsPolicy extends Service {
   static Config = Config
@@ -218,7 +221,11 @@ export class RobotsPolicy extends Service {
   ): Promise<{ groups: readonly RobotsGroup[]; unavailable: boolean; cached: boolean; robotsUrl: string }> {
     const robotsUrl = `${origin}/robots.txt`
     const hit = this.cache.get(origin)
-    if (hit && Date.now() - hit.at < this.ttlMs) {
+    // 拉取失败只记一小会儿：一次网络抖动不该把整轮都锁死在该站点之外。
+    // 实测 github.com/robots.txt 正常时 80–340 ms，抖动时超过 5 秒超时；
+    // 若沿用成功结果的一小时 TTL，这次抖动会让之后每次抓取都被判为不可达。
+    const ttl = hit?.unavailable ? Math.min(this.ttlMs, UNAVAILABLE_TTL_MS) : this.ttlMs
+    if (hit && Date.now() - hit.at < ttl) {
       return { groups: hit.groups, unavailable: hit.unavailable, cached: true, robotsUrl }
     }
 

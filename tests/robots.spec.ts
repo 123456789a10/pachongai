@@ -67,3 +67,40 @@ Disallow: /x`
   assert.equal(groups.length, 1)
   assert.deepEqual(groups[0]?.rules, [{ allow: false, pattern: '/x' }])
 })
+
+test('robots 拉取失败只缓存一小会儿，抖动恢复后能重新判定', async () => {
+  const { Context } = await import('@deepseek-ai/cordis')
+  const RobotsPlugin = (await import('../packages/web/robots/src/index.ts')).default
+  const ctx = new Context()
+  await ctx.plugin(RobotsPlugin, {})
+
+  const original = globalThis.fetch
+  let fail = true
+  globalThis.fetch = (async () => {
+    if (fail) throw new Error('network jitter')
+    return new Response('User-agent: *\nDisallow: /private', { status: 200 })
+  }) as typeof fetch
+
+  try {
+    const first = await ctx.robots.check('https://example.com/private')
+    assert.equal(first.reason, 'robots-unavailable')
+
+    // 抖动恢复，但仍在失败缓存期内：仍按缓存判为不可达
+    fail = false
+    const realNow = Date.now
+    Date.now = () => realNow() + 5_000
+    const during = await ctx.robots.check('https://example.com/private')
+    Date.now = realNow
+    assert.equal(during.reason, 'robots-unavailable')
+    assert.equal(during.cached, true)
+
+    // 超过失败缓存期后重新拉取，拿到真实规则
+    Date.now = () => realNow() + 60_000
+    const after = await ctx.robots.check('https://example.com/private')
+    Date.now = realNow
+    assert.equal(after.reason, 'disallowed')
+    assert.equal(after.cached, false)
+  } finally {
+    globalThis.fetch = original
+  }
+})

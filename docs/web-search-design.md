@@ -294,6 +294,10 @@ if (!response.ok) {
 8. 按检索词顺序拼接合并，URL 去重后截断到 `maxResults`；
 9. 全部组合失败时工具报错，否则格式化输出。
 
+本轮已经真正搜过的检索词再次出现时不发请求，只回一句「结果见上文」：回执会整段进入
+后续每一步的请求，重复检索只增加时间与上下文，结果与上次完全相同。记录在
+`agent/status` 回到 `running` 时清空，追问里仍可重搜。
+
 单次请求的 `maxResults` 同时由 `ctx.web` 接缝兜底执行：新接入的 provider 即使漏截，
 返回结果也不会超过上限。
 
@@ -683,7 +687,7 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/web-search-provider.spec.ts` | 请求体字段、响应映射、空结果、错误状态、abort |
 | `tests/web-search-serper.spec.ts` | Serper 请求体、鉴权、`organic` 映射、截断、错误归一 |
 | `tests/web-search-tavily.spec.ts` | Tavily 请求体、`include_raw_content`、`results` 与 `answer` 映射、错误归一 |
-| `tests/web-search-tool.spec.ts` | 多查询校验、去重、合并、截断与格式 |
+| `tests/web-search-tool.spec.ts` | 多查询校验、去重、合并、截断与格式、本轮检索词去重与跨轮清空 |
 | `tests/tool-web-search.spec.ts` | 单后端选择、失败换下一个、空结果换下一个、跨调用调整、重启后恢复经验、合并去重、失败归因、全失败报错 |
 | `tests/web-search-ranking.spec.ts` | 质量分公式、失败惩罚、探索周期、中英文经验分离、快照恢复 |
 | `tests/web-search-relevance.spec.ts` | 查询语言判定、匹配单元切分、相关性只看前 5 条 |

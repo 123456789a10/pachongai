@@ -84,3 +84,85 @@ test('非法 queries 归一为工具失败而不是抛出', async () => {
     assert.match(result!.content, /quer(?:y|ies)/)
   }
 })
+
+test('同一检索词本轮第二次只回指针，不重复检索', async () => {
+  let calls = 0
+  const counting: WebSearchProvider = {
+    id: 'counting',
+    available: () => true,
+    async search() {
+      calls += 1
+      return { sources: [source('1', '标题一')], truncated: false }
+    },
+  }
+  const ctx = await setup(counting)
+
+  const [first] = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_search', arguments: { queries: ['赵泠 回答数'] } }],
+    { signal },
+  )
+  assert.match(first!.content, /标题一/)
+  assert.equal(calls, 1)
+
+  const [second] = await ctx.tools.execute(
+    [{ id: 'c2', name: 'web_search', arguments: { queries: ['赵泠 回答数'] } }],
+    { signal },
+  )
+  assert.equal(calls, 1, '重复检索词不应再次打到后端')
+  assert.match(second!.content, /本轮已经搜过/)
+  assert.doesNotMatch(second!.content, /标题一/)
+})
+
+test('同一批里既有新词也有旧词时，只搜新词并注明跳过了哪些', async () => {
+  const seen: string[] = []
+  const counting: WebSearchProvider = {
+    id: 'counting',
+    available: () => true,
+    async search(request) {
+      seen.push(request.query)
+      return { sources: [source(request.query, `标题-${request.query}`)], truncated: false }
+    },
+  }
+  const ctx = await setup(counting)
+
+  await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_search', arguments: { queries: ['甲'] } }],
+    { signal },
+  )
+  const [mixed] = await ctx.tools.execute(
+    [{ id: 'c2', name: 'web_search', arguments: { queries: ['甲', '乙'] } }],
+    { signal },
+  )
+
+  assert.deepEqual(seen, ['甲', '乙'])
+  assert.match(mixed!.content, /标题-乙/)
+  assert.match(mixed!.content, /未重复检索：甲/)
+})
+
+test('新一轮开始后清空检索记录，追问可以重搜同一词', async () => {
+  let calls = 0
+  const counting: WebSearchProvider = {
+    id: 'counting',
+    available: () => true,
+    async search() {
+      calls += 1
+      return { sources: [source('1', '标题一')], truncated: false }
+    },
+  }
+  const ctx = await setup(counting)
+  const agent = { id: 'a1' } as never
+
+  ctx.emit('agent/status', agent, 'running')
+  await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_search', arguments: { queries: ['甲'] } }],
+    { signal },
+  )
+  ctx.emit('agent/status', agent, 'idle')
+  ctx.emit('agent/status', agent, 'running')
+  await ctx.tools.execute(
+    [{ id: 'c2', name: 'web_search', arguments: { queries: ['甲'] } }],
+    { signal },
+  )
+
+  assert.equal(calls, 2)
+})

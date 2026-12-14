@@ -8,6 +8,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@coridis/agent'
 import type {} from '@coridis/fs'
 import { defineTool } from '@coridis/tools'
 import { Config, createSearchConfig, type SearchSettings } from './config.js'
@@ -40,13 +41,25 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (fs) memory = await BackendMemory.open(fs, settings.memoryPath, ranker)
   }
 
+  // 本轮已经真正发出去的检索词。跨轮必须清空：追问里同一句话往往需要重搜一次。
+  const asked = new Set<string>()
+  ctx.effect(
+    () =>
+      ctx.on('agent/status', (_agent, status) => {
+        if (status === 'running') asked.clear()
+      }),
+    'tool-web-search:asked',
+  )
+
   ctx.effect(
     () =>
       ctx.tools.register(
         defineTool<SearchArgs, string>({
           name: 'web_search',
           description:
-            '检索网页，返回标题、链接与摘要。一次可传多个检索词，支持 site:、lang:、after: 等搜索语法。',
+            '检索网页，返回标题、链接与摘要。一次可传多个检索词，支持 site:、lang:、after: 等搜索语法。' +
+            '已经搜过的词本轮不会重复检索，拿到结果后直接看摘要或用 web_fetch 打开具体页面，' +
+            '不要为了「再确认一下」换近义词重搜。',
           parameters: {
             type: 'object',
             properties: {
@@ -62,14 +75,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           },
           async execute(args, exec) {
             const queries = parseQueries(args.queries, settings.maxQueries)
+            // 同一检索词本轮只真搜一次：回执整段进入后续每步的请求，
+            // 重复检索既花时间也花上下文，而结果与上次完全相同。
+            const fresh = queries.filter((query) => !asked.has(query))
+            if (fresh.length === 0) {
+              return (
+                `以下检索词本轮已经搜过，结果见上文，不再重复检索：${queries.join('、')}\n` +
+                '请直接使用已有的摘要；摘要不够就用 web_fetch 打开其中的链接，或换个更具体的方向。'
+              )
+            }
             const backends = resolveBackends(ctx.web.searchProviders(), settings.backends)
             const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(settings.timeoutMs)])
             const result = await searchWithPriority(
-              queries,
+              fresh,
               backends,
               { limit: settings.maxResults, ranker },
               signal,
             )
+            for (const query of fresh) asked.add(query)
             // 先落经验再判断全失败：失败的尝试同样应影响下次选择。
             if (memory) void memory.save()
             if (result.sources.length === 0 && result.failures.length > 0) {
@@ -77,7 +100,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                 `所有搜索后端都失败：${[...new Set(result.failures.map((failure) => failure.backend))].join(', ')}`,
               )
             }
-            return formatSearchOutput(result)
+            const output = formatSearchOutput(result)
+            return fresh.length < queries.length
+              ? `${output}\n\n（本轮已搜过、未重复检索：${queries.filter((query) => asked.has(query) && !fresh.includes(query)).join('、')}）`
+              : output
           },
         }),
       ),

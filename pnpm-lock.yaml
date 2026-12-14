@@ -604,6 +604,9 @@ importers:
 
   packages/web/tool-web-search:
     dependencies:
+      '@coridis/agent':
+        specifier: workspace:*
+        version: link:../../core/agent
       '@coridis/fs':
         specifier: workspace:*
         version: link:../../fs/fs

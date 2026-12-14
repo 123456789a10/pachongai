@@ -30,6 +30,9 @@
   config:
     maxParallelToolCalls: 4
     defaultModel: deepseek-v4.1-flash
+    # 到达上限会直接中止 turn、一个字都不交；收口交给 task-budget 的时间预算，
+    # 步数只作失控兜底，因此留得比单题限时下实际能跑的多。
+    maxSteps: 32
 
 - id: event-bridge
   name: '@coridis/obs-event-bridge'
@@ -89,10 +92,11 @@
 - id: task-budget
   name: '@coridis/task-budget'
   config:
-    # 与外部单题超时对齐：跑分平台每题 300 秒，留出作答与提交的余量
-    totalMs: 240000
-    warnMs: 70000
-    stopToolsMs: 45000
+    # 跑分平台单题限时 180 秒（实测），扣掉启动与提交后按 160 秒计
+    totalMs: 160000
+    # 用掉 100 秒就开始催作答，剩 25 秒时不再放行新工具调用
+    warnMs: 60000
+    stopToolsMs: 25000
 
 # ---- 采集 -----------------------------------------------------------------
 

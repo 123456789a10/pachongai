@@ -62,11 +62,25 @@ const CN_DIGITS: Record<string, number> = {
   零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
 }
 
-/** 把「三」「十二」「35」这类记号统一成数字。 */
+/**
+ * 把「三」「十二」「35」「一百二十」这类记号统一成数字。
+ *
+ * 只处理需求里会出现的量级：个位、十位、百位，以及「百」开头的组合。
+ * 再大的数（千、万）超出翻页与导出的实际范围，返回 undefined 让调用方当没写。
+ */
 export function toCount(token: string): number | undefined {
   const text = token.trim()
   if (/^\d+$/.test(text)) return Number(text)
   if (text === '十') return 10
+
+  // 「一百二十」这类以「百」分段：前段是百位系数，后段按十位规则解
+  const hundred = /^([一二两三四五六七八九])百(.*)$/.exec(text)
+  if (hundred) {
+    const rest = hundred[2] ?? ''
+    const tail = rest === '' ? 0 : toCount(rest)
+    return tail === undefined ? undefined : (CN_DIGITS[hundred[1]!]! * 100) + tail
+  }
+
   if (text.startsWith('十')) return 10 + (CN_DIGITS[text[1] ?? ''] ?? 0)
   if (text.endsWith('十')) return (CN_DIGITS[text[0] ?? ''] ?? 0) * 10
   if (text.includes('十')) {
@@ -118,9 +132,9 @@ export function parseRequirement(text: string): TaskDraft {
 
   // ---- 数量与时间上限 ----
   const limits: TaskDraft['limits'] = {}
-  const records = source.match(/(\d+|[一二两三四五六七八九十]+)\s*(条|行|个)/)
+  const records = source.match(/(\d+|[一二两三四五六七八九十百]+)\s*(条|行|个)/)
   if (records?.[1]) limits.maxRecords = toCount(records[1])
-  const pages = source.match(/(\d+|[一二两三四五六七八九十]+)\s*页/)
+  const pages = source.match(/(\d+|[一二两三四五六七八九十百]+)\s*页/)
   if (pages?.[1]) limits.maxPages = toCount(pages[1])
   const minutes = source.match(/(\d+)\s*(分钟|min)/i)
   if (minutes?.[1]) limits.timeBudgetMs = Number(minutes[1]) * 60_000
@@ -132,7 +146,7 @@ export function parseRequirement(text: string): TaskDraft {
 
   // ---- 时间范围 ----
   let timeRange: TaskDraft['timeRange']
-  const years = source.match(/近\s*(\d+|[一二两三四五六七八九十]+)\s*年/)
+  const years = source.match(/近\s*(\d+|[一二两三四五六七八九十百]+)\s*年/)
   if (years?.[1]) timeRange = { years: toCount(years[1]) }
   const span = source.match(/(\d{4})\s*年?\s*[-~至到]\s*(\d{4})\s*年?/)
   if (span?.[1] && span[2]) timeRange = { from: span[1], to: span[2] }

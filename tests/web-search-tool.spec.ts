@@ -15,12 +15,16 @@ function source(id: string, title?: string, summary?: string): WebSearchSource {
   }
 }
 
-async function setup(search: WebSearchProvider, maxResults = 2): Promise<Context> {
+async function setup(
+  search: WebSearchProvider,
+  maxResults = 2,
+  extra: Record<string, unknown> = {},
+): Promise<Context> {
   const ctx = new Context()
   await ctx.plugin(Tools)
   await ctx.plugin(Web, { searchProvider: search.id })
   ctx.web.registerSearchProvider(search)
-  await ctx.plugin(ToolWebSearch as never, { maxResults } as never)
+  await ctx.plugin(ToolWebSearch as never, { maxResults, ...extra } as never)
   return ctx
 }
 
@@ -195,4 +199,49 @@ test('一轮内检索词总量达上限后拒绝新检索，并催作答', async
   assert.equal(calls, 2, '达到上限后不该再发请求')
   assert.match(blocked!.content, /已达上限/)
   assert.match(blocked!.content, /用已经拿到的摘要作答/)
+})
+
+test('工具超时且一条结果都没拿到时，这个词不算搜过，换词重试仍会真搜', async () => {
+  // 回执里写着「换更短的检索词再试一次」；若这次把词记成已搜过，
+  // 模型照做时会被告知「已经搜过」，只能空手作答
+  let calls = 0
+  const slow: WebSearchProvider = {
+    id: 'slow',
+    available: () => true,
+    async search(_request, signal) {
+      calls += 1
+      await new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('aborted')))
+      })
+      return { sources: [], truncated: false }
+    },
+  }
+  const ctx = await setup(slow, 2, { timeoutMs: 300 })
+  const [first] = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_search', arguments: { queries: ['慢词'] } }],
+    { signal },
+  )
+  assert.match(first!.content, /检索超时/)
+  assert.equal(calls, 1)
+
+  const [second] = await ctx.tools.execute(
+    [{ id: 'c2', name: 'web_search', arguments: { queries: ['慢词'] } }],
+    { signal },
+  )
+  assert.doesNotMatch(second!.content, /本轮已经搜过/)
+  assert.equal(calls, 2)
+})
+
+test('没有任何可用的搜索后端时说明是配置问题，不让模型换词重搜', async () => {
+  const ctx = new Context()
+  await ctx.plugin(Tools)
+  await ctx.plugin(Web)
+  await ctx.plugin(ToolWebSearch as never, { maxResults: 2 } as never)
+
+  const [result] = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_search', arguments: { queries: ['任意词'] } }],
+    { signal },
+  )
+  assert.match(result!.content, /没有可用的搜索后端/)
+  assert.match(result!.content, /换词重搜不会成功/)
 })

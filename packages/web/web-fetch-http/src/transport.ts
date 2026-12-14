@@ -15,6 +15,8 @@ export interface HttpResult {
   readonly status: number
   readonly contentType: string | undefined
   readonly text: string
+  /** 跟随重定向后实际拿到内容的地址；与原请求不同即说明被重定向过。 */
+  readonly finalUrl: string
 }
 
 /** 浏览器会发送、缺失时部分站点直接拒绝的请求头。 */
@@ -103,5 +105,5 @@ export async function fetchHttp(
     )
   }
 
-  return { status: response.status, contentType, text: decode(bytes, contentType) }
+  return { status: response.status, contentType, text: decode(bytes, contentType), finalUrl: response.url || url }
 }

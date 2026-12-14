@@ -94,6 +94,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
               )
             }
             const backends = resolveBackends(ctx.web.searchProviders(), settings.backends)
+            // 一个后端都不可用时别把它当「没有结果」：模型会换词再搜，
+            // 而缺的是 Key，不是检索词
+            if (backends.length === 0) {
+              return (
+                '没有可用的搜索后端（未配置任何可用后端的 Key）。\n' +
+                '这不是检索词的问题，换词重搜不会成功。改用 web_fetch 打开已知的公开地址作答，' +
+                '或直接说明无法检索的原因。'
+              )
+            }
             const deadline = AbortSignal.timeout(settings.timeoutMs)
             const signal = AbortSignal.any([exec.signal, deadline])
             // 工具自己的超时只丢超时的那个后端，已经拿到的摘要照常交回；
@@ -104,8 +113,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
               { limit: settings.maxResults, ranker, cancel: exec.signal },
               signal,
             )
-            for (const query of fresh) asked.add(query)
-            // 超时后剩下的请求已经等不回来了；一个字都没拿到时才需要明说
+            // 超时后剩下的请求已经等不回来了；一个字都没拿到时才需要明说。
+            // 这时不记账：回执让模型「换更短的检索词再试一次」，若把这次的词记成
+            // 已搜过，它照做时会被告知「已经搜过」，只能空手作答。
             if (deadline.aborted && result.sources.length === 0) {
               return (
                 `检索超时（${Math.round(settings.timeoutMs / 1000)} 秒），本次没有拿到结果。\n` +
@@ -113,6 +123,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                 '如果同一个词反复超时，说明该后端此刻不通，改用 web_fetch 打开已知的公开页面。'
               )
             }
+            for (const query of fresh) asked.add(query)
             // 先落经验再判断全失败：失败的尝试同样应影响下次选择。
             if (memory) void memory.save()
             if (result.sources.length === 0 && result.failures.length > 0) {

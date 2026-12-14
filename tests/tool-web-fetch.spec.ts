@@ -285,3 +285,40 @@ test('抓过的地址第二次连请求都不发，直接回指针', async () =>
 
   assert.equal(calls, 1)
 })
+
+test('重定向到 robots 不允许的落点时，不交回落点正文', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: true })
+
+  // 原地址允许，落点被 robots 拒绝：判定按地址区分，才能验证是否重判了落点
+  ctx.robots.check = async (url: string) => ({
+    allowed: !url.startsWith('https://blocked.test/'),
+    reason: 'disallowed',
+    pattern: '/private',
+    robotsUrl: 'https://blocked.test/robots.txt',
+  })
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      finalUrl: 'https://blocked.test/private/page',
+      status: 200,
+      contentType: 'text/html',
+      text: '<html><body><p>不该交出去的正文</p></body></html>',
+    }),
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/go' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.match(content, /被重定向到 https:\/\/blocked\.test\/private\/page/)
+  assert.match(content, /robots\.txt 拒绝该落点/)
+  assert.doesNotMatch(content, /不该交出去的正文/)
+})

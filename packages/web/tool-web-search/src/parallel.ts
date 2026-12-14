@@ -146,7 +146,6 @@ export async function searchWithPriority(
 
 interface Collected {
   readonly touched: Set<number>
-  readonly scores: Map<number, number>
 }
 
 async function collect(
@@ -170,7 +169,6 @@ async function collect(
   )
 
   const touched = new Set<number>()
-  const scores = new Map<number, number>()
   for (const outcome of settled) {
     const { pair, ms } = outcome
     if (outcome.ok) {
@@ -193,7 +191,6 @@ async function collect(
       })
       // 只有拿到结果才算命中；空结果要继续换下一个后端
       if (outcome.result.sources.length > 0) touched.add(pair.queryIndex)
-      scores.set(pair.queryIndex, Math.max(scores.get(pair.queryIndex) ?? 0, quality))
     } else {
       failures.push({
         query: pair.query,
@@ -211,5 +208,5 @@ async function collect(
     }
   }
 
-  return { touched, scores }
+  return { touched }
 }

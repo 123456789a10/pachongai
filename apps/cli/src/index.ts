@@ -20,6 +20,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
+import { failureDelivery, lastSubstantiveText } from './answer.js'
 import { completePath, describeAttachments, extractAttachments, extractImageUrls, type Attachment } from './attachment.js'
 import { CAPABILITY_ORDER, TERMINAL_CAPABILITIES } from './capabilities.js'
 import { loadImageUrls, loadImages, renderImageFile } from './image.js'
@@ -513,17 +514,7 @@ export async function main(argv: readonly string[]): Promise<void> {
       const last = [...session.events].reverse().find((event) => event.type === 'assistant/message')
       return ((last?.data as { text?: string } | undefined)?.text ?? '').trim() || fallback
     }
-    // 失败退场时取「最后一次真正写了正文的回复」：中断前那一步常常只说了
-    // 「我再去查一下」就调工具，把它当答案交出去没有意义。
-    const lastSubstantive = (): string => {
-      for (let index = session.events.length - 1; index >= before; index -= 1) {
-        const event = session.events[index]
-        if (event?.type !== 'assistant/message') continue
-        const text = ((event.data as { text?: string } | undefined)?.text ?? '').trim()
-        if (text) return text
-      }
-      return ''
-    }
+    const lastSubstantive = (): string => lastSubstantiveText(session.events, before)
 
     recorder.reset()
     traceOpen = false
@@ -630,13 +621,10 @@ export async function main(argv: readonly string[]): Promise<void> {
     } catch (error) {
       // 撞满步数或链路失败时模型可能已经写出了答案，放在 stdout 上仍能交卷；
       // 已经产出正文却整轮丢弃，等于把「答了一部分」判成「没答」。
-      if (partialAnswer) {
-        console.error(`[失败] ${(error as Error).message}（已交回本轮已生成的正文）`)
-        console.log(partialAnswer)
-        return
-      }
-      console.log(`[失败] ${(error as Error).message}`)
-      process.exitCode = 1
+      const delivery = failureDelivery((error as Error).message, partialAnswer)
+      if (delivery.note) console.error(delivery.note)
+      console.log(delivery.out)
+      process.exitCode = delivery.exitCode
     }
     return
   }

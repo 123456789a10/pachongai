@@ -57,6 +57,7 @@ context 贡献服务、类型化事件与可回退的副作用。没有需要打
  agentLoop              robots (RFC 9309)                  event-bridge（观测）
                                                            tool-experience（记忆）
                                                            llm-retry（策略）
+                                                           llm-continue（策略）
                                                            task-budget（策略）
      ▲
      └────── 读取上面五类服务
@@ -66,8 +67,8 @@ context 贡献服务、类型化事件与可回退的副作用。没有需要打
 只负责时序、状态与事件提交。`event-bridge` 不提供任何服务，只订阅事件；
 `tool-experience` 同样不提供服务，它通过 `tools/execute` 与提示词段把历史调用
 变成下一次请求的上下文；`llm-retry` 也不提供服务，只包在 `llm/stream` 外面加一层
-有上限的重试；`task-budget` 同理，只在 `agent/status`、提示词段与 `tools/execute`
-上做时限约束。
+有上限的重试；`llm-continue` 同在 `llm/stream` 上，撞到输出上限时续写；`task-budget`
+同理，只在 `agent/status`、提示词段与 `tools/execute` 上做时限约束。
 
 `web` 的搜索 provider 现有 DeepSeek Search、Serper 与 Tavily，`tool-web-search`
 在运行时按历史表现排序这些后端，并把成功/失败经验写入
@@ -162,6 +163,19 @@ undici 此时只给出 `TypeError: fetch failed`，真正原因在其 `cause` �
 稳定复现断连，真正稳定复现的是**请求体过大**——链路单程 1.5–1.9 秒、上传 20–30 KB/s，
 1 MB 请求体光是传上去就要一分多钟。因此上下文膨胀属于另一类问题，靠重试救不了。
 
+### 截断续写
+
+单次回复有 `max_tokens` 上限（默认 8192）。模型写到一半被截断时，适配器发出
+`finish: 'length'`，而 `agent-loop` 见这一步没有工具调用就把它当成最终答案——
+交出去的是一段话说一半的正文，没有任何提示。`@coridis/llm-continue`
+（`cordis.yml` 里 `llm-continue` 一行）在 `llm/stream` 上包一层：拿到 `length`
+就带着已写出的尾部正文再请求一次，要求接着写，把新内容拼在原文后面，
+最多续 `maxContinuations` 轮。
+
+续写那一次必须换 `messages`，而瀑布的 `next()` 固定转发原始事件参数，因此只能
+重新进 `ctx.llm.stream`；请求上挂一个 Symbol 标记，监听器见到标记就原样放行。
+工具调用被截断时不续写——续出来的 JSON 无法解析，这一类交给 `llm-retry` 处理。
+
 ### 任务预算
 
 `@coridis/task-budget`（`cordis.yml` 里 `task-budget` 一行）不提供服务，只在
@@ -170,7 +184,9 @@ undici 此时只给出 `TypeError: fetch failed`，真正原因在其 `cause` �
 - **预警窗口**（剩余时间低于 `warnMs`）在提示词末尾加一段：停止检索与重试，立即用
   已经拿到的信息作答，材料不足也要如实说明缺口并给出最终回复；
 - **硬时限**（剩余时间低于 `stopToolsMs`）在 `tools/execute` 瀑布直接返回失败结果，
-  不真正执行。模型拿到的回执明确要求「不要再调用任何工具」。
+  不真正执行，并把工具声明整体撤下（`ctx.tools.restrict` 全 deny）。只拒绝调用还不够：
+  模型会继续发起调用、拿到一句「已用尽」再发起一轮，每次都是一次完整计费请求，
+  最终撞满步数而一个字都不交。撤下声明后它这一步只能写正文；新一轮开始时解除。
 
 依据是同一次跑分里的取舍：超时判零分，答错至少还有部分分。实测跑分平台单题限时
 **180 秒**（`[1/5] ws-17A4DA · 限时 180 s`），因此 `totalMs` 取 160 秒，用掉 100 秒

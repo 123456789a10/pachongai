@@ -13,7 +13,8 @@ export function registerLocalFetch(ctx: Context): void {
     async fetch(request, signal) {
       const response = await fetch(request.url, { signal })
       return {
-        url: response.url,
+        url: request.url,
+        finalUrl: response.url,
         status: response.status,
         contentType: response.headers.get('content-type') ?? undefined,
         text: await response.text(),

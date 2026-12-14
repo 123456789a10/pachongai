@@ -352,6 +352,18 @@ export function apply(ctx: Context, config: Config): void {
             }
 
             const { result, text: body, upgrade, switch: switched } = await fetchPage(url, args.provider, signal)
+            // 重定向可以把请求带到另一台主机、另一条路径，而 robots 判定针对的只是
+            // 原地址。落点与请求地址不一致时再判一次，不把越界页面的正文交给模型。
+            if (respectRobots && result.finalUrl && result.finalUrl !== url) {
+              const landedVerdict = await ctx.robots.check(result.finalUrl, signal)
+              if (!landedVerdict.allowed) {
+                seen.set(url, '被重定向到 robots 不允许的地址')
+                return (
+                  `${url}\n该地址被重定向到 ${result.finalUrl}，而 robots.txt 拒绝该落点` +
+                  `（${landedVerdict.pattern ?? landedVerdict.reason}）。本工具不会绕过站点声明的访问限制，正文未返回。`
+                )
+              }
+            }
             const notes = [
               switched ? `默认后端抓取失败，已改用 ${switched} 重抓\n` : '',
               upgrade ? `正文过少或被拦截，已改用 ${upgrade} 重抓\n` : '',

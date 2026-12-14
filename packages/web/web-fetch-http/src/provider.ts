@@ -23,6 +23,12 @@ export class HttpFetchProvider implements WebFetchProvider {
 
   async fetch(request: WebFetchRequest, signal: AbortSignal): Promise<WebFetchResult> {
     const result = await fetchHttp(request.url, this.options, signal)
-    return { url: request.url, status: result.status, contentType: result.contentType, text: result.text }
+    return {
+      url: request.url,
+      status: result.status,
+      contentType: result.contentType,
+      text: result.text,
+      finalUrl: result.finalUrl,
+    }
   }
 }

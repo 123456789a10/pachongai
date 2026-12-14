@@ -68,6 +68,8 @@ export interface WebFetchResult {
   readonly status: number
   readonly contentType?: string
   readonly text: string
+  /** 跟随重定向后的真实落点；后端不跟随重定向时可以省略。 */
+  readonly finalUrl?: string
 }
 
 /** 搜索后端契约。`available()` 必须无副作用，用于调用前选择。 */

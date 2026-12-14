@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { Context } from '@deepseek-ai/cordis'
 import Web from '@coridis/web'
 import { HttpFetchProvider, decode, isTextual } from '../packages/web/web-fetch-http/src/index.ts'
@@ -38,6 +39,31 @@ test('直连返回 HTML 原文与状态码', async () => {
     assert.match(result.text, /标题/)
   } finally {
     restore()
+  }
+})
+
+test('回报跟随重定向后的真实落点', async () => {
+  // 上层靠落点判断是否需要重新过 robots、是否越出计划白名单；
+  // 只回报请求地址时，重定向能把内容带到受限制的主机而不被发现
+  const server = createServer((req, res) => {
+    if (req.url === '/start') {
+      res.statusCode = 302
+      res.setHeader('location', '/real')
+      res.end()
+      return
+    }
+    res.setHeader('content-type', 'text/html; charset=utf-8')
+    res.end('<html><body><p>落点正文</p></body></html>')
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  try {
+    const result = await provider().fetch({ url: `${base}/start` }, signal)
+    assert.equal(result.url, `${base}/start`)
+    assert.equal(result.finalUrl, `${base}/real`)
+    assert.match(result.text, /落点正文/)
+  } finally {
+    server.close()
   }
 })
 

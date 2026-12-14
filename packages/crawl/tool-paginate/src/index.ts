@@ -93,6 +93,20 @@ function normalize(url: string): string {
   }
 }
 
+/** 主机是否落在计划白名单内（子域也算）。 */
+function hostAllowed(host: string, allowed: readonly string[]): boolean {
+  return allowed.some((item) => host === item || host.endsWith(`.${item}`))
+}
+
+/** 从 URL 取小写主机名；无法解析时为空串。 */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
 /** 单个单元格的字符上限：一列超长文本（整段正文、一长串 class）不该吃掉整份回执。 */
 const MAX_CELL = 400
 
@@ -264,15 +278,12 @@ export function apply(ctx: Context, config: Config): void {
             }
 
             if (planHosts.length > 0) {
-              let pageHost = ''
-              try {
-                pageHost = new URL(pageUrl).hostname.toLowerCase()
-              } catch {
+              const pageHost = hostOf(pageUrl)
+              if (!pageHost) {
                 stopped = `第 ${index + 1} 页网址无法解析：${pageUrl}`
                 break
               }
-              const allowed = planHosts.some((host) => pageHost === host || pageHost.endsWith(`.${host}`))
-              if (!allowed) {
+              if (!hostAllowed(pageHost, planHosts)) {
                 stopped = `域名 ${pageHost} 不在计划白名单内，停止`
                 break
               }
@@ -306,12 +317,40 @@ export function apply(ctx: Context, config: Config): void {
               // 显式指定的后端不可用是调用方的配置问题，要原样报出来；
               // 自动挑选后端时的失败才降级成「这一页没抓到」
               if (args.provider || exec.signal.aborted) throw error
+              // 等待与抓取共用同一份预算：睡到额度耗尽后这一次抓取必然超时，
+              // 报「抓取失败」会让人以为站点有问题，实际是预算用完了
+              if (Date.now() >= deadline) {
+                stopped = '超过计划的时间预算，停止'
+                break
+              }
               stopped =
                 `第 ${index + 1} 页抓取失败（${error instanceof Error ? error.message : String(error)}），停止。` +
                 '该页可能是慢页面或临时故障；已抓到的行仍然有效，可稍后补抓这一页'
               break
             }
             visited += 1
+
+            // 重定向可以把请求引到白名单外的主机，甚至引到 robots 没有覆盖的路径。
+            // 校验请求地址挡不住这种情况，拿到内容之前必须先看真实落点；落点越界时
+            // 连这一页的正文都不用解析，直接停。
+            const landedUrl = page.finalUrl
+            if (landedUrl !== undefined && normalize(landedUrl) !== normalize(pageUrl)) {
+              const landed = hostOf(landedUrl)
+              if (planHosts.length > 0 && !hostAllowed(landed, planHosts)) {
+                stopped = `第 ${index + 1} 页被重定向到 ${landed}，不在计划白名单内，停止`
+                break
+              }
+              // robots 判定只覆盖了请求地址；落点的路径与主机都可能不同，再判一次
+              const landedVerdict = await ctx.robots.check(landedUrl, pageSignal)
+              if (!landedVerdict.allowed) {
+                stopped =
+                  `第 ${index + 1} 页被重定向到 ${landed}，robots.txt 拒绝该落点` +
+                  `（命中规则 ${landedVerdict.pattern ?? landedVerdict.reason}），停止。` +
+                  '本工具不会绕过站点声明的访问限制'
+                break
+              }
+            }
+
             const result = await ctx.html.query({
               html: page.text,
               itemSelector: String(args.item_selector),

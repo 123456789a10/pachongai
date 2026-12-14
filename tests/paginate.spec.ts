@@ -331,7 +331,8 @@ test('单页超时后停下并保留已抓到的行', async () => {
     })
     assert.equal(result.isError, undefined, result.content)
     assert.match(result.content, /标题1/)
-    assert.match(result.content, /抓取失败/, result.content)
+    // 单页超时用的就是剩余预算，两种停止原因说的是同一件事
+    assert.match(result.content, /抓取失败|时间预算/, result.content)
   } finally {
     server.close()
   }
@@ -403,5 +404,52 @@ test('json 回执也受字符上限约束，超出时整行舍弃并说明', asy
     assert.equal(JSON.parse(result.content).length, 2)
   } finally {
     server.close()
+  }
+})
+
+test('重定向到白名单外的主机时停止，不把落点内容当成来源', async () => {
+  // 起始页属于白名单，但它 302 到另一台主机：只校验请求地址会让越界内容混进结果
+  const { server, base } = await startServer()
+  const other = createServer((req, res) => {
+    if (req.url === '/robots.txt') {
+      res.setHeader('content-type', 'text/plain')
+      res.end('User-agent: *\nAllow: /\n')
+      return
+    }
+    res.setHeader('content-type', 'text/html; charset=utf-8')
+    res.end('<html><body><ul class="list"><li><span class="t">999</span></li></ul></body></html>')
+  })
+  await new Promise((resolve) => other.listen(0, '127.0.0.1', resolve))
+  const otherBase = `http://127.0.0.1:${other.address().port}`
+  const redirector = createServer((req, res) => {
+    if (req.url === '/robots.txt') {
+      res.setHeader('content-type', 'text/plain')
+      res.end('User-agent: *\nAllow: /\n')
+      return
+    }
+    res.statusCode = 302
+    res.setHeader('location', `${otherBase}${req.url}`)
+    res.end()
+  })
+  // 起始页挂在 localhost 上，302 却指向 127.0.0.1：同一个端口，不同的主机名，
+  // 白名单按主机名判定，正好覆盖「请求地址合规、落点越界」这一种
+  await new Promise((resolve) => redirector.listen(0, resolve))
+  const redirectBase = `http://localhost:${redirector.address().port}`
+  try {
+    const ctx = await setup()
+    const [result] = await crawl(ctx, {
+      url: `${redirectBase}/list`,
+      item_selector: '.list li',
+      fields: FIELDS,
+      max_pages: 1,
+      plan: { allowedHosts: [new URL(redirectBase).hostname] },
+    })
+    assert.match(result.content, /没有抓到数据/)
+    assert.match(result.content, /重定向到 127\.0\.0\.1，不在计划白名单内/)
+    assert.doesNotMatch(result.content, /999/)
+  } finally {
+    server.close()
+    redirector.close()
+    other.close()
   }
 })

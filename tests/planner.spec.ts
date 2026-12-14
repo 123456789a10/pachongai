@@ -11,6 +11,11 @@ test('中文数字与阿拉伯数字都能识别', () => {
   assert.equal(toCount('十二'), 12)
   assert.equal(toCount('二十'), 20)
   assert.equal(toCount('三十五'), 35)
+  assert.equal(toCount('一百'), 100)
+  assert.equal(toCount('一百二十'), 120)
+  assert.equal(toCount('两百'), 200)
+  // 千、万超出翻页与导出的实际范围，当成没写
+  assert.equal(toCount('一千'), undefined)
 })
 
 test('典型需求：字段、格式、年限、条数都能拆出来', () => {

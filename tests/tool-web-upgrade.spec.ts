@@ -49,6 +49,59 @@ async function setup(options: { thinTextChars?: number } = {}): Promise<Setup> {
   }
 }
 
+test('默认后端失败后按成本顺序换后端，不问排在注册表里的 deepseek', async () => {
+  const { register, run } = await setup()
+  // 注册顺序刻意模仿 web.yml：deepseek 紧跟在 http 后面
+  register({ ...provider('statik', THIN), fetch: async () => { throw new Error('直连抓取失败：HTTP 403 Forbidden') } })
+  let deepseekCalls = 0
+  register({
+    ...provider('deepseek-fetch-api', RICH),
+    fetch: async (request) => {
+      deepseekCalls += 1
+      return { url: request.url, status: 200, contentType: 'text/markdown', text: RICH.text }
+    },
+  })
+  register(provider('chrome', { ...RICH, contentType: 'text/html; rendered' }))
+
+  const content = await run('https://whc.unesco.org/en/list/1714/')
+  assert.match(content, /已改用 chrome 重抓/)
+  assert.equal(deepseekCalls, 0, '直连 403 时该问本机渲染，不该打到按次计费的远端')
+})
+
+test('直连失败换来 chrome 只拿到空壳时，继续升级到 firecrawl', async () => {
+  const { register, run } = await setup()
+  register({ ...provider('statik', THIN), fetch: async () => { throw new Error('直连抓取失败：HTTP 403 Forbidden') } })
+  register(provider('chrome', THIN))
+  let firecrawlCalls = 0
+  register({
+    ...provider('firecrawl', { ...RICH, contentType: 'text/markdown' }),
+    fetch: async (request) => {
+      firecrawlCalls += 1
+      return { url: request.url, status: 200, contentType: 'text/markdown', text: RICH.text }
+    },
+  })
+
+  const content = await run('https://whc.unesco.org/en/list/1714/')
+  assert.match(content, /已改用 firecrawl 重抓/)
+  assert.equal(firecrawlCalls, 1)
+})
+
+test('失败过的后端不会在升级循环里被再问一遍', async () => {
+  const { register, run } = await setup()
+  let httpCalls = 0
+  register({
+    ...provider('statik', THIN),
+    fetch: async () => {
+      httpCalls += 1
+      throw new Error('直连抓取失败：HTTP 403 Forbidden')
+    },
+  })
+  register(provider('chrome', { ...RICH, contentType: 'text/html; rendered' }))
+
+  await run('https://whc.unesco.org/en/list/1714/')
+  assert.equal(httpCalls, 1)
+})
+
 test('同时有 chrome 与 firecrawl 时优先 chrome：本机渲染不烧配额', async () => {
   const { register, run } = await setup()
   register(provider('statik', THIN))

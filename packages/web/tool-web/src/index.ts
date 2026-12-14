@@ -155,18 +155,22 @@ export function apply(ctx: Context, config: Config): void {
       return { result, text: await toText(result) }
     }
 
-    // 首选后端整体失败（例如 DeepSeek Fetch API 对某些站点直接 404）时，
-    // 换下一个可用后端再试一次，而不是把整次调用判死
+    // 首选后端整体失败时按成本顺序换后端：直连 403 是常见情况（政府站与 Cloudflare
+    // 都爱拦），此时该问的是本机 Chrome 与远端渲染，而不是排在注册表里的下一个——
+    // 那通常是 DeepSeek Fetch，不但按次计费，对这类站点还只会回 404 或余额不足
     let result: Awaited<ReturnType<typeof ctx.web.fetch>>
     let used = ctx.web.defaultFetchProvider()
+    const tried = new Set<string>(used ? [used] : [])
     try {
       result = await ctx.web.fetch({ url }, signal)
     } catch (error) {
       if (signal.aborted) throw error
-      const other = ctx.web.fetchProviders().find((item) => item.id !== used && item.available())
-      if (!other) throw error
-      result = await ctx.web.fetch({ url, provider: other.id }, signal)
-      used = other.id
+      const next = UPGRADE_ORDER.map((id) => ctx.web.fetchProviders().find((item) => item.id === id))
+        .filter((item): item is NonNullable<typeof item> => item !== undefined && item.available() && !tried.has(item.id))[0]
+      if (!next) throw error
+      tried.add(next.id)
+      result = await ctx.web.fetch({ url, provider: next.id }, signal)
+      used = next.id
     }
     const fallback = used === ctx.web.defaultFetchProvider() ? undefined : used
 
@@ -180,11 +184,12 @@ export function apply(ctx: Context, config: Config): void {
         : contentChars(text) < thinTextChars)
     if (!shell) return { result, text, switch: fallback }
 
-    // 按 UPGRADE_ORDER 依次试，取第一个能给出更完整正文的后端；刚用过的那个不再问一遍
+    // 按 UPGRADE_ORDER 依次试，取第一个能给出更完整正文的后端；失败过的后端不再问一遍
     const candidates = UPGRADE_ORDER.map((id) => ctx.web.fetchProviders().find((item) => item.id === id))
-      .filter((item): item is NonNullable<typeof item> => item !== undefined && item.available() && item.id !== used)
+      .filter((item): item is NonNullable<typeof item> => item !== undefined && item.available() && !tried.has(item.id))
 
     for (const renderer of candidates) {
+      tried.add(renderer.id)
       try {
         const rendered = await ctx.web.fetch({ url, provider: renderer.id }, signal)
         const renderedText = await toText(rendered)

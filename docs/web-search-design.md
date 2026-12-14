@@ -527,17 +527,22 @@ Chrome 排在 Firecrawl 前面是因为本机渲染不要钱、不限次，而 F
 胜出；候选都失败时退回直连结果，只有用户取消才抛出；`thinTextChars: 0` 可整体关闭。
 
 默认后端**整体失败**（不是内容偏少，而是抛错，例如 DeepSeek Fetch API 对某些站点直接
-返回 404）时，换下一个可用抓取后端再试一次，并在结果开头注明：
+默认后端**整体失败**（不是内容偏少，而是抛错，例如直连被站点 403 拦下）时，
+按成本顺序换后端再试一次，并在结果开头注明：
 
 ```text
-默认后端抓取失败，已改用 firecrawl 重抓
-HTTP 200 text/markdown
+默认后端抓取失败，已改用 chrome 重抓
+HTTP 200 text/html; rendered
 ```
 
-实测 `www.stats.gov.cn/sj/zxfb/` 与 `www.pcauto.com.cn/newcar/` 经 DeepSeek Fetch 都是
-`404：failed to fetch URL`，换成渲染后端分别得到 67 KB 与 31 KB 的完整页面。旧实现下这类
-站点整次调用直接判定失败，模型只能自己再指定一次 `provider=chrome`。两处边界：
-显式传 `provider` 时不切换；换过的后端本身内容仍然偏少时，不再拿它重抓一遍。
+顺序仍是 `chrome` → `firecrawl`，**不是注册表里的下一个**。`web.yml` 里紧随 `http`
+的是 `web-fetch-deepseek`，它按次计费、对这类站点又只回 404 或余额不足；按注册表顺序
+换后端等于把一次 403 变成一次计费失败再变成整轮报错。实测 UNESCO 项目页：
+`http` 167 ms 返回 403 → 旧逻辑打到 DeepSeek 11.9 秒后 404 → 整次调用失败；
+改后同一页面 196 ms 403 → Chrome 10.7 秒拿到 44 KB 正文。
+
+失败过的后端记在 `tried` 里，不会在后续的升级循环中被再问一遍。两处边界：
+显式传 `provider` 时不切换；换过的后端本身内容仍然偏少时，继续按顺序试下一个。
 
 ### 计费保护与重复抓取
 
@@ -687,7 +692,7 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/web-fetch-http.spec.ts` | 直连抓取、GBK/GB2312 解码、二进制拒绝、体积上限 |
 | `tests/web-cache.spec.ts` | 同 URL 命中缓存、格式与后端隔离、容量淘汰、失败不缓存 |
 | `tests/firecrawl-guard.spec.ts` | PDF 地址拒绝且不发请求、`maxCalls` 上限与退出选择 |
-| `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果 |
+| `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果、默认后端失败后按成本顺序换后端、失败过的后端不重复询问 |
 | `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断 |
 | `tests/web-search-multi.spec.ts` | 多搜索后端：歧义、配置优先、请求级覆盖、dispose、重复 id、接缝截断、失败切换、取消不切换、工具切换 |
 | `tests/search-probe.mjs` | 真实 Key 的联调脚本，保持辅助脚本命名 |

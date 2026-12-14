@@ -693,7 +693,7 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/web-cache.spec.ts` | 同 URL 命中缓存、格式与后端隔离、容量淘汰、失败不缓存 |
 | `tests/firecrawl-guard.spec.ts` | PDF 地址拒绝且不发请求、`maxCalls` 上限与退出选择 |
 | `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果、默认后端失败后按成本顺序换后端、失败过的后端不重复询问 |
-| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断 |
+| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、同地址二次抓取只回指针、不同地址各自交回 |
 | `tests/web-search-multi.spec.ts` | 多搜索后端：歧义、配置优先、请求级覆盖、dispose、重复 id、接缝截断、失败切换、取消不切换、工具切换 |
 | `tests/search-probe.mjs` | 真实 Key 的联调脚本，保持辅助脚本命名 |
 

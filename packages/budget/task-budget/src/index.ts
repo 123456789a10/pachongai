@@ -1,0 +1,99 @@
+/**
+ * 任务预算守卫：临近时限时把「停止检索、立即作答」写进提示词，硬时限后拒绝新工具调用。
+ *
+ * 跑分里最伤分的不是「没查到」，而是「什么都没交」：模型反复重试被 robots 拒绝的
+ * 地址，把整轮拖到超时，最后连一句话都没有。超时判零分，答错至少还有部分分。
+ * 这里不替模型作答，只保证它在时限内收口。
+ *
+ * 接入点全部来自现有扩展点：
+ * - `agent/status`：记录本轮开始时刻
+ * - `ctx.systemPrompt.section()`：按剩余时间动态生成指令（每步组装时求值）
+ * - `tools/execute` 瀑布：硬时限后直接返回错误结果，迫使模型用已有信息作答
+ *
+ * @module @coridis/task-budget
+ */
+
+import type { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
+import type {} from '@coridis/agent'
+import type {} from '@coridis/system-prompt'
+import type {} from '@coridis/tools'
+
+export const name = 'task-budget'
+
+export const inject = ['systemPrompt']
+
+export interface Config {
+  /** 关闭后完全不干预。 */
+  enabled?: boolean
+  /** 一轮的总预算（ms）；应与外部的单题超时一致或略小。 */
+  totalMs?: number
+  /** 剩余时间低于该值时开始催收口（ms）。 */
+  warnMs?: number
+  /** 剩余时间低于该值时不再执行新工具调用（ms）。 */
+  stopToolsMs?: number
+}
+
+export const Config: z<Config> = z.object({
+  enabled: z.boolean().default(true),
+  totalMs: z.number().step(1).min(1_000).default(180_000),
+  warnMs: z.number().step(1).min(0).default(70_000),
+  stopToolsMs: z.number().step(1).min(0).default(45_000),
+})
+
+/** 硬时限后工具回执的内容：说清原因，并给出唯一可走的路。 */
+export const STOPPED =
+  '时间预算已用尽，本次调用没有执行。不要再调用任何工具：' +
+  '请立即用已经拿到的信息作答；材料不足以回答时，如实说明查不到以及尝试过什么，也要给出最终回复。'
+
+export function apply(ctx: Context, config: Config): void {
+  if (config.enabled === false) return
+  const totalMs = config.totalMs ?? 180_000
+  const warnMs = config.warnMs ?? 70_000
+  const stopToolsMs = config.stopToolsMs ?? 45_000
+
+  let startedAt: number | undefined
+
+  ctx.effect(
+    () =>
+      ctx.on('agent/status', (_agent, status) => {
+        // 状态只在 idle/running/failed 间切换；idle 与 failed 都意味着一轮结束
+        if (status === 'running') startedAt ??= Date.now()
+        else startedAt = undefined
+      }),
+    'task-budget:clock',
+  )
+
+  const remaining = (): number | undefined =>
+    startedAt === undefined ? undefined : totalMs - (Date.now() - startedAt)
+
+  ctx.effect(
+    () =>
+      ctx.systemPrompt.section({
+        name: 'task-budget',
+        // 排在经验之后：先讲工具怎么用，再讲还剩多少时间
+        order: 110,
+        get text() {
+          const left = remaining()
+          if (left === undefined || left > warnMs) return ''
+          const seconds = Math.max(0, Math.round(left / 1000))
+          return [
+            `本轮只剩约 ${seconds} 秒。停止检索与重试，立即用已经拿到的信息作答。`,
+            '已经查到但没覆盖到的部分，在答案里如实说明缺口，不要继续换关键词或换站点试探。',
+            '手上没有可用材料时，直接说明查不到以及尝试过什么，也必须给出最终回复。',
+          ].join('\n')
+        },
+      }),
+    'task-budget:prompt',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.on('tools/execute', async (call, next) => {
+        const left = remaining()
+        if (left === undefined || left > stopToolsMs) return next()
+        return { callId: call.id, content: STOPPED, isError: true }
+      }),
+    'task-budget:tools',
+  )
+}

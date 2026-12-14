@@ -8,6 +8,9 @@
  * 一旦已经产出过帧就立刻透传，重发会重复已经显示的文本；信号中止时抛出的是取消，
  * 也不重试。其余异常（鉴权失败、参数错误）重试没有意义，直接抛出。
  *
+ * 网关偶尔会以 200 返回一条空消息：既没有正文，也没有工具调用。这不是故障帧，
+ * 却让本轮直接结束、交不出答案，因此同样按「未产出内容」重发一次。
+ *
  * @module @coridis/llm-retry
  */
 
@@ -105,15 +108,32 @@ export function apply(ctx: Context, config: Config): void {
     next: () => AsyncIterable<LlmStreamChunk>,
   ): AsyncIterable<LlmStreamChunk> {
     for (let attempt = 1; ; attempt += 1) {
-      let yielded = false
+      let produced = false
+      // 正文与工具调用即时透传，流式显示不受影响；只把 `usage` 与 `finish` 压到末尾，
+      // 这样空返回的那次不会先记一笔用量、也不会先报一次结束。
+      const tail: LlmStreamChunk[] = []
       try {
         for await (const chunk of next()) {
-          yielded = true
-          yield chunk
+          if (chunk.type === 'text-delta' ? chunk.text : chunk.type === 'tool-call') produced = true
+          if (chunk.type === 'usage' || chunk.type === 'finish') tail.push(chunk)
+          else yield chunk
         }
+        if (!produced && !signal.aborted && attempt < maxAttempts) {
+          const delayMs = Math.min(baseDelayMs * 2 ** (attempt - 1), maxDelayMs)
+          ctx.emit('llm/retry', {
+            attempt,
+            maxAttempts,
+            delayMs,
+            provider,
+            reason: '模型返回了空消息',
+          })
+          await sleep(delayMs, signal)
+          continue
+        }
+        yield* tail
         return
       } catch (error) {
-        if (yielded || signal.aborted || attempt >= maxAttempts || !isRetryable(error)) throw error
+        if (produced || signal.aborted || attempt >= maxAttempts || !isRetryable(error)) throw error
         const delayMs = Math.min(baseDelayMs * 2 ** (attempt - 1), maxDelayMs)
         ctx.emit('llm/retry', {
           attempt,

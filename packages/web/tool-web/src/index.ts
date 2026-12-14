@@ -16,6 +16,7 @@ import { defineTool } from '@coridis/tools'
 import type {} from '@coridis/web'
 import type {} from '@coridis/robots'
 import type {} from '@coridis/html'
+import type {} from '@coridis/agent'
 
 export const name = 'tool-web'
 
@@ -131,6 +132,22 @@ export function apply(ctx: Context, config: Config): void {
   const respectRobots = config.respectRobots !== false
   const thinTextChars = config.thinTextChars ?? 400
   const limit = config.fetchMaxOutputChars ?? 30_000
+  /**
+   * 本轮已经交回过的正文，按 URL 记。
+   *
+   * 回执会整段进入后续每一步的请求，同一页交回两次就是双倍上下文；实测一轮里
+   * 模型会改个选择器或换个说法再抓一次同一地址。第二次起只回一句「正文已在上文」，
+   * 省下的不只是这次抓取，而是此后每一步的输入。
+   */
+  const seen = new Map<string, string>()
+
+  // 新一轮开始时清空：跨轮复用会让模型在追问里拿不到本该重发的正文。
+  ctx.effect(
+    () => ctx.on('agent/status', (_agent, status) => {
+      if (status === 'running') seen.clear()
+    }),
+    'tool-web:seen',
+  )
 
   /** 把任意抓取结果转成可读正文：HTML 走解析，Markdown 原样。 */
   const toText = async (result: { contentType?: string; text: string }): Promise<string> => {
@@ -248,7 +265,7 @@ export function apply(ctx: Context, config: Config): void {
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。要按 CSS 选择器批量抽取时直接用 crawl_pages：选择器不匹配时它的回执会带上页面结构骨架，不必先用本工具探路。默认由 HTTP 直连抓取（零成本、最快）；直连失败、或只拿到依赖 JS 渲染的空壳时会自动升级到本机 Chrome，再退到 Firecrawl 重抓。命中 robots.txt 禁止时不会发起请求；返回验证页或登录墙时报失败，不会绕过。',
+            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。要按 CSS 选择器批量抽取时直接用 crawl_pages：选择器不匹配时它的回执会带上页面结构骨架，不必先用本工具探路。默认由 HTTP 直连抓取（零成本、最快）；直连失败、或只拿到依赖 JS 渲染的空壳时会自动升级到本机 Chrome，再退到 Firecrawl 重抓。命中 robots.txt 禁止时不会发起请求，重复请求同一地址只会再次被拒，应换同站的公开列表页、详情页或其他来源；返回验证页或登录墙时报失败，不会绕过。正文里已经出现答案时直接作答，不要为了「再确认一下」重复抓取同一地址。',
           parameters: {
             type: 'object',
             properties: {
@@ -277,11 +294,14 @@ export function apply(ctx: Context, config: Config): void {
                 const detail = verdict.pattern ? `，命中规则 ${verdict.pattern}` : ''
                 const source = verdict.robotsUrl ? `（来源 ${verdict.robotsUrl}）` : ''
                 // 拒绝时把出路说清楚：同一站点上往往还有 robots 允许的分类页与详情页，
-                // 模型看到「只会被拒」容易反复重试同一个地址
-                return (
+                // 模型看到「只会被拒」容易反复重试同一个地址。
+                // 标成失败而不是成功，工具经验才会把它算进失败面；否则「被拒」在统计里
+                // 等于一次成功调用，经验段永远提示不出「这个站点别硬来」。
+                throw new Error(
                   `已跳过：robots.txt 不允许抓取该地址（${verdict.reason}${detail}）${source}\n${url}\n` +
-                  '该路径是站点明确声明的不可抓取范围，本工具不会绕过。' +
-                  '若目标是下载入口，可改抓同一站点的分类页、详情页或站点地图中列出的公开地址。'
+                    '该路径是站点明确声明的不可抓取范围，本工具不会绕过；**重复请求同一地址只会再次被拒**。' +
+                    '若目标是下载入口，可改抓同一站点的分类页、详情页或站点地图中列出的公开地址；' +
+                    '若没有合规入口，改用 web_search 找其他来源。',
                 )
               }
             }
@@ -314,7 +334,18 @@ export function apply(ctx: Context, config: Config): void {
               )
             }
             const text = body.length > limit ? `${body.slice(0, limit)}\n[已截断]` : body
-            return `${notes}HTTP ${result.status} ${result.contentType ?? ''}\n\n${text}`
+            const head = `${notes}HTTP ${result.status} ${result.contentType ?? ''}`
+            // 同一地址本轮已经交回过正文：只回一句指针，正文在上下文里已经有了
+            const before = seen.get(url)
+            if (before !== undefined) {
+              return (
+                `${head}\n${url}\n` +
+                `该地址的正文本轮已交回过（${before}），不再重复发送：请直接使用上文那份内容。` +
+                '需要不同部分时，用 format=outline 看结构，或改抓更具体的详情页。'
+              )
+            }
+            seen.set(url, `${text.length} 字符`)
+            return `${head}\n\n${text}`
           },
         }),
       ),

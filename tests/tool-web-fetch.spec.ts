@@ -186,3 +186,39 @@ test('没有后端能产出 HTML 时，错误里说明原因', async () => {
   assert.match(content, /结构骨架需要 HTML/)
   assert.match(content, /只返回了 text\/markdown/)
 })
+
+test('同一地址第二次抓取只回指针，不重复交回正文', async () => {
+  const { register, run } = await setup()
+  register(stubProvider({ contentType: 'text/markdown', text: '很长的正文'.repeat(200) }))
+
+  const first = await run('https://example.com/a')
+  const second = await run('https://example.com/a')
+
+  assert.match(first, /很长的正文/)
+  assert.match(second, /本轮已交回过/)
+  assert.ok(!second.includes('很长的正文'), '重复的正文不该再进一次上下文')
+})
+
+test('不同地址各自交回正文', async () => {
+  const { register, run } = await setup()
+  register(stubProvider({ contentType: 'text/markdown', text: '正文内容' }))
+
+  assert.match(await run('https://example.com/a'), /正文内容/)
+  assert.match(await run('https://example.com/b'), /正文内容/)
+})
+
+test('robots 拒绝时明确说重复请求同一地址仍会被拒', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: true })
+  ctx.robots.check = async () => ({ allowed: false, reason: 'disallowed', pattern: '/down.php' })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/down.php' } }],
+    {},
+  )
+  assert.match(String(outcome[0]?.content ?? ''), /重复请求同一地址只会再次被拒/)
+})

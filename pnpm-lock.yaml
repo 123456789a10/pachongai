@@ -59,6 +59,9 @@ importers:
       '@coridis/system-prompt':
         specifier: workspace:*
         version: link:packages/core/system-prompt
+      '@coridis/task-budget':
+        specifier: workspace:*
+        version: link:packages/budget/task-budget
       '@coridis/tool-experience':
         specifier: workspace:*
         version: link:packages/memory/tool-experience
@@ -185,6 +188,9 @@ importers:
       '@coridis/system-prompt':
         specifier: workspace:*
         version: link:../../packages/core/system-prompt
+      '@coridis/task-budget':
+        specifier: workspace:*
+        version: link:../../packages/budget/task-budget
       '@coridis/tool-experience':
         specifier: workspace:*
         version: link:../../packages/memory/tool-experience
@@ -252,6 +258,25 @@ importers:
       '@types/pngjs':
         specifier: ^6.0.5
         version: 6.0.5
+
+  packages/budget/task-budget:
+    dependencies:
+      '@coridis/agent':
+        specifier: workspace:*
+        version: link:../../core/agent
+      '@coridis/system-prompt':
+        specifier: workspace:*
+        version: link:../../core/system-prompt
+      '@coridis/tools':
+        specifier: workspace:*
+        version: link:../../core/tools
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
 
   packages/core/agent:
     dependencies:
@@ -554,6 +579,9 @@ importers:
 
   packages/web/tool-web:
     dependencies:
+      '@coridis/agent':
+        specifier: workspace:*
+        version: link:../../core/agent
       '@coridis/html':
         specifier: workspace:*
         version: link:../../html/html

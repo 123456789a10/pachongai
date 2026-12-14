@@ -609,6 +609,8 @@ export async function main(argv: readonly string[]): Promise<void> {
       // 管道里保持原样，便于脚本消费；终端里走与交互模式相同的渲染
       if (process.stdout.isTTY) showReply(answer, trace)
       else console.log(answer)
+      // 用量走 stderr：stdout 必须只剩答案，跑分与 CI 才拿得到干净的提交体
+      if (trace.usage) console.error(`[用量] ${formatTokens(trace.usage)}`)
     } catch (error) {
       console.log(`[失败] ${(error as Error).message}`)
       process.exitCode = 1

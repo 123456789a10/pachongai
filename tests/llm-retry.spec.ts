@@ -121,7 +121,7 @@ test('5xx 与 429 属于可重试', async () => {
   for (const status of ['HTTP 502 Bad Gateway', 'HTTP 429 Too Many Requests']) {
     const { calls, drain } = await setup([
       new Error(`coridis/anthropic: ${status}`),
-      [{ type: 'finish', reason: 'stop' }],
+      [{ type: 'text-delta', text: '好' }, { type: 'finish', reason: 'stop' }],
     ])
     await drain()
     assert.equal(calls(), 2, `${status} 应当重试`)
@@ -162,7 +162,7 @@ test('信号中止时不再重试，抛出的是取消', async () => {
 test('llm/retry 事件带上了尝试次数与原因', async () => {
   const { ctx, drain } = await setup([
     socketError('UND_ERR_SOCKET', 'other side closed'),
-    [{ type: 'finish', reason: 'stop' }],
+    [{ type: 'text-delta', text: '好' }, { type: 'finish', reason: 'stop' }],
   ])
   const events: unknown[] = []
   ctx.on('llm/retry', (info) => events.push(info))
@@ -174,4 +174,24 @@ test('llm/retry 事件带上了尝试次数与原因', async () => {
   assert.equal(info.maxAttempts, 3)
   assert.equal(info.provider, 'flaky')
   assert.match(info.reason, /other side closed/)
+})
+
+test('模型返回空消息时重发一次，不把空轮交给上层', async () => {
+  const { calls, drain } = await setup([
+    [{ type: 'finish', reason: 'stop' }],
+    [{ type: 'text-delta', text: '这次有内容' }, { type: 'finish', reason: 'stop' }],
+  ])
+  const chunks = await drain()
+  assert.equal(calls(), 2, '空返回应当重发')
+  assert.deepEqual(
+    chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text),
+    ['这次有内容'],
+  )
+})
+
+test('空返回重发也失败时，如实交回空结果而不是一直重试', async () => {
+  const { calls, drain } = await setup([[{ type: 'finish', reason: 'stop' }]])
+  const chunks = await drain()
+  assert.equal(calls(), 3, '重试次数受 maxAttempts 约束')
+  assert.equal(chunks.filter((chunk) => chunk.type === 'text-delta').length, 0)
 })

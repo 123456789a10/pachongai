@@ -117,6 +117,55 @@ export class OpenAiCompatibleAdapter implements LlmAdapter {
       throw new Error(`coridis/${this.provider}: HTTP ${response.status} ${detail.slice(0, 200)}`)
     }
 
+    // 有些网关不返回 SSE，而是直接给一份完整 JSON（评测平台的转发层就是这样）。
+    // 只认 `data:` 行会把这种响应解析成空内容，因此按 content-type 分流。
+    const contentType = response.headers.get('content-type') ?? ''
+    if (!contentType.includes('text/event-stream')) {
+      const payload = (await response.json()) as {
+        choices?: {
+          message?: {
+            content?: string | null
+            tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[]
+          }
+          finish_reason?: string
+        }[]
+        usage?: { prompt_tokens?: number; completion_tokens?: number }
+      }
+      const choice = payload.choices?.[0]
+      const message = choice?.message ?? {}
+      const toolCalls = message.tool_calls ?? []
+
+      if (typeof message.content === 'string' && message.content.length > 0) {
+        yield { type: 'text-delta', text: message.content }
+      }
+
+      for (const [index, call] of toolCalls.entries()) {
+        let args: unknown = {}
+        try {
+          args = call.function?.arguments ? JSON.parse(call.function.arguments) : {}
+        } catch {
+          args = { raw: call.function?.arguments }
+        }
+        yield {
+          type: 'tool-call',
+          call: { id: call.id || `call_${index}`, name: call.function?.name ?? '', arguments: args },
+        }
+      }
+
+      if (payload.usage) {
+        yield {
+          type: 'usage',
+          inputTokens: Number(payload.usage.prompt_tokens ?? 0),
+          outputTokens: Number(payload.usage.completion_tokens ?? 0),
+        }
+      }
+
+      const reason =
+        toolCalls.length > 0 ? 'tool-calls' : choice?.finish_reason === 'length' ? 'length' : 'stop'
+      yield { type: 'finish', reason }
+      return
+    }
+
     // tool_calls 的 id / name / arguments 是分片到达的，按 index 累积后一次性发出
     const calls = new Map<number, { id: string; name: string; args: string }>()
     const decoder = new TextDecoder()

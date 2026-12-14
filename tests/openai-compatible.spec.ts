@@ -144,3 +144,53 @@ test('用户消息里的图片投影为 image_url data URL', () => {
 test('纯文本消息仍按字符串发送', () => {
   assert.deepEqual(toWireMessage({ role: 'user', content: '你好' }), { role: 'user', content: '你好' })
 })
+
+/** 起一个返回完整 JSON（非 SSE）的服务，模拟评测平台网关。 */
+async function startJson(payload: unknown, status = 200) {
+  const server = createServer((req, res) => {
+    res.statusCode = status
+    res.setHeader("content-type", "application/json")
+    res.end(JSON.stringify(payload))
+  })
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const { port } = server.address()
+  return { server, base: `http://127.0.0.1:${port}` }
+}
+
+test("完整 JSON 响应也能取出正文", async () => {
+  const { server, base } = await startJson({
+    choices: [{ message: { role: "assistant", content: "非流式的回复" }, finish_reason: "stop" }],
+    usage: { prompt_tokens: 12, completion_tokens: 3 },
+  })
+  try {
+    const chunks = await collect(makeAdapter(base).stream({ messages: [{ role: "user", content: "hi" }] }, SIGNAL))
+    const text = chunks.filter((c) => c.type === "text-delta").map((c) => c.text).join("")
+    assert.equal(text, "非流式的回复")
+    assert.equal(chunks.at(-1)?.type, "finish")
+    assert.equal(chunks.at(-1)?.reason, "stop")
+  } finally {
+    server.close()
+  }
+})
+
+test("完整 JSON 里的 tool_calls 会被还原成工具调用", async () => {
+  const { server, base } = await startJson({
+    choices: [{
+      message: {
+        role: "assistant",
+        content: null,
+        tool_calls: [{ id: "call_a", function: { name: "web_search", arguments: "{\"queries\":[\"甲\"]}" } }],
+      },
+      finish_reason: "tool_calls",
+    }],
+  })
+  try {
+    const chunks = await collect(makeAdapter(base).stream({ messages: [{ role: "user", content: "hi" }] }, SIGNAL))
+    const call = chunks.find((c) => c.type === "tool-call")
+    assert.equal(call?.call.name, "web_search")
+    assert.deepEqual(call?.call.arguments, { queries: ["甲"] })
+    assert.equal(chunks.at(-1)?.reason, "tool-calls")
+  } finally {
+    server.close()
+  }
+})

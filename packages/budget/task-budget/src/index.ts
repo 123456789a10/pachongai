@@ -16,12 +16,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@coridis/agent'
+import type {} from '@coridis/llm'
 import type {} from '@coridis/system-prompt'
 import type {} from '@coridis/tools'
 
 export const name = 'task-budget'
 
-export const inject = ['systemPrompt']
+export const inject = ['systemPrompt', 'tools']
 
 export interface Config {
   /** 关闭后完全不干预。 */
@@ -87,13 +88,37 @@ export function apply(ctx: Context, config: Config): void {
     'task-budget:prompt',
   )
 
+  // 最后一层兜底：拒绝过一次调用之后，连工具声明都不再下发，模型只能写正文。
+  // 只靠 `tools/execute` 拒绝不够——模型会继续发起调用、拿到一句「已用尽」，
+  // 再发起一轮，每次都多一次完整的模型请求，最终撞满步数而一个字都不交。
+  // 本轮的提示词在工具执行之前就已组装，所以在拒绝的那一刻装掩码，下一步即生效。
+  let masking: (() => void) | undefined
+  const restoreTools = (): void => {
+    masking?.()
+    masking = undefined
+  }
+  ctx.effect(() => restoreTools, 'task-budget:restore')
+
   ctx.effect(
     () =>
       ctx.on('tools/execute', async (call, next) => {
         const left = remaining()
         if (left === undefined || left > stopToolsMs) return next()
+        if (!masking) {
+          const names = ctx.tools.schemas().map((tool) => tool.name)
+          masking = ctx.tools.restrict({ deny: names })
+        }
         return { callId: call.id, content: STOPPED, isError: true }
       }),
     'task-budget:tools',
+  )
+
+  // 一轮结束（idle/failed）立刻恢复，否则下一轮起来时没有工具可用
+  ctx.effect(
+    () =>
+      ctx.on('agent/status', (_agent, status) => {
+        if (status !== 'running') restoreTools()
+      }),
+    'task-budget:release',
   )
 }

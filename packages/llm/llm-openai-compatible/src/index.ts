@@ -170,58 +170,64 @@ export class OpenAiCompatibleAdapter implements LlmAdapter {
     const calls = new Map<number, { id: string; name: string; args: string }>()
     const decoder = new TextDecoder()
     let buffer = ''
-    let reason: 'stop' | 'tool-calls' | 'length' | 'error' = 'stop'
+    const finish = { reason: 'stop' as 'stop' | 'tool-calls' | 'length' | 'error' }
+
+    // 一行的处理抽出来复用：流结束时 buffer 里可能还压着最后一行，
+    // 不补处理一次就会丢掉末尾那条正文。
+    const handle = function* (raw: string): Generator<LlmStreamChunk> {
+      const line = raw.trim()
+      if (!line.startsWith('data:')) return
+      const payload = line.slice(5).trim()
+      if (payload === '[DONE]') return
+      let parsed: Record<string, unknown>
+      try {
+        parsed = JSON.parse(payload)
+      } catch {
+        return
+      }
+      const choices = parsed['choices'] as
+        | { delta?: Record<string, unknown>; finish_reason?: string }[]
+        | undefined
+      const choice = choices?.[0]
+      const delta = (choice?.delta ?? {}) as Record<string, unknown>
+
+      if (typeof delta['content'] === 'string' && delta['content'].length > 0) {
+        yield { type: 'text-delta', text: delta['content'] }
+      }
+
+      const fragments = delta['tool_calls'] as
+        | { index?: number; id?: string; function?: { name?: string; arguments?: string } }[]
+        | undefined
+      for (const fragment of fragments ?? []) {
+        const index = Number(fragment.index ?? 0)
+        const slot = calls.get(index) ?? { id: '', name: '', args: '' }
+        if (fragment.id) slot.id = fragment.id
+        if (fragment.function?.name) slot.name = fragment.function.name
+        if (fragment.function?.arguments) slot.args += fragment.function.arguments
+        calls.set(index, slot)
+      }
+
+      if (choice?.finish_reason === 'tool_calls') finish.reason = 'tool-calls'
+      else if (choice?.finish_reason === 'length') finish.reason = 'length'
+
+      const usage = parsed['usage'] as { prompt_tokens?: number; completion_tokens?: number } | undefined
+      if (usage) {
+        yield {
+          type: 'usage',
+          inputTokens: Number(usage.prompt_tokens ?? 0),
+          outputTokens: Number(usage.completion_tokens ?? 0),
+        }
+      }
+    }
 
     for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
       buffer += decoder.decode(chunk, { stream: true })
       const lines = buffer.split('\n')
       buffer = lines.pop() ?? ''
-      for (const raw of lines) {
-        const line = raw.trim()
-        if (!line.startsWith('data:')) continue
-        const payload = line.slice(5).trim()
-        if (payload === '[DONE]') continue
-        let parsed: Record<string, unknown>
-        try {
-          parsed = JSON.parse(payload)
-        } catch {
-          continue
-        }
-        const choices = parsed['choices'] as
-          | { delta?: Record<string, unknown>; finish_reason?: string }[]
-          | undefined
-        const choice = choices?.[0]
-        const delta = (choice?.delta ?? {}) as Record<string, unknown>
-
-        if (typeof delta['content'] === 'string' && delta['content'].length > 0) {
-          yield { type: 'text-delta', text: delta['content'] }
-        }
-
-        const fragments = delta['tool_calls'] as
-          | { index?: number; id?: string; function?: { name?: string; arguments?: string } }[]
-          | undefined
-        for (const fragment of fragments ?? []) {
-          const index = Number(fragment.index ?? 0)
-          const slot = calls.get(index) ?? { id: '', name: '', args: '' }
-          if (fragment.id) slot.id = fragment.id
-          if (fragment.function?.name) slot.name = fragment.function.name
-          if (fragment.function?.arguments) slot.args += fragment.function.arguments
-          calls.set(index, slot)
-        }
-
-        if (choice?.finish_reason === 'tool_calls') reason = 'tool-calls'
-        else if (choice?.finish_reason === 'length') reason = 'length'
-
-        const usage = parsed['usage'] as { prompt_tokens?: number; completion_tokens?: number } | undefined
-        if (usage) {
-          yield {
-            type: 'usage',
-            inputTokens: Number(usage.prompt_tokens ?? 0),
-            outputTokens: Number(usage.completion_tokens ?? 0),
-          }
-        }
-      }
+      for (const raw of lines) yield* handle(raw)
     }
+    // 收尾：解码器可能还压着半个多字节字符，buffer 里也可能留着没有换行结尾的末行
+    for (const raw of (buffer + decoder.decode()).split('\n')) yield* handle(raw)
 
     for (const [index, slot] of [...calls.entries()].sort((a, b) => a[0] - b[0])) {
       let args: unknown = {}
@@ -234,6 +240,9 @@ export class OpenAiCompatibleAdapter implements LlmAdapter {
       yield { type: 'tool-call', call }
     }
 
-    yield { type: 'finish', reason: calls.size > 0 ? 'tool-calls' : reason }
+    yield {
+      type: 'finish',
+      reason: finish.reason === 'length' || calls.size === 0 ? finish.reason : 'tool-calls',
+    }
   }
 }

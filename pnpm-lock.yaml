@@ -473,6 +473,19 @@ importers:
         specifier: ^4.0.5
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
 
+  packages/llm/llm-continue:
+    dependencies:
+      '@coridis/llm':
+        specifier: workspace:*
+        version: link:../llm
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
   packages/llm/llm-openai-compatible:
     dependencies:
       '@coridis/llm':

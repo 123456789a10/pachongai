@@ -114,3 +114,34 @@ test('enabled=false 时完全不干预', async () => {
   rewind(ctx, 170_000)
   assert.ok(!prompt().includes('只剩约'))
 })
+
+test('硬时限后连同工具声明一起撤下，模型这一步只能写正文', async () => {
+  const { ctx } = await setup({ totalMs: 180_000, warnMs: 70_000, stopToolsMs: 45_000 })
+  ctx.tools.register({
+    name: 'noop',
+    description: '测试用',
+    parameters: { type: 'object', properties: {} },
+    execute: async () => '跑了',
+  })
+  rewind(ctx, 140_000)
+  assert.deepEqual(ctx.tools.schemas().map((tool) => tool.name), ['noop'])
+
+  await ctx.tools.execute([{ id: 'c1', name: 'noop', arguments: {} }], {})
+  assert.deepEqual(ctx.tools.schemas().map((tool) => tool.name), [], '拒绝过一次之后不该再下发工具')
+})
+
+test('新一轮开始时工具声明恢复', async () => {
+  const { ctx } = await setup({ totalMs: 180_000, warnMs: 70_000, stopToolsMs: 45_000 })
+  ctx.tools.register({
+    name: 'noop',
+    description: '测试用',
+    parameters: { type: 'object', properties: {} },
+    execute: async () => '跑了',
+  })
+  rewind(ctx, 140_000)
+  await ctx.tools.execute([{ id: 'c1', name: 'noop', arguments: {} }], {})
+  assert.deepEqual(ctx.tools.schemas(), [])
+
+  ctx.emit('agent/status', AGENT, 'idle')
+  assert.deepEqual(ctx.tools.schemas().map((tool) => tool.name), ['noop'])
+})

@@ -387,6 +387,9 @@ export async function main(argv: readonly string[]): Promise<void> {
 
   // Ctrl-C 先取消当前 turn，再按一次才退出（PRD FR-062：人工终止）
   let interrupted = false
+  // 整轮抛错前模型已经写出的正文。撞满步数或链路失败时把它交到 stdout，
+  // 比让调用方拿到「失败」而整题零分更接近目标。
+  let partialAnswer: string | undefined
   const liveAgent = (): Agent | undefined => {
     const agent = ctx.agents.findBySession(session.id)
     return agent?.status === 'running' ? agent : undefined
@@ -466,6 +469,7 @@ export async function main(argv: readonly string[]): Promise<void> {
 
   const reply = async (text: string): Promise<{ answer: string; trace: TurnTrace }> => {
     interrupted = false
+    partialAnswer = undefined
     const { files, note, unresolved } = extractAttachments(text, process.cwd())
     // 宿主机是 Linux 时 Windows 路径读不到。若原样留在消息里，模型会以为文件就在本机，
     // 反复调 read 直到撞满步数；这里换成一句说明，让模型改用用户重新提供的方式
@@ -508,6 +512,17 @@ export async function main(argv: readonly string[]): Promise<void> {
     const lastAnswer = (fallback: string): string => {
       const last = [...session.events].reverse().find((event) => event.type === 'assistant/message')
       return ((last?.data as { text?: string } | undefined)?.text ?? '').trim() || fallback
+    }
+    // 失败退场时取「最后一次真正写了正文的回复」：中断前那一步常常只说了
+    // 「我再去查一下」就调工具，把它当答案交出去没有意义。
+    const lastSubstantive = (): string => {
+      for (let index = session.events.length - 1; index >= before; index -= 1) {
+        const event = session.events[index]
+        if (event?.type !== 'assistant/message') continue
+        const text = ((event.data as { text?: string } | undefined)?.text ?? '').trim()
+        if (text) return text
+      }
+      return ''
     }
 
     recorder.reset()
@@ -561,9 +576,10 @@ export async function main(argv: readonly string[]): Promise<void> {
     } catch (error) {
       // 失败时也要收束实时轨迹卡，并让这一轮进入历史，否则 Shift+Tab 与 /history 都找不到它
       const settled = since()
-      const answer = lastAnswer('(本轮中断)')
-      remember({ user: text, answer, trace: settled })
-      finishCards(settled, answer)
+      const answer = lastSubstantive()
+      partialAnswer = answer || undefined
+      remember({ user: text, answer: answer || '(本轮中断)', trace: settled })
+      finishCards(settled, answer || '(本轮中断)')
       // 用户主动取消不算故障：轨迹框已经收束，再报一次错误只会重复。
       if (interrupted) {
         console.log(hint('已取消本轮，再按一次 Ctrl-C 退出。'))
@@ -612,6 +628,13 @@ export async function main(argv: readonly string[]): Promise<void> {
       // 用量走 stderr：stdout 必须只剩答案，跑分与 CI 才拿得到干净的提交体
       if (trace.usage) console.error(`[用量] ${formatTokens(trace.usage)}`)
     } catch (error) {
+      // 撞满步数或链路失败时模型可能已经写出了答案，放在 stdout 上仍能交卷；
+      // 已经产出正文却整轮丢弃，等于把「答了一部分」判成「没答」。
+      if (partialAnswer) {
+        console.error(`[失败] ${(error as Error).message}（已交回本轮已生成的正文）`)
+        console.log(partialAnswer)
+        return
+      }
       console.log(`[失败] ${(error as Error).message}`)
       process.exitCode = 1
     }

@@ -21,6 +21,21 @@ function tidy(input: string): string {
   return input.replace(/\s+/g, ' ').trim()
 }
 
+/** 块级标签：抽取正文前先在那里断开，否则相邻单元格、行内块会粘成一个数。 */
+const BLOCK = 'address,article,aside,blockquote,br,dd,div,dl,dt,figcaption,figure,footer,h1,h2,h3,h4,h5,h6,header,hr,li,main,nav,ol,p,pre,section,table,tbody,td,tfoot,th,thead,tr,ul'
+
+/**
+ * 抽正文：先把块级边界换成换行，再把 `<br>` 留成换行。
+ *
+ * 压缩或没有缩进的页面里 `<td>2024</td><td>12345</td>` 之间本来就没有空白，
+ * 直接取 `.text()` 会得到 `2024123456.7%`，模型据此读数只会读错。
+ */
+function blockText($: ReturnType<typeof load>, selector: string): string {
+  const root = $(selector)
+  root.find(BLOCK).prepend('\n')
+  return tidy(root.text())
+}
+
 /** cheerio 解析出的节点里，骨架只关心这几种字段。 */
 interface Node {
   type?: string
@@ -182,7 +197,20 @@ export function parseRule(raw: string): Rule {
 export class CheerioParser extends HtmlParser {
   override async query(request: HtmlQueryRequest): Promise<HtmlQueryResult> {
     const $ = load(request.html)
-    const items = $(request.itemSelector).toArray()
+    // 条目选择器写错时 cheerio 抛的是伪类层面的原始异常，模型看不懂也改不动；
+    // 换成一句可操作的话，再指出该换成什么选择器。
+    const items = (() => {
+      try {
+        return $(request.itemSelector).toArray()
+      } catch (error) {
+        throw new Error(
+          `item_selector 无法解析：${request.itemSelector}\n` +
+            `原因：${(error as Error).message}\n` +
+            '换成页面结构里真实存在的容器选择器（例如 `ul.news-list li`、`table tbody tr`）；' +
+            '不确定结构时先调 web_fetch 并传 format=outline，拿到节点骨架再写。',
+        )
+      }
+    })()
     const fields = request.fields ?? {}
     const names = Object.keys(fields)
     const limited =
@@ -224,8 +252,8 @@ export class CheerioParser extends HtmlParser {
     const $ = load(html)
     const title = tidy($('title').first().text())
     $(NOISE).remove()
-    const body = $('body').length > 0 ? $('body').text() : $.root().text()
-    return { title, text: tidy(body) }
+    const body = blockText($, $('body').length > 0 ? 'body' : ':root')
+    return { title, text: body }
   }
 
   override async outline(html: string): Promise<HtmlOutlineResult> {

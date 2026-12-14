@@ -32,6 +32,7 @@
     "@coridis/html-cheerio": "workspace:*",
     "@coridis/llm": "workspace:*",
     "@coridis/llm-anthropic": "workspace:*",
+    "@coridis/llm-continue": "workspace:*",
     "@coridis/llm-deepseek": "workspace:*",
     "@coridis/llm-doubao": "workspace:*",
     "@coridis/llm-openai-compatible": "workspace:*",

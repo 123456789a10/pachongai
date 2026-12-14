@@ -386,3 +386,22 @@ test('单元格过长时截断，不让一列吃掉整份回执', async () => {
     server.close()
   }
 })
+
+test('json 回执也受字符上限约束，超出时整行舍弃并说明', async () => {
+  const { server, base } = await startServer()
+  try {
+    const ctx = await setup({ maxOutputChars: 400 })
+    const [result] = await crawl(ctx, {
+      url: `${base}/list?page=1`,
+      item_selector: '.list li',
+      fields: { 标题: 'a' },
+      max_pages: 1,
+      format: 'json',
+    })
+    assert.ok(result.content.length <= 400, `回执 ${result.content.length} 字符超预算`)
+    // 仍是合法 JSON：超预算时整行舍弃，而不是切在半个对象上
+    assert.equal(JSON.parse(result.content).length, 2)
+  } finally {
+    server.close()
+  }
+})

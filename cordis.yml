@@ -67,6 +67,13 @@
     baseDelayMs: 1000
     maxDelayMs: 8000
 
+# 撞到单次输出上限时自动续写。截断的那一步没有工具调用，agent-loop 会把半截正文
+# 当成最终答案交出去；这里补完再交。
+- id: llm-continue
+  name: '@coridis/llm-continue'
+  config:
+    maxContinuations: 2
+
 # ---- 文件系统 -------------------------------------------------------------
 
 - id: fs-local

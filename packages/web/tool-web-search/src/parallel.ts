@@ -38,6 +38,8 @@ export async function searchWithPriority(
   options: {
     readonly limit: number
     readonly ranker?: BackendRanker
+    /** 调用方的取消信号。与 `signal` 分开传，工具自身超时不应整批作废。 */
+    readonly cancel?: AbortSignal
   },
   signal: AbortSignal,
 ): Promise<ParallelSearchResult> {
@@ -46,6 +48,9 @@ export async function searchWithPriority(
   }
 
   const nonEmpty = [...new Set(queries.map((query) => query.trim()).filter(Boolean))]
+  // 调用方取消时立即停手，不再继续问下一个后端
+  const cancel = options.cancel
+  const stopped = (): boolean => cancel !== undefined && cancel.aborted
   const kinds = nonEmpty.map((query) => queryKind(query))
   const successes: Success[] = []
   const failures: SearchFailure[] = []
@@ -106,7 +111,10 @@ export async function searchWithPriority(
     let unmet: readonly number[] = plans
       .map((plan) => plan.queryIndex)
       .filter((index) => !answered.has(index))
+    // 下一个后端也只在还有时间时才问：工具自身的超时会让这一个请求失败，
+    // 但已经拿到的摘要必须留下。
     for (let round = 0; round < backends.length && unmet.length > 0; round += 1) {
+      if (stopped() || signal.aborted) break
       const next = unmet.filter((index) =>
         plans[index]!.ordered.some((candidate) => !plans[index]!.asked.has(candidate.id)),
       )
@@ -119,8 +127,12 @@ export async function searchWithPriority(
     }
   }
 
-  // 取消的调用不计入经验：半途而废的结果不代表后端表现。
-  if (signal.aborted) throw signal.reason ?? new Error('检索已取消')
+  // 工具自己的超时只丢超时的那些请求，已经拿到的摘要照常交回；
+  // 调用方取消（Ctrl-C、整轮预算耗尽）才整批作废。
+  const cancelled = cancel ?? signal
+  if (cancelled.aborted) {
+    throw cancelled.reason ?? new Error('检索已取消')
+  }
   for (const outcome of outcomes) options.ranker?.record(outcome)
 
   const orderedSuccesses = [...successes].sort((left, right) => left.queryIndex - right.queryIndex)

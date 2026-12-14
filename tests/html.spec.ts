@@ -92,6 +92,20 @@ test('无法解析的选择器报可操作的错误，而不是底层伪类异�
   )
 })
 
+test('item_selector 语法错误时报可操作的错误，并指向骨架', async () => {
+  const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+  await assert.rejects(
+    () =>
+      ctx.html.query({
+        html: '<div class="post"></div>',
+        itemSelector: 'div[',
+        fields: {},
+      }),
+    /item_selector 无法解析：div\[[\s\S]*format=outline/,
+  )
+})
+
 test('结构骨架折叠重复条目并忽略无名容器', async () => {
   const ctx = new Context()
   await ctx.plugin(CheerioParser)
@@ -140,7 +154,8 @@ test('结构骨架不把注释里的片段当文本', async () => {
   assert.ok(!text.includes('旧版'), text)
 })
 
-test('正文抽取剔除脚本与样式', async () => {  const ctx = new Context()
+test('正文抽取剔除脚本与样式', async () => {
+  const ctx = new Context()
   await ctx.plugin(CheerioParser)
 
   const page = await ctx.html.text(PAGE)
@@ -148,4 +163,13 @@ test('正文抽取剔除脚本与样式', async () => {  const ctx = new Context
   assert.ok(page.text.includes('条目一'))
   assert.ok(!page.text.includes('不该出现'))
   assert.ok(!page.text.includes('color:red'))
+})
+
+test('相邻单元格之间留出分隔，数字不会粘成一串', async () => {
+  const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+
+  // 压缩过的页面里标签之间没有空白，直接取 text() 会得到「2024123456.7%」
+  const page = await ctx.html.text('<table><tr><td>2024</td><td>12345</td><td>6.7%</td></tr></table>')
+  assert.equal(page.text, '2024 12345 6.7%')
 })

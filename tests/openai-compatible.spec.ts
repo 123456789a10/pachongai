@@ -92,6 +92,28 @@ test('文本增量、分片工具调用、用量与结束原因都能正确产�
   }
 })
 
+test('末行没有换行结尾时最后一条正文也不丢', async () => {
+  // 有些网关把最后一条 data 帧直接接在流尾，没有 `\n\n`
+  const body =
+    `data: ${JSON.stringify({ choices: [{ delta: { content: '前半' } }] })}\n\n` +
+    `data: ${JSON.stringify({ choices: [{ delta: { content: '后半' }, finish_reason: 'stop' }] })}`
+
+  const { server, base } = await startSse(body)
+  try {
+    const chunks = await collect(
+      makeAdapter(base).stream(
+        { provider: 'oc', model: 'test-model', messages: [{ role: 'user', content: 'hi' }] },
+        SIGNAL,
+      ),
+    )
+    const texts = chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text)
+    assert.deepEqual(texts, ['前半', '后半'])
+    assert.deepEqual(chunks.at(-1), { type: 'finish', reason: 'stop' })
+  } finally {
+    server.close()
+  }
+})
+
 test('缺少凭据时 available 为 false，且流式调用给出结构化错误', async () => {
   delete process.env['OC_MISSING_KEY']
   const adapter = new OpenAiCompatibleAdapter({

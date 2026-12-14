@@ -40,8 +40,11 @@ interface ExtractArgs {
 function render(rows: readonly Record<string, string>[], maxCell: number): string {
   if (rows.length === 0) return '(没有匹配到条目)'
   const columns = Object.keys(rows[0] ?? {})
-  const cell = (value: string): string =>
-    value.length > maxCell ? `${value.slice(0, maxCell)}…` : value.replace(/\t/g, ' ')
+  // 先压平制表符再截断：反过来的话超长单元格里的 tab 会撑出多余的列，整行错位
+  const cell = (value: string): string => {
+    const flat = value.replace(/\t/g, ' ')
+    return flat.length > maxCell ? `${flat.slice(0, maxCell)}…` : flat
+  }
   const lines = [columns.join('\t')]
   for (const row of rows) lines.push(columns.map((column) => cell(row[column] ?? '')).join('\t'))
   return lines.join('\n')

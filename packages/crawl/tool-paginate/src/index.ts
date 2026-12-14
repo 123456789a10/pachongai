@@ -373,7 +373,10 @@ export function apply(ctx: Context, config: Config): void {
             }
 
             const wait = Math.max(args.delay_ms ?? delayMs, verdict.crawlDelayMs ?? 0)
-            if (wait > 0 && index < limit - 1) await sleep(wait, exec.signal)
+            // 站点声明的 Crawl-delay 可能长到十秒。睡满再回到循环顶部才发现超时，
+            // 等于白等；把等待压进剩余预算里，并留下一点时间做收尾。
+            const left = deadline - Date.now()
+            if (wait > 0 && index < limit - 1) await sleep(Math.min(wait, Math.max(0, left)), exec.signal)
           }
 
           if (rows.length === 0) {
@@ -384,9 +387,24 @@ export function apply(ctx: Context, config: Config): void {
           const columns = Object.keys(final[0] ?? {})
 
           if ((args.format ?? 'tsv').toLowerCase() === 'json') {
-            // JSON 是交给 export_rows 的机器格式，按字符裁剪会得到不合法的数据；
-            // 它的体积由 maxRows 约束
-            return JSON.stringify(final)
+            // JSON 是交给 export_rows 的机器格式，按字符裁剪会得到不合法的数据，
+            // 因此按整行舍弃：留多少行就看序列化后是否还在预算内。
+            let used = 2
+            let kept = 0
+            for (const row of final) {
+              const size = JSON.stringify(row).length
+              if (used + size + (kept > 0 ? 1 : 0) > maxOutputChars && kept > 0) break
+              used += size + (kept > 0 ? 1 : 0)
+              kept += 1
+            }
+            const keptRows = final.slice(0, kept)
+            if (keptRows.length < final.length) {
+              log.push(
+                `回执超过 ${maxOutputChars} 字符，只返回前 ${keptRows.length} 行；` +
+                  '需要完整数据时缩小 fields 或分批抓取',
+              )
+            }
+            return JSON.stringify(keptRows)
           }
 
           const table = fitRows(final, columns, maxOutputChars)

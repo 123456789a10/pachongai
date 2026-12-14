@@ -37,6 +37,9 @@
       "@coridis/llm-deepseek": [
         "packages/providers/llm-deepseek/src/index.ts"
       ],
+      "@coridis/llm-continue": [
+        "packages/llm/llm-continue/src/index.ts"
+      ],
       "@coridis/llm-doubao": [
         "packages/providers/llm-doubao/src/index.ts"
       ],

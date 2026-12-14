@@ -77,6 +77,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             const queries = parseQueries(args.queries, settings.maxQueries)
             // 同一检索词本轮只真搜一次：回执整段进入后续每步的请求，
             // 重复检索既花时间也花上下文，而结果与上次完全相同。
+            const skipped = queries.filter((query) => asked.has(query))
             const fresh = queries.filter((query) => !asked.has(query))
             if (fresh.length === 0) {
               return (
@@ -101,9 +102,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
               )
             }
             const output = formatSearchOutput(result)
-            return fresh.length < queries.length
-              ? `${output}\n\n（本轮已搜过、未重复检索：${queries.filter((query) => asked.has(query) && !fresh.includes(query)).join('、')}）`
-              : output
+            return skipped.length === 0
+              ? output
+              : `${output}\n\n（本轮已搜过、未重复检索：${skipped.join('、')}）`
           },
         }),
       ),

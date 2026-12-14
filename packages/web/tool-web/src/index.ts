@@ -104,8 +104,12 @@ export function looksShell(html: string, text: string, thinTextChars: number): b
  * 页面本身就是拦截墙的特征：验证中心、安全检测、登录墙、云防护提示页。
  * 渲染后端不做反爬对抗，这类页面原样交回，必须在这里判为失败，
  * 否则模型会把「请完成验证」当成正文引用。
+ *
+ * Cloudflare 的中文挑战页标题是「请稍候…」，正文只讲「正在进行安全验证」，
+ * 不含「人机验证」等词；UNESCO 世界遗产中心实测就返回这一页，若不识别，
+ * 模型会把「请稍候」当成抓到的正文，反复重试同一地址。
  */
-const BLOCKED = /人机验证|验证中心|安全检测|访问异常|异常访问|请求存在异常|存在异常|captcha|verify you are (?:a )?human|access denied|请先登录|登录后查看|扫码登录|二维码已失效/i
+const BLOCKED = /人机验证|验证中心|安全检测|访问异常|异常访问|请求存在异常|存在异常|captcha|verify you are (?:a )?human|access denied|请先登录|登录后查看|扫码登录|二维码已失效|正在进行安全验证|请稍候…|Enable JavaScript and cookies to continue|由 Cloudflare 提供的性能和安全服务/i
 
 /** 拦截页判定：只看正文开头，正文正常的长页面里偶尔出现「请登录」不算。 */
 export function isBlockedPage(text: string): boolean {
@@ -319,31 +323,34 @@ export function apply(ctx: Context, config: Config): void {
               switched ? `默认后端抓取失败，已改用 ${switched} 重抓\n` : '',
               upgrade ? `静态抓取内容过少，已改用 ${upgrade} 重抓\n` : '',
             ].join('')
+            // 失败也要记账：不记的话模型会认为「还没试过」，把同一地址再抓一遍。
+            // 拦截与空页都不会因为重试而改变，重试只是白等一次超时。
+            const before = seen.get(url)
+            if (before !== undefined) {
+              return (
+                `${notes}${url}\n` +
+                `该地址本轮已抓过（${before}），结果不会变，不再重复请求。` +
+                '请改用上文那份结果，或换来源、换更具体的详情页。'
+              )
+            }
             if (isBlockedPage(body)) {
+              seen.set(url, '被站点拦截：返回验证 / 登录页')
               return (
                 `${notes}抓取被站点拦截：返回的是验证 / 登录页面，而不是正文，本工具不会绕过。\n${url}\n` +
                 `页面提示：${body.replace(/\s+/gu, ' ').trim().slice(0, 120)}\n` +
-                '可改用 web_search 找同主题的其他来源，或改抓同一站点的公开列表页。'
+                '重试同一地址仍会被拦。可改用 web_search 找同主题的其他来源，或改抓同一站点的公开列表页。'
               )
             }
             if (isEmptyPage(body)) {
+              seen.set(url, '正文为空')
               return (
                 `${notes}HTTP ${result.status} ${result.contentType ?? ''}，但正文为空。\n${url}\n` +
                 '页面依赖脚本渲染而抓取时仍为空白，或该地址本身没有内容。' +
-                '可先用 web_search 确认页面是否可访问，再换 provider=chrome 重试。'
+                '重试同一地址通常仍是空白；可先用 web_search 确认页面是否可访问，或改抓同主题的其他来源。'
               )
             }
             const text = body.length > limit ? `${body.slice(0, limit)}\n[已截断]` : body
             const head = `${notes}HTTP ${result.status} ${result.contentType ?? ''}`
-            // 同一地址本轮已经交回过正文：只回一句指针，正文在上下文里已经有了
-            const before = seen.get(url)
-            if (before !== undefined) {
-              return (
-                `${head}\n${url}\n` +
-                `该地址的正文本轮已交回过（${before}），不再重复发送：请直接使用上文那份内容。` +
-                '需要不同部分时，用 format=outline 看结构，或改抓更具体的详情页。'
-              )
-            }
             seen.set(url, `${text.length} 字符`)
             return `${head}\n\n${text}`
           },

@@ -195,7 +195,7 @@ test('同一地址第二次抓取只回指针，不重复交回正文', async ()
   const second = await run('https://example.com/a')
 
   assert.match(first, /很长的正文/)
-  assert.match(second, /本轮已交回过/)
+  assert.match(second, /本轮已抓过/)
   assert.ok(!second.includes('很长的正文'), '重复的正文不该再进一次上下文')
 })
 
@@ -221,4 +221,49 @@ test('robots 拒绝时明确说重复请求同一地址仍会被拒', async () =
     {},
   )
   assert.match(String(outcome[0]?.content ?? ''), /重复请求同一地址只会再次被拒/)
+})
+
+test('Cloudflare 挑战页判为拦截，不当成正文交回', async () => {
+  const { register, run } = await setup()
+  register(
+    stubProvider({
+      contentType: 'text/html',
+      text:
+        '<html><head><title>请稍候…</title></head><body>' +
+        '<p>whc.unesco.org 正在进行安全验证</p>' +
+        '<p>本网站使用安全服务防护恶意自动程序。</p>' +
+        '<p>Enable JavaScript and cookies to continue</p></body></html>',
+    }),
+  )
+
+  const content = await run('https://whc.unesco.org/en/list/1714')
+  assert.match(content, /抓取被站点拦截/)
+  assert.match(content, /不会绕过/)
+  assert.match(content, /重试同一地址仍会被拦/)
+  assert.doesNotMatch(content, /HTTP 200/)
+})
+
+test('被拦截后重复抓同一地址只回指针，不再重抓一次', async () => {
+  let calls = 0
+  const { register, run } = await setup()
+  register({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => {
+      calls += 1
+      return {
+        url: request.url,
+        status: 200,
+        contentType: 'text/html',
+        text: '<html><body><p>正在进行安全验证</p></body></html>',
+      }
+    },
+  })
+
+  await run('https://example.com/blocked')
+  const second = await run('https://example.com/blocked')
+
+  assert.equal(calls, 1, '被拦截的地址不该再请求一次')
+  assert.match(second, /本轮已抓过/)
+  assert.match(second, /不会变/)
 })

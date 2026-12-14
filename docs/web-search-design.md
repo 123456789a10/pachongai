@@ -486,7 +486,8 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
 `WebFetchRequest.format` 区分要正文还是要 HTML：能同时产出两者的后端（Firecrawl）
 据此切换 `formats` 与 `onlyMainContent`，其余后端按自身能力返回，消费者据
 `contentType` 判断实际拿到的是什么。`format=outline` 要 HTML 时按
-`http` → `chrome` → `firecrawl` → 其余后端的顺序询问，避免先向只回正文的后端白跑一次。
+`http` → `firecrawl` → `chrome` → 其余后端的顺序询问，避免先向只回正文的后端白跑一次。
+（实现上是按注册顺序把能产出 HTML 的后端排到前面；`web.yml` 的注册顺序即上表顺序。）
 
 `web_fetch` 拿到 HTML 时会先经 `ctx.html.text()` 清洗成「标题 + 正文」再交给模型：
 整页 DOM 动辄几百 KB 的标签噪声，模型既读不起也读不懂。实测新浪首页 385 KB DOM
@@ -516,10 +517,10 @@ looksShell(html, text, thinTextChars) =
 ```
 
 长链接一旦有十几个，就说明条目已经渲染出来了（实测统计局 59、财政部 27、中新网
-254），不必再看字数。命中空壳时按 `chrome` → `firecrawl` 的顺序重抓：
+254），不必再看字数。命中空壳时按 `firecrawl` → `chrome` 的顺序重抓：
 
 ```text
-静态抓取内容过少，已改用 chrome 重抓
+静态抓取内容过少，已改用 firecrawl 重抓
 HTTP 200 text/html; rendered
 
 最新政策_政策_中国政府网
@@ -527,27 +528,31 @@ HTTP 200 text/html; rendered
 …
 ```
 
-Chrome 排在 Firecrawl 前面是因为本机渲染不要钱、不限次，而 Firecrawl 按次计费、
-有配额上限——积分耗尽后它会直接返回 402。Firecrawl 因此只在 Chrome 也拿不到内容
-时才用；provider 记住 402 后 `available()` 转 false，后续调用不再白等一次失败。
+Firecrawl 排在 Chrome 前面是实测的结果：UNESCO 世界遗产中心页面 Chrome 等 15.1 秒
+只拿到「请稍候…」Cloudflare 验证页，Firecrawl 1.5 秒拿回 16,488 字正文；懂车帝列表页
+Chrome 渲染 2.9 秒后 0 字，Firecrawl 3.6 秒拿到正文。Firecrawl 按次计费、有配额上限
+（积分耗尽后直接 402），但只在直连拿到空壳时才会用，一次升级换掉一次必然失败的重抓，
+是划算的。Chrome 本机渲染不要钱、不限次，但慢且对上述两类站点无效，只在 Firecrawl
+不可用（未配 Key 或额度耗尽）时兜底；provider 记住 402 后 `available()` 转 false，
+后续调用不再白等一次失败。
 
 四条边界：显式传 `provider` 时完全尊重调用方；候选后端逐个试，第一个给出更完整正文的
 胜出；候选都失败时退回直连结果，只有用户取消才抛出；`thinTextChars: 0` 可整体关闭。
 
-默认后端**整体失败**（不是内容偏少，而是抛错，例如 DeepSeek Fetch API 对某些站点直接
 默认后端**整体失败**（不是内容偏少，而是抛错，例如直连被站点 403 拦下）时，
 按成本顺序换后端再试一次，并在结果开头注明：
 
 ```text
-默认后端抓取失败，已改用 chrome 重抓
+默认后端抓取失败，已改用 firecrawl 重抓
 HTTP 200 text/html; rendered
 ```
 
-顺序仍是 `chrome` → `firecrawl`，**不是注册表里的下一个**。`web.yml` 里紧随 `http`
+顺序仍是 `firecrawl` → `chrome`，**不是注册表里的下一个**。`web.yml` 里紧随 `http`
 的是 `web-fetch-deepseek`，它按次计费、对这类站点又只回 404 或余额不足；按注册表顺序
 换后端等于把一次 403 变成一次计费失败再变成整轮报错。实测 UNESCO 项目页：
 `http` 167 ms 返回 403 → 旧逻辑打到 DeepSeek 11.9 秒后 404 → 整次调用失败；
-改后同一页面 196 ms 403 → Chrome 10.7 秒拿到 44 KB 正文。
+换成本机 Chrome 后同一页面 196 ms 403 → 10.7 秒拿到 44 KB 正文。把 Firecrawl 提到
+Chrome 之前后，这类页面直接走 Firecrawl，不必再等本机渲染。
 
 失败过的后端记在 `tried` 里，不会在后续的升级循环中被再问一遍。两处边界：
 显式传 `provider` 时不切换；换过的后端本身内容仍然偏少时，继续按顺序试下一个。

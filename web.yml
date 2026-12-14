@@ -68,9 +68,9 @@
     baseUrlEnv: DEEPSEEK_BASE_URL
     timeoutMs: 30000
 
-# Firecrawl 作为渲染兜底：直连只拿到骨架、或直连失败时由工具自动换过来。
-# 未配置 FIRECRAWL_API_KEY 时它不参与选择。远端渲染比本机 Chrome 慢，
-# 但不受本机网络与浏览器状态影响，且按次计费，只在必要时使用。
+# Firecrawl 作为首选升级后端：直连只拿到骨架、验证页、或直连失败时由工具自动换过来。
+# 它自带出口能过 Cloudflare 这类验证。未配置 FIRECRAWL_API_KEY 时它不参与选择。
+# 按次计费，因此只在直连拿不到正文时使用；本机 Chrome 排在它之后兜底。
 - id: web-fetch-firecrawl
   name: '@coridis/web-fetch-firecrawl'
   config:

@@ -267,3 +267,21 @@ test('被拦截后重复抓同一地址只回指针，不再重抓一次', async
   assert.match(second, /本轮已抓过/)
   assert.match(second, /不会变/)
 })
+
+test('抓过的地址第二次连请求都不发，直接回指针', async () => {
+  let calls = 0
+  const { register, run } = await setup()
+  register({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => {
+      calls += 1
+      return { url: request.url, status: 200, contentType: 'text/markdown', text: '正文内容' }
+    },
+  })
+
+  await run('https://example.com/a')
+  await run('https://example.com/a')
+
+  assert.equal(calls, 1)
+})

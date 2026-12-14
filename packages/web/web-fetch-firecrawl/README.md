@@ -16,17 +16,19 @@ Firecrawl 抓取后端，注册到 `ctx.web`，provider id 为 `firecrawl`。
 - 响应取 `data.markdown` 或 `data.html`，映射为 `text`，状态固定为 200；
 - 408、429、5xx 在错误信息里标注「可稍后重试」；402（余额不足）等其余 4xx 不标注。
 
-## 作为兜底后端
+## 作为升级后端
 
-`web.yml` 的默认抓取后端是零成本的 `http`。Firecrawl 排在 `chrome` 之后，只在
-前两者都拿不到内容时才用：
+`web.yml` 的默认抓取后端是零成本的 `http`。Firecrawl 是首选的升级目标，排在
+本机 `chrome` 之前：
 
-- 直连失败时，`web_fetch` 换到下一个可用后端；
-- 直连只拿到空壳（长链接稀少且正文偏少）时，按 `chrome` → `firecrawl` 重抓；
-- `format=outline` 要 HTML 时，同样按 `http` → `chrome` → `firecrawl` 的顺序询问。
+- 直连失败时，`web_fetch` 先换到 Firecrawl；
+- 直连只拿到空壳（长链接稀少且正文偏少）或验证页时，按 `firecrawl` → `chrome` 重抓；
+- `format=outline` 要 HTML 时，同样按 `http` → `firecrawl` → `chrome` 的顺序询问。
 
-它最快、内容也最完整（远端渲染 0.8～1 秒），但按次计费、有配额上限，因此不放在
-前面——积分耗尽后它只会返回 402，白等一次失败。
+排在 `chrome` 前面是实测的结果：UNESCO 世界遗产中心页面 Chrome 等 15.1 秒只拿到
+「请稍候…」Cloudflare 验证页，Firecrawl 1.5 秒拿回 16,488 字正文。它按次计费、
+有配额上限，因此只在直连拿不到正文时才用；未配 Key 或额度耗尽（402）时退出选择，
+由 `chrome` 顶上。
 
 ## 计费保护
 

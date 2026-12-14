@@ -49,7 +49,7 @@ async function setup(options: { thinTextChars?: number } = {}): Promise<Setup> {
   }
 }
 
-test('默认后端失败后按成本顺序换后端，不问排在注册表里的 deepseek', async () => {
+test('默认后端失败后按成本顺序换后端，先问 firecrawl 而不是注册表里的下一个', async () => {
   const { register, run } = await setup()
   // 注册顺序刻意模仿 web.yml：deepseek 紧跟在 http 后面
   register({ ...provider('statik', THIN), fetch: async () => { throw new Error('直连抓取失败：HTTP 403 Forbidden') } })
@@ -62,27 +62,29 @@ test('默认后端失败后按成本顺序换后端，不问排在注册表里�
     },
   })
   register(provider('chrome', { ...RICH, contentType: 'text/html; rendered' }))
-
-  const content = await run('https://whc.unesco.org/en/list/1714/')
-  assert.match(content, /已改用 chrome 重抓/)
-  assert.equal(deepseekCalls, 0, '直连 403 时该问本机渲染，不该打到按次计费的远端')
-})
-
-test('直连失败换来 chrome 只拿到空壳时，继续升级到 firecrawl', async () => {
-  const { register, run } = await setup()
-  register({ ...provider('statik', THIN), fetch: async () => { throw new Error('直连抓取失败：HTTP 403 Forbidden') } })
-  register(provider('chrome', THIN))
-  let firecrawlCalls = 0
-  register({
-    ...provider('firecrawl', { ...RICH, contentType: 'text/markdown' }),
-    fetch: async (request) => {
-      firecrawlCalls += 1
-      return { url: request.url, status: 200, contentType: 'text/markdown', text: RICH.text }
-    },
-  })
+  register(provider('firecrawl', { ...RICH, contentType: 'text/markdown' }))
 
   const content = await run('https://whc.unesco.org/en/list/1714/')
   assert.match(content, /已改用 firecrawl 重抓/)
+  assert.equal(deepseekCalls, 0, '该按升级顺序问 firecrawl，不该打到按次计费又拿不回渲染内容的 deepseek')
+})
+
+test('升级目标本身只拿到空壳时继续问下一个', async () => {
+  const { register, run } = await setup()
+  register({ ...provider('statik', THIN), fetch: async () => { throw new Error('直连抓取失败：HTTP 403 Forbidden') } })
+  let firecrawlCalls = 0
+  register({
+    ...provider('firecrawl', THIN),
+    fetch: async (request) => {
+      firecrawlCalls += 1
+      return { url: request.url, status: 200, contentType: 'text/markdown', text: THIN.text }
+    },
+  })
+  register(provider('chrome', { ...RICH, contentType: 'text/html; rendered' }))
+
+  const content = await run('https://whc.unesco.org/en/list/1714/')
+  assert.match(content, /已改用 chrome 重抓/)
+  assert.match(content, /正文第一段/)
   assert.equal(firecrawlCalls, 1)
 })
 
@@ -102,65 +104,51 @@ test('失败过的后端不会在升级循环里被再问一遍', async () => {
   assert.equal(httpCalls, 1)
 })
 
-test('同时有 chrome 与 firecrawl 时优先 chrome：本机渲染不烧配额', async () => {
+test('同时有 chrome 与 firecrawl 时优先 firecrawl：验证页只有它过得去', async () => {
   const { register, run } = await setup()
   register(provider('statik', THIN))
-  register(provider('chrome', { ...RICH, contentType: 'text/html; rendered' }))
-  let firecrawlCalls = 0
+  let chromeCalls = 0
   register({
-    ...provider('firecrawl', { ...RICH, contentType: 'text/markdown' }),
+    ...provider('chrome', { ...RICH, contentType: 'text/html; rendered' }),
     fetch: async (request) => {
-      firecrawlCalls += 1
-      return { url: request.url, status: 200, contentType: 'text/markdown', text: RICH.text }
-    },
-  })
-
-  const content = await run('https://www.stats.gov.cn/sj/zxfb/')
-  assert.match(content, /已改用 chrome 重抓/)
-  assert.equal(firecrawlCalls, 0, 'Chrome 成功时不该消耗 Firecrawl 配额')
-})
-
-test('chrome 也拿不到内容时才退到 firecrawl', async () => {
-  const { register, run } = await setup()
-  register(provider('statik', THIN))
-  register({
-    ...provider('chrome', RICH),
-    fetch: async () => {
-      throw new Error('Chrome 启动失败')
+      chromeCalls += 1
+      return { url: request.url, status: 200, contentType: 'text/html; rendered', text: RICH.text }
     },
   })
   register(provider('firecrawl', { ...RICH, contentType: 'text/markdown' }))
 
   const content = await run('https://www.stats.gov.cn/sj/zxfb/')
   assert.match(content, /已改用 firecrawl 重抓/)
-  assert.match(content, /正文第一段/)
+  assert.equal(chromeCalls, 0, 'Firecrawl 成功时不必再等 15 秒本机渲染')
 })
 
-test('chrome 抛错时退回 firecrawl，不是空手而归', async () => {
+test('firecrawl 抛错时才退到 chrome', async () => {
   const { register, run } = await setup()
   register(provider('statik', THIN))
   register({
-    ...provider('chrome', RICH),
+    ...provider('firecrawl', RICH),
     fetch: async () => {
-      throw new Error('Chrome 启动失败')
+      throw new Error('Firecrawl 额度耗尽（HTTP 402）')
     },
   })
-  register(provider('firecrawl', { ...RICH, contentType: 'text/markdown' }))
-
-  const content = await run('https://www.stats.gov.cn/sj/zxfb/')
-  assert.match(content, /已改用 firecrawl 重抓/)
-  assert.match(content, /正文第一段/)
-})
-
-test('静态抓取只拿到骨架时自动换 chrome 重抓', async () => {
-  const { register, run } = await setup()
-  register(provider('statik', THIN))
   register(provider('chrome', { ...RICH, contentType: 'text/html; rendered' }))
 
   const content = await run('https://www.stats.gov.cn/sj/zxfb/')
   assert.match(content, /已改用 chrome 重抓/)
   assert.match(content, /正文第一段/)
-  assert.match(content, /rendered/)
+})
+
+test('firecrawl 不可用时由 chrome 顶上', async () => {
+  const { register, run } = await setup()
+  register(provider('statik', THIN))
+  register({
+    ...provider('firecrawl', RICH),
+    available: () => false,
+  })
+  register(provider('chrome', { ...RICH, contentType: 'text/html; rendered' }))
+
+  const content = await run('https://www.stats.gov.cn/sj/zxfb/')
+  assert.match(content, /已改用 chrome 重抓/)
 })
 
 test('静态抓取内容充足时不换后端', async () => {

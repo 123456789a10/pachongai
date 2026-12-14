@@ -58,11 +58,19 @@ const HTML_CAPABLE = ['http', 'chrome', 'firecrawl']
  * 拿到完整 HTML，实测 73～733 ms，因此排在第一位。它拿不到依赖 JS 渲染的内容，
  * 那时再升级。
  *
- * Chrome 排第二：本机渲染不要钱、不限次，代价是慢（5～15 秒）。Firecrawl 远端
- * 渲染更快（0.8～1 秒）且内容更完整，但按次计费、有配额上限，因此只在 Chrome
- * 也拿不到内容时才用——积分耗尽后它会直接 402，排在前面只会白等一次失败。
+ * 第二位是 Firecrawl：它自带的出口既能执行 JS，也能穿过 Cloudflare 这类验证。
+ * 实测 UNESCO 世界遗产中心页面，Chrome 等 15.1 秒只拿到「请稍候…」验证页，
+ * Firecrawl 1.5 秒拿回 16,488 字正文；懂车帝列表页 Chrome 渲染 2.9 秒后 0 字，
+ * Firecrawl 3.6 秒拿到正文。按次计费、有配额上限，但只在直连拿到空壳时才用，
+ * 一次升级换掉一次必然失败的重抓，是划算的。
+ *
+ * Chrome 排最后：本机渲染不要钱、不限次，但慢且对上述两类站点无效，
+ * 只在 Firecrawl 不可用（未配 Key 或额度耗尽）时兜底。
+ *
+ * `deepseek-fetch-api` 不参与升级：实测 UNESCO、懂车帝、BIPM 三页全部 404，
+ * 它只按次计费、拿不回渲染内容，连"备胎"都不合格。
  */
-const UPGRADE_ORDER = ['http', 'chrome', 'firecrawl']
+const UPGRADE_ORDER = ['http', 'firecrawl', 'chrome']
 
 /** 计数正文里真正有内容的字符，用于判断静态抓取是否只拿到页脚骨架。 */
 export function contentChars(text: string): number {
@@ -177,8 +185,7 @@ export function apply(ctx: Context, config: Config): void {
     }
 
     // 首选后端整体失败时按成本顺序换后端：直连 403 是常见情况（政府站与 Cloudflare
-    // 都爱拦），此时该问的是本机 Chrome 与远端渲染，而不是排在注册表里的下一个——
-    // 那通常是 DeepSeek Fetch，不但按次计费，对这类站点还只会回 404 或余额不足
+    // 都爱拦），此时该问的是有自有出口的远端渲染，而不是排在注册表里的下一个。
     let result: Awaited<ReturnType<typeof ctx.web.fetch>>
     let used = ctx.web.defaultFetchProvider()
     const tried = new Set<string>(used ? [used] : [])
@@ -186,8 +193,7 @@ export function apply(ctx: Context, config: Config): void {
       result = await ctx.web.fetch({ url }, signal)
     } catch (error) {
       if (signal.aborted) throw error
-      const next = UPGRADE_ORDER.map((id) => ctx.web.fetchProviders().find((item) => item.id === id))
-        .filter((item): item is NonNullable<typeof item> => item !== undefined && item.available() && !tried.has(item.id))[0]
+      const next = upgradeCandidates(tried)[0]
       if (!next) throw error
       tried.add(next.id)
       result = await ctx.web.fetch({ url, provider: next.id }, signal)
@@ -203,19 +209,21 @@ export function apply(ctx: Context, config: Config): void {
       (isHtml(result.contentType, result.text)
         ? looksShell(result.text, text, thinTextChars)
         : contentChars(text) < thinTextChars)
-    if (!shell) return { result, text, switch: fallback }
+    // 拦截页同样要升级：UNESCO 那类站点直连就能拿到 200 的验证页，
+    // 正文「够长」不算空壳，但把「请稍候…」交回给模型毫无用处。
+    const blocked = isBlockedPage(text)
+    if (!shell && !blocked) return { result, text, switch: fallback }
 
-    // 按 UPGRADE_ORDER 依次试，取第一个能给出更完整正文的后端；失败过的后端不再问一遍
-    const candidates = UPGRADE_ORDER.map((id) => ctx.web.fetchProviders().find((item) => item.id === id))
-      .filter((item): item is NonNullable<typeof item> => item !== undefined && item.available() && !tried.has(item.id))
-
-    for (const renderer of candidates) {
+    // 按 UPGRADE_ORDER 依次试，取第一个能给出更完整正文的后端；失败过的后端不再问一遍。
+    // 升级的判据是「比当前更好」：越过拦截页，或正文明显更长。
+    for (const renderer of upgradeCandidates(tried)) {
       tried.add(renderer.id)
       try {
         const rendered = await ctx.web.fetch({ url, provider: renderer.id }, signal)
         const renderedText = await toText(rendered)
         // 重抓也拿不到更完整的内容时换下一个，不假装升级成功
-        if (contentChars(renderedText) <= contentChars(text)) continue
+        if (isBlockedPage(renderedText)) continue
+        if (contentChars(renderedText) <= contentChars(text) && !blocked) continue
         return { result: rendered, text: renderedText, upgrade: renderer.id, switch: fallback }
       } catch (error) {
         // 取消要如实抛出；其余失败换下一个后端，至少不是空手而归
@@ -224,6 +232,19 @@ export function apply(ctx: Context, config: Config): void {
     }
     return { result, text, switch: fallback }
   }
+
+  /**
+   * 可以升级到的后端，按 `UPGRADE_ORDER` 排序。
+   *
+   * 只认 `UPGRADE_ORDER` 里出现过的 id：`deepseek-fetch-api` 之类的后端常驻注册，
+   * 但按次计费且拿不回渲染内容，不该被当成升级目标。
+   */
+  const upgradeCandidates = (tried: ReadonlySet<string>) =>
+    UPGRADE_ORDER.map((id) => ctx.web.fetchProviders().find((item) => item.id === id))
+      .filter(
+        (item): item is NonNullable<typeof item> =>
+          item !== undefined && item.available() && !tried.has(item.id),
+      )
 
   /**
    * 取页面原始 HTML，供结构骨架使用。
@@ -240,8 +261,7 @@ export function apply(ctx: Context, config: Config): void {
     const providers = requested
       ? [requested]
       : ctx.web.fetchProviders().filter((item) => item.available()).map((item) => item.id)
-    // 已知能产出 HTML 的后端排前面，顺序与 UPGRADE_ORDER 一致；
-    // 只回正文的后端放最后，问到它基本是白跑一次
+    // 已知能产出 HTML 的后端排前面，只回正文的后端放最后，问到它基本是白跑一次
     const ordered = [
       ...providers.filter((id) => HTML_CAPABLE.includes(id)),
       ...providers.filter((id) => !HTML_CAPABLE.includes(id)),
@@ -269,7 +289,7 @@ export function apply(ctx: Context, config: Config): void {
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。要按 CSS 选择器批量抽取时直接用 crawl_pages：选择器不匹配时它的回执会带上页面结构骨架，不必先用本工具探路。默认由 HTTP 直连抓取（零成本、最快）；直连失败、或只拿到依赖 JS 渲染的空壳时会自动升级到本机 Chrome，再退到 Firecrawl 重抓。命中 robots.txt 禁止时不会发起请求，重复请求同一地址只会再次被拒，应换同站的公开列表页、详情页或其他来源；返回验证页或登录墙时报失败，不会绕过。正文里已经出现答案时直接作答，不要为了「再确认一下」重复抓取同一地址。',
+            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。要按 CSS 选择器批量抽取时直接用 crawl_pages：选择器不匹配时它的回执会带上页面结构骨架，不必先用本工具探路。默认由 HTTP 直连抓取（零成本、最快）；直连失败、或只拿到依赖 JS 渲染的空壳或验证页时会自动升级到 Firecrawl，再退到本机 Chrome 重抓。命中 robots.txt 禁止时不会发起请求，重复请求同一地址只会再次被拒，应换同站的公开列表页、详情页或其他来源；返回验证页或登录墙时报失败，不会绕过。正文里已经出现答案时直接作答，不要为了「再确认一下」重复抓取同一地址。',
           parameters: {
             type: 'object',
             properties: {
@@ -318,21 +338,24 @@ export function apply(ctx: Context, config: Config): void {
               return `HTTP ${result.status}\n结构骨架（缩进表示层级，× n 表示同类兄弟的个数）：\n${outline}`
             }
 
-            const { result, text: body, upgrade, switch: switched } = await fetchPage(url, args.provider, signal)
-            const notes = [
-              switched ? `默认后端抓取失败，已改用 ${switched} 重抓\n` : '',
-              upgrade ? `静态抓取内容过少，已改用 ${upgrade} 重抓\n` : '',
-            ].join('')
-            // 失败也要记账：不记的话模型会认为「还没试过」，把同一地址再抓一遍。
-            // 拦截与空页都不会因为重试而改变，重试只是白等一次超时。
+            // 先查账再抓取：命中时直接返回，不再发起网络请求。
+            // 放在抓取之后只能省上下文，省不掉一次 Chrome 渲染（最长 15 秒）或
+            // 一次 Firecrawl 计费调用，而模型重抓同一地址时这两样都是纯浪费。
+            // 失败同样记账：拦截与空页不会因为重试而改变。
             const before = seen.get(url)
             if (before !== undefined) {
               return (
-                `${notes}${url}\n` +
+                `${url}\n` +
                 `该地址本轮已抓过（${before}），结果不会变，不再重复请求。` +
                 '请改用上文那份结果，或换来源、换更具体的详情页。'
               )
             }
+
+            const { result, text: body, upgrade, switch: switched } = await fetchPage(url, args.provider, signal)
+            const notes = [
+              switched ? `默认后端抓取失败，已改用 ${switched} 重抓\n` : '',
+              upgrade ? `正文过少或被拦截，已改用 ${upgrade} 重抓\n` : '',
+            ].join('')
             if (isBlockedPage(body)) {
               seen.set(url, '被站点拦截：返回验证 / 登录页')
               return (

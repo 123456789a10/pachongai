@@ -102,6 +102,28 @@ test('换后端成功后不再重复做骨架升级', async () => {
   assert.deepEqual(calls, ['statik', 'chrome'])
 })
 
+test('上游返回验证页时自动升级到 firecrawl 拿正文', async () => {
+  const { register, run, calls } = await setup()
+  register(ok('statik', '<html><body><h1>请稍候…</h1><p>whc.unesco.org 正在进行安全验证</p></body></html>'))
+  register(ok('firecrawl', RICH))
+
+  const content = await run('https://whc.unesco.org/en/list/')
+  // 验证页「够长」也不算空壳，但必须升级；升级目标是 firecrawl 而不是 chrome
+  assert.deepEqual(calls, ['statik', 'firecrawl'])
+  assert.match(content, /已改用 firecrawl 重抓/)
+  assert.match(content, /正文第一段/)
+})
+
+test('升级目标按成本顺序：firecrawl 缺席时才用 chrome', async () => {
+  const { register, run, calls } = await setup()
+  register(ok('statik', '<html><body><h1>请稍候…</h1></body></html>'))
+  register(ok('chrome', RICH))
+
+  const content = await run('https://whc.unesco.org/en/list/')
+  assert.deepEqual(calls, ['statik', 'chrome'])
+  assert.match(content, /正文第一段/)
+})
+
 test('拦截页面判为失败，不把验证提示当正文', async () => {
   const { register, run } = await setup()
   register(ok('statik', '<html><body><div>安全检测中</div></body></html>'))
@@ -118,7 +140,8 @@ test('正文为空时说明原因并给出下一步', async () => {
 
   const content = await run('https://www.dongchedi.com/sales')
   assert.match(content, /正文为空/)
-  assert.match(content, /provider=chrome/)
+  // 升级到 Chrome 已经自动做过，再让模型手动指定 chrome 是一次注定失败的重试
+  assert.match(content, /重试同一地址通常仍是空白/)
 })
 
 test('拦截词只认正文开头，长页面正文里的「请登录」不算拦截', () => {

@@ -95,7 +95,7 @@ test('暖机期一次问齐全部后端，拿到结果后收敛为只问一个',
 
   calls.length = 0
   const [second] = await ctx.tools.execute(
-    [{ id: 'c2', name: 'web_search', arguments: { queries: ['q'] } }],
+    [{ id: 'c2', name: 'web_search', arguments: { queries: ['q2'] } }],
     { signal },
   )
   // 已有经验，只问表现最好的那个
@@ -229,7 +229,7 @@ test('返回过空结果的后端下次排到后面', async () => {
   assert.deepEqual(calls, ['a', 'b'])
 
   const [second] = await ctx.tools.execute(
-    [{ id: 'c2', name: 'web_search', arguments: { queries: ['q'] } }],
+    [{ id: 'c2', name: 'web_search', arguments: { queries: ['q2'] } }],
     { signal },
   )
   // 上一次只有 b 拿到结果，这次直接问 b

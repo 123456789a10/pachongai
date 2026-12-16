@@ -115,6 +115,7 @@ ssh -R 3100:127.0.0.1:3100 <本机地址>   # 在中转机上执行，把它的 
     │   ├── web/                  # ctx.web：搜索 / 抓取接缝
     │   ├── web-fetch-deepseek/   # DeepSeek Fetch API（返回 Markdown）
     │   ├── web-render-chrome/    # 无头 Chrome 渲染抓取
+    │   ├── firecrawl-runner/     # 兼容 Firecrawl /v2/scrape 的本机服务（按需启用）
     │   ├── web-search/           # DeepSeek Search API
     │   ├── web-search-serper/    # Serper.dev（Google）搜索后端
     │   ├── web-search-tavily/    # Tavily 搜索后端
@@ -156,6 +157,7 @@ ssh -R 3100:127.0.0.1:3100 <本机地址>   # 在中转机上执行，把它的 
 | `@coridis/web` | Definition | `web` | 搜索 / 抓取 provider 注册与选择 |
 | `@coridis/web-fetch-deepseek` | Provider | 注入 `web` | DeepSeek Fetch API，返回页面 Markdown |
 | `@coridis/web-render-chrome` | Provider | 注入 `web` | 无头 Chrome 渲染抓取 |
+| `@coridis/firecrawl-runner` | Service | 无 | 本机兼容 Firecrawl `/v2/scrape` 的 HTTP 服务，用本机 Chrome 渲染 |
 | `@coridis/web-search` | Provider | 注入 `web` | DeepSeek Search API |
 | `@coridis/web-search-serper` | Provider | 注入 `web` | Serper.dev Google 搜索 |
 | `@coridis/web-search-tavily` | Provider | 注入 `web` | Tavily 搜索 |

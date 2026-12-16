@@ -28,6 +28,9 @@
       "@coridis/html-cheerio": [
         "packages/html/html-cheerio/src/index.ts"
       ],
+      "@coridis/firecrawl-runner": [
+        "packages/web/firecrawl-runner/src/index.ts"
+      ],
       "@coridis/llm": [
         "packages/llm/llm/src/index.ts"
       ],

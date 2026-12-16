@@ -148,6 +148,7 @@ packages/web/
 ├── web-search-serper/         # Provider：Serper.dev（Google）
 ├── web-search-tavily/         # Provider：Tavily
 ├── web-render-chrome/         # Provider：无头 Chrome 渲染抓取
+├── firecrawl-runner/          # 本机服务：兼容 Firecrawl /v2/scrape，用本机 Chrome 渲染
 ├── tool-web-search/           # Consumer：web_search（按质量编排多后端）
 └── tool-web/                  # Consumer：web_fetch
 ```
@@ -162,6 +163,7 @@ packages/web/
 | 托管抓取后端 | `web-fetch-deepseek` | `deepseek-fetch-api` |
 | 渲染抓取后端 | `web-render-chrome` | `chrome` |
 | 远端渲染后端 | `web-fetch-firecrawl` | `firecrawl` |
+| 本机 Firecrawl 兼容服务 | `firecrawl-runner` | 无（HTTP 服务，非 provider） |
 
 服务端联网工具（模型回合内搜索）是另一类能力，另建独立包，不与 `web-search` 共用名字；
 provider id 用 `<vendor>-official`。
@@ -741,6 +743,7 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/web-fetch-http.spec.ts` | 直连抓取、GBK/GB2312 解码、二进制拒绝、体积上限 |
 | `tests/web-cache.spec.ts` | 同 URL 命中缓存、格式与后端隔离、容量淘汰、失败不缓存 |
 | `tests/firecrawl-guard.spec.ts` | PDF 地址拒绝且不发请求、`maxCalls` 上限与退出选择 |
+| `tests/firecrawl-runner.spec.ts` | HTML 转 Markdown、`onlyMainContent` 去框架、`/v2/scrape` 兼容响应、错误状态、Firecrawl 后端对接本机服务、插件挂载后随卸载关闭 |
 | `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果、默认后端失败后按成本顺序换后端、失败过的后端不重复询问 |
 | `tests/web-search-parallel.spec.ts` | 工具超时保留已拿到的结果、调用方取消整批作废 |
 | `tests/web-search-tool.spec.ts` | 工具层：多词合并、整串去重、只换数字的检索拦截、整站 robots 标注与跨轮清空、总量上限、超时不记账、无可用后端时说明配置问题 |

@@ -57,6 +57,7 @@
     "pngjs": "^7.0.0"
   },
   "devDependencies": {
+    "@coridis/firecrawl-runner": "workspace:*",
     "@types/node": "^22.20.5",
     "@types/pngjs": "^6.0.5"
   }

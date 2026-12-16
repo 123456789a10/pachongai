@@ -390,6 +390,14 @@ Web 相关的配置集中在仓库根目录的 `web.yml`，含接缝、搜索与
   config:
     userAgent: coridis-bot/0.1
 
+# 可选：兼容 Firecrawl /v2/scrape 的本机服务，把 FIRECRAWL_BASE_URL 指向它即零计费。
+# 默认不启用（每个进程都会监听端口，且能力与 chrome 后端重叠），按需打开：
+# - id: firecrawl-runner
+#   name: '@coridis/firecrawl-runner'
+#   config:
+#     host: '127.0.0.1'
+#     port: 8787
+
 # ---- 工具 ----
 - id: tool-web-search
   name: '@coridis/tool-web-search'
@@ -448,7 +456,14 @@ DEEPSEEK_API_KEY=...
 DEEPSEEK_BASE_URL=https://api.deepseek.com
 SERPER_API_KEY=      # 可选
 TAVILY_API_KEY=      # 可选
+FIRECRAWL_API_KEY=   # 可选；指向本机 runner 时填任意非空值
+FIRECRAWL_BASE_URL=http://127.0.0.1:8787  # 可选；缺省为 https://api.firecrawl.dev
 ```
+
+本机 [firecrawl-runner](../packages/web/firecrawl-runner/README.md) 用本机 Chrome 渲染并
+返回与 Firecrawl 同形的 `{ success, data: { markdown | html } }`，把 `FIRECRAWL_BASE_URL`
+指向它即可零计费复用 `web-fetch-firecrawl` 后端；能力与 `chrome` 后端重叠，不带云端
+Firecrawl 的 Cloudflare 对抗出口。默认只监听 `127.0.0.1`。
 
 对话模型走 `llm-anthropic` 的 `ANTHROPIC_RELAY_API_KEY` /
 `ANTHROPIC_RELAY_BASE_URL`，与这里的 `DEEPSEEK_*` 互不影响；切换对话端点不会

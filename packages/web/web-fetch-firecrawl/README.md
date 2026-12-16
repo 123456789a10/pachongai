@@ -50,7 +50,7 @@ Firecrawl 按次计费，额度按账号计，一次失控的翻页或选择器�
 | 字段 | 默认值 | 说明 |
 |---|---|---|
 | `apiKeyEnv` | `FIRECRAWL_API_KEY` | 读取 Key 的环境变量 |
-| `baseUrlEnv` | `FIRECRAWL_BASE_URL` | 读取 base URL 的环境变量；自建实例指向自己的地址 |
+| `baseUrlEnv` | `FIRECRAWL_BASE_URL` | 读取 base URL 的环境变量；自建实例或本机 [firecrawl-runner](../firecrawl-runner/README.md) 指向自己的地址 |
 | `timeoutMs` | 60000 | 单次请求超时 |
 | `maxCalls` | 0 | 单进程计费抓取上限；0 不限，`web.yml` 设为 100 |
 

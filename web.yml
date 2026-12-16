@@ -92,6 +92,16 @@
     # 导航超时兜底。取虚拟时间预算再加一点余量，正常页面不受影响。
     pageTimeoutMs: 15000
 
+# 可选的本机 Firecrawl 兼容服务（零计费复用 web-fetch-firecrawl）：
+# 需要时取消下面注释，并把 FIRECRAWL_BASE_URL=http://127.0.0.1:8787、
+# FIRECRAWL_API_KEY 填任意非空值。默认不启用：每个进程都会监听端口，
+# 多进程并行时会冲突，而且能力与下方的 web-render-chrome 重叠。
+# - id: firecrawl-runner
+#   name: '@coridis/firecrawl-runner'
+#   config:
+#     host: '127.0.0.1'
+#     port: 8787
+
 # ---- 工具 -----------------------------------------------------------------
 
 - id: tool-web-search

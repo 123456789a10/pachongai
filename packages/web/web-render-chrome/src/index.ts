@@ -94,7 +94,7 @@ export function buildArgs(options: {
   ]
 }
 
-class ChromeRenderProvider implements WebFetchProvider {
+export class ChromeRenderProvider implements WebFetchProvider {
   readonly id = 'chrome'
 
   private readonly binary: string

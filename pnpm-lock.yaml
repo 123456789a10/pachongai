@@ -17,6 +17,9 @@ importers:
       '@coridis/crawl-planner':
         specifier: workspace:*
         version: link:packages/crawl/crawl-planner
+      '@coridis/firecrawl-runner':
+        specifier: workspace:*
+        version: link:packages/web/firecrawl-runner
       '@coridis/fs':
         specifier: workspace:*
         version: link:packages/fs/fs
@@ -35,6 +38,9 @@ importers:
       '@coridis/llm-anthropic':
         specifier: workspace:*
         version: link:packages/providers/llm-anthropic
+      '@coridis/llm-continue':
+        specifier: workspace:*
+        version: link:packages/llm/llm-continue
       '@coridis/llm-deepseek':
         specifier: workspace:*
         version: link:packages/providers/llm-deepseek
@@ -252,6 +258,9 @@ importers:
         specifier: ^7.0.0
         version: 7.0.0
     devDependencies:
+      '@coridis/firecrawl-runner':
+        specifier: workspace:*
+        version: link:../../packages/web/firecrawl-runner
       '@types/node':
         specifier: ^22.20.5
         version: 22.20.5
@@ -579,6 +588,25 @@ importers:
       '@deepseek-ai/cordis':
         specifier: ^4.0.5
         version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+
+  packages/web/firecrawl-runner:
+    dependencies:
+      '@coridis/web-render-chrome':
+        specifier: workspace:*
+        version: link:../web-render-chrome
+      '@deepseek-ai/schemastery':
+        specifier: ^3.18.5
+        version: 3.18.5
+      cheerio:
+        specifier: ^1.0.0
+        version: 1.2.0
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.5
+        version: 4.0.5(@deepseek-ai/cordis-plugin-loader@1.0.6)
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.20.5
 
   packages/web/robots:
     dependencies:

@@ -1,4 +1,5 @@
 import { WebError } from '@coridis/web'
+import { extractPdfText, isPdf } from './pdf.js'
 
 export interface HttpOptions {
   /** 单次请求超时（ms）。 */
@@ -98,9 +99,13 @@ export async function fetchHttp(
 
   const bytes = new Uint8Array(Buffer.concat(chunks))
   const contentType = response.headers.get('content-type') ?? undefined
+  if (isPdf(contentType, bytes)) {
+    const text = await extractPdfText(bytes)
+    return { status: response.status, contentType, text, finalUrl: response.url || url }
+  }
   if (!isTextual(contentType, bytes)) {
     throw new WebError(
-      `该地址返回的不是网页文本（${contentType ?? '未知类型'}）；PDF、图片与压缩包不在直连抓取范围内`,
+      `该地址返回的不是网页文本（${contentType ?? '未知类型'}）；图片与压缩包不在直连抓取范围内`,
       'WEB_PROVIDER_INVALID_RESPONSE',
     )
   }

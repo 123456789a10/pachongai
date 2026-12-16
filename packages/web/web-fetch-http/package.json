@@ -30,6 +30,7 @@
   },
   "dependencies": {
     "@coridis/web": "workspace:*",
-    "@deepseek-ai/schemastery": "^3.18.5"
+    "@deepseek-ai/schemastery": "^3.18.5",
+    "unpdf": "3.0.0"
   }
 }

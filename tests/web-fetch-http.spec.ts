@@ -106,16 +106,58 @@ test('octet-stream 但内容是 HTML 时仍按文本处理', () => {
   assert.equal(isTextual('application/octet-stream', html), true)
 })
 
-test('PDF 被明确拒绝，不会把二进制塞进上下文', async () => {
+const PDF_WITH_TEXT = Buffer.from(
+  'JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4gZW5kb2JqCjIgMCBvYmogPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4gZW5kb2JqCjMgMCBvYmogPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCAzMDAgMTQ0XSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4gZW5kb2JqCjQgMCBvYmogPDwgL0xlbmd0aCA0NCA+PiBzdHJlYW0KQlQgL0YxIDE4IFRmIDIwIDEwMCBUZCAoSGVsbG8gUERGKSBUaiBFVAplbmRzdHJlYW0gZW5kb2JqCjUgMCBvYmogPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhID4+IGVuZG9iagp4cmVmCjAgNgowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMDkgMDAwMDAgbiAKMDAwMDAwMDA1OCAwMDAwMCBuIAowMDAwMDAwMTE1IDAwMDAwIG4gCjAwMDAwMDAyMTcgMDAwMDAgbiAKMDAwMDAwMDMxNyAwMDAwMCBuIAp0cmFpbGVyIDw8IC9Sb290IDEgMCBSIC9TaXplIDYgPj4Kc3RhcnR4cmVmCjM5MgolJUVPRg==',
+  'base64',
+)
+
+test('PDF 抽文字层作为正文返回，不把二进制塞进上下文', async () => {
   const restore = stubFetch(
     () =>
-      new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]), {
+      new Response(PDF_WITH_TEXT, {
         status: 200,
         headers: { 'content-type': 'application/pdf' },
       }),
   )
   try {
-    await assert.rejects(() => provider().fetch({ url: 'https://x.test/a.pdf' }, signal), /不是网页文本/)
+    const result = await provider().fetch({ url: 'https://x.test/a.pdf' }, signal)
+    assert.match(result.text, /Hello PDF/)
+    assert.equal(result.contentType, 'application/pdf')
+  } finally {
+    restore()
+  }
+})
+
+test('没有文字层的 PDF 明确报错，不返回空白正文', async () => {
+  // 内容流为空的最小 PDF（模拟扫描件没有文字层）
+  const emptyPdf = Buffer.from(
+    '%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R >> endobj\n4 0 obj << /Length 0 >> stream\nendstream endobj\ntrailer << /Root 1 0 R /Size 5 >>\n%%EOF',
+  )
+  const restore = stubFetch(
+    () =>
+      new Response(emptyPdf, {
+        status: 200,
+        headers: { 'content-type': 'application/pdf' },
+      }),
+  )
+  try {
+    await assert.rejects(() => provider().fetch({ url: 'https://x.test/scan.pdf' }, signal), /没有可提取的文字层/)
+  } finally {
+    restore()
+  }
+})
+
+test('PDF 被明确拒绝，不会把二进制塞进上下文', async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01])
+  const restore = stubFetch(
+    () =>
+      new Response(png, {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      }),
+  )
+  try {
+    await assert.rejects(() => provider().fetch({ url: 'https://x.test/a.png' }, signal), /不是网页文本/)
   } finally {
     restore()
   }

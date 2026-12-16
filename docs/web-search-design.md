@@ -612,8 +612,9 @@ Firecrawl 按次计费，额度按账号计。实测一轮 7 题跑分里，同�
   年鉴一次就能吃掉整月配额；`maxCalls` 限制单进程累计计费次数；收到 402（额度耗尽）
   后记住并让 `available()` 转 false，后续调用不再白等一次失败。
 
-PDF 也因此明确不在抓取范围内：本地解析需要引入 pdf.js 一类的重依赖，而按页计费的
-远端路径不可接受。需要 PDF 里的数据时，改抓该 PDF 所在页面的文字说明。
+PDF 走本机直连解析：`web-fetch-http` 用 `unpdf`（pdf.js）抽取文字层作为正文返回，
+零成本且不上远端渲染；扫描件没有文字层时明确报错，不返回空白。Firecrawl 仍拒绝
+`.pdf` 地址（按页计费），所以 PDF 请求不会打到计费后端。
 
 截图抓取会遇到拦截墙：Chrome 不做反爬对抗，验证中心、安全检测、扫码登录页会原样交回，
 且 `status` 恒为 200。`web_fetch` 因此在正文**开头 400 字**内匹配拦截特征
@@ -740,7 +741,7 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/web-search-relevance.spec.ts` | 查询语言判定、匹配单元切分、相关性只看前 5 条 |
 | `tests/web-search-memory.spec.ts` | `.dsh` 写入与恢复、损坏回退、未知版本只读 |
 | `tests/web-provider.spec.ts` | 抓取 provider 的选择、配置缺失与歧义 |
-| `tests/web-fetch-http.spec.ts` | 直连抓取、GBK/GB2312 解码、二进制拒绝、体积上限 |
+| `tests/web-fetch-http.spec.ts` | 直连抓取、GBK/GB2312 解码、PDF 文字层抽取与扫描件报错、二进制拒绝、体积上限 |
 | `tests/web-cache.spec.ts` | 同 URL 命中缓存、格式与后端隔离、容量淘汰、失败不缓存 |
 | `tests/firecrawl-guard.spec.ts` | PDF 地址拒绝且不发请求、`maxCalls` 上限与退出选择 |
 | `tests/firecrawl-runner.spec.ts` | HTML 转 Markdown、`onlyMainContent` 去框架、`/v2/scrape` 兼容响应、错误状态、Firecrawl 后端对接本机服务、插件挂载后随卸载关闭 |

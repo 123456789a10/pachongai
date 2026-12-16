@@ -138,6 +138,11 @@ function hostOf(url: string): string | undefined {
   }
 }
 
+/** 路径或查询串以 .pdf 结尾的地址；下载入口常写成 `/get?id=7&name=report.pdf`。 */
+function isPdfUrl(url: string): boolean {
+  return /\.pdf$/i.test(url.split(/[?#]/)[0] ?? '') || /\.pdf(?:$|[&#])/i.test(url)
+}
+
 interface FetchArgs {
   url: string
   provider?: string
@@ -202,6 +207,8 @@ export function apply(ctx: Context, config: Config): void {
       result = await ctx.web.fetch({ url }, signal)
     } catch (error) {
       if (signal.aborted) throw error
+      // PDF 由直连后端本机解析，解析失败时渲染后端也不处理，不再白跑一轮
+      if (isPdfUrl(url)) throw error
       const next = upgradeCandidates(tried)[0]
       if (!next) throw error
       tried.add(next.id)
@@ -211,6 +218,8 @@ export function apply(ctx: Context, config: Config): void {
     const fallback = used === ctx.web.defaultFetchProvider() ? undefined : used
 
     const text = await toText(result)
+    // PDF 已由直连后端抽出文字层，全文就在这里；短 PDF 不必再升级重抓
+    if (isPdfUrl(url) || /pdf/i.test(result.contentType ?? '')) return { result, text, switch: fallback }
     // 直连拿到的原文是判断「空壳」的依据：清洗后的正文会丢掉链接标签，
     // 只剩导航文字，看不出这一页到底有没有内容
     const shell =

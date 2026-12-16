@@ -306,3 +306,39 @@ test('直连只拿到 JS 空壳时升级到渲染后端', async () => {
   const content = String(outcome[0]?.content ?? '')
   assert.match(content, /已改用 firecrawl 重抓/)
 })
+
+test('PDF 抽出的正文不再升级重抓，也不会在解析失败后换渲染后端', async () => {
+  const { register, run } = await setup()
+  register(provider('statik', { text: 'PDF 文字层全文', contentType: 'application/pdf' }))
+  let firecrawlCalls = 0
+  register({
+    ...provider('firecrawl', RICH),
+    fetch: async (request) => {
+      firecrawlCalls += 1
+      return { url: request.url, status: 200, contentType: 'text/markdown', text: RICH.text }
+    },
+  })
+
+  const content = await run('https://x.test/report.pdf')
+  assert.match(content, /PDF 文字层全文/)
+  assert.equal(firecrawlCalls, 0)
+
+  const failing = await setup()
+  failing.register({
+    ...provider('statik', THIN),
+    fetch: async () => {
+      throw new Error('该 PDF 没有可提取的文字层')
+    },
+  })
+  let fallbackCalls = 0
+  failing.register({
+    ...provider('firecrawl', RICH),
+    fetch: async (request) => {
+      fallbackCalls += 1
+      return { url: request.url, status: 200, contentType: 'text/markdown', text: RICH.text }
+    },
+  })
+  const failed = await failing.run('https://x.test/scan.pdf')
+  assert.match(failed, /没有可提取的文字层/)
+  assert.equal(fallbackCalls, 0)
+})

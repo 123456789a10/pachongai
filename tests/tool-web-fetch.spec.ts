@@ -348,3 +348,19 @@ test('重定向到 robots 不允许的落点时，不交回落点正文', async 
   assert.match(content, /robots\.txt 拒绝该落点/)
   assert.doesNotMatch(content, /不该交出去的正文/)
 })
+
+test('web_fetch 把 JSON-LD 结构化数据附在正文之后', async () => {
+  const { register, run } = await setup()
+  register(stubProvider({
+    contentType: 'text/html',
+    text: `<!doctype html><html><head><title>文章</title>
+<script type="application/ld+json">{"@type":"NewsArticle","headline":"标题","datePublished":"2026-12-01"}</script>
+</head><body><nav><a href="/">首页</a></nav><article><p>正文段落</p></article></body></html>`,
+  }))
+
+  const content = await run('https://example.com/news/1')
+  assert.match(content, /正文段落/)
+  assert.match(content, /\[结构化数据 JSON-LD\]/)
+  assert.match(content, /"headline":"标题"/)
+  assert.ok(!content.includes('首页'), content)
+})

@@ -173,3 +173,66 @@ test('相邻单元格之间留出分隔，数字不会粘成一串', async () =>
   const page = await ctx.html.text('<table><tr><td>2024</td><td>12345</td><td>6.7%</td></tr></table>')
   assert.equal(page.text, '2024 12345 6.7%')
 })
+
+test('正文抽取剥离导航、页眉、页脚与侧栏', async () => {
+  const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+  const page = `<!doctype html><html><body>
+<header><nav><a href="/">首页</a><a href="/news">新闻</a></nav></header>
+<main><article><h1>标题</h1><p>正文内容在这里</p></article></main>
+<aside><div class="ad">广告推荐</div></aside>
+<footer>版权所有 ICP 备案</footer>
+</body></html>`
+
+  const result = await ctx.html.text(page)
+  assert.match(result.text, /正文内容在这里/)
+  assert.match(result.text, /标题/)
+  assert.ok(!result.text.includes('首页'), result.text)
+  assert.ok(!result.text.includes('广告推荐'), result.text)
+  assert.ok(!result.text.includes('版权所有'), result.text)
+})
+
+test('整页内容都在导航里时退回未剥离的正文，不返回空', async () => {
+  const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+  const page = '<html><body><nav><a href="/a">唯一内容</a></nav></body></html>'
+
+  const result = await ctx.html.text(page)
+  assert.match(result.text, /唯一内容/)
+})
+
+test('抽取 JSON-LD 结构化数据，@graph 展开并跳过坏 JSON', async () => {
+  const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+  const page = `<!doctype html><html><head>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"NewsArticle","headline":"新闻标题","datePublished":"2026-12-01"},{"@type":"Person","name":"作者"}]}</script>
+<script type="application/ld+json">{坏掉的 JSON</script>
+</head><body><p>正文</p><script type="application/ld+json">{"@type":"Organization","name":"示例"}</script></body></html>`
+
+  const result = await ctx.html.text(page)
+  assert.ok(result.structured !== undefined)
+  const parsed = JSON.parse(result.structured)
+  assert.equal(parsed.length, 3)
+  assert.equal(parsed[0].headline, '新闻标题')
+  assert.equal(parsed[1].name, '作者')
+  assert.equal(parsed[2].name, '示例')
+})
+
+test('没有 JSON-LD 时不输出 structured 字段', async () => {
+  const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+  const result = await ctx.html.text('<html><body><p>纯正文</p></body></html>')
+  assert.equal(result.structured, undefined)
+})
+
+test('JSON-LD 过大时截断并标注', async () => {
+  const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+  const big = JSON.stringify({ '@type': 'Thing', description: '字'.repeat(3000) })
+  const page = `<html><head><script type="application/ld+json">${big}</script></head><body><p>正文</p></body></html>`
+
+  const result = await ctx.html.text(page)
+  assert.ok(result.structured !== undefined)
+  assert.ok(result.structured.length <= 2000 + 20, String(result.structured.length))
+  assert.match(result.structured, /已截断/)
+})

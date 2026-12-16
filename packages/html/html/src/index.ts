@@ -40,6 +40,8 @@ export interface HtmlTextResult {
   readonly title: string
   /** 已去除脚本、样式与多余空白的正文。 */
   readonly text: string
+  /** 页面 JSON-LD 结构化数据，序列化为 JSON 字符串；没有时省略。 */
+  readonly structured?: string
 }
 
 export interface HtmlOutlineResult {

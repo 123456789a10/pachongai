@@ -179,7 +179,10 @@ export function apply(ctx: Context, config: Config): void {
   const toText = async (result: { contentType?: string; text: string }): Promise<string> => {
     if (!isHtml(result.contentType, result.text)) return result.text
     const page = await ctx.html.text(result.text)
-    return page.title ? `${page.title}\n\n${page.text}` : page.text
+    const body = page.title ? `${page.title}\n\n${page.text}` : page.text
+    return page.structured
+      ? `${body}\n\n[结构化数据 JSON-LD]\n${page.structured}`
+      : body
   }
 
   /**

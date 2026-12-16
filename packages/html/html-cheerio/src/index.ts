@@ -48,6 +48,18 @@ interface Node {
 const NOISE = 'script,style,noscript,svg,iframe,canvas,template'
 const SKIP = new Set(['head', ...NOISE.split(',')])
 
+/**
+ * 正文清洗时移除的站点框架节点。
+ *
+ * 页眉、页脚、导航与侧栏里的链接文字会把正文淹没：模型读长文本就吃力，再把
+ * 几十条栏目导航塞进上下文只会增加噪声、压缩有效信息。JSON-LD 脚本在
+ * `NOISE` 清理之前已经另行抽取，不受影响。
+ */
+const BOILERPLATE = 'header,footer,nav,aside,[role=banner],[role=navigation],[role=contentinfo],[role=complementary]'
+
+/** JSON-LD 最多输出多少字符，防止大型结构化数据撑爆上下文。 */
+const JSON_LD_LIMIT = 2_000
+
 /** 同类兄弟的展开上限：超过就只列前两个，末尾标「× n」。 */
 const SIBLING_LIMIT = 3
 
@@ -193,6 +205,36 @@ export function parseRule(raw: string): Rule {
   return { selector: rule }
 }
 
+/**
+ * 抽取页面里的 JSON-LD 结构化数据。
+ *
+ * 新闻、商品、组织、百科类站点常把标题、作者、日期、价格等字段写在
+ * `<script type="application/ld+json">` 里，比正文里的自然语言更准确。
+ * `@graph` 展开成顶层条目，无法解析的脚本跳过；超过上限按字符截断并标注。
+ */
+function extractJsonLd($: ReturnType<typeof load>): string | undefined {
+  const entries: unknown[] = []
+  for (const element of $('script[type="application/ld+json"]').toArray()) {
+    const raw = $(element).text().trim()
+    if (!raw) continue
+    try {
+      const parsed: unknown = JSON.parse(raw)
+      const graph =
+        parsed !== null && typeof parsed === 'object' && '@graph' in parsed
+          ? (parsed as { '@graph': unknown })['@graph']
+          : undefined
+      if (Array.isArray(graph)) entries.push(...graph)
+      else entries.push(parsed)
+    } catch {
+      // 站点写坏的内联 JSON 不阻塞正文抽取
+    }
+  }
+  if (entries.length === 0) return undefined
+  const serialized = JSON.stringify(entries.length === 1 ? entries[0] : entries)
+  if (serialized.length <= JSON_LD_LIMIT) return serialized
+  return `${serialized.slice(0, JSON_LD_LIMIT)}…[已截断]`
+}
+
 /** 静态 HTML 解析提供者。 */
 export class CheerioParser extends HtmlParser {
   override async query(request: HtmlQueryRequest): Promise<HtmlQueryResult> {
@@ -251,9 +293,15 @@ export class CheerioParser extends HtmlParser {
   override async text(html: string): Promise<HtmlTextResult> {
     const $ = load(html)
     const title = tidy($('title').first().text())
+    const structured = extractJsonLd($)
     $(NOISE).remove()
-    const body = blockText($, $('body').length > 0 ? 'body' : ':root')
-    return { title, text: body }
+    const selector = $('body').length > 0 ? 'body' : ':root'
+    const full = blockText($, selector)
+    $(BOILERPLATE).remove()
+    const stripped = blockText($, selector)
+    // 整页内容都落在 nav / aside 里时剥完就是空的，退回未剥离的正文，不吞掉真实内容
+    const text = stripped.length > 0 ? stripped : full
+    return structured === undefined ? { title, text } : { title, text, structured }
   }
 
   override async outline(html: string): Promise<HtmlOutlineResult> {

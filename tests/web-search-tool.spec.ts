@@ -245,3 +245,117 @@ test('没有任何可用的搜索后端时说明是配置问题，不让模型�
   assert.match(result!.content, /没有可用的搜索后端/)
   assert.match(result!.content, /换词重搜不会成功/)
 })
+
+test('只换数字的检索被拦下，换年份或换型号照常执行', async () => {
+  const seen: string[] = []
+  const counting: WebSearchProvider = {
+    id: 'counting',
+    available: () => true,
+    async search(request) {
+      seen.push(request.query)
+      return { sources: [source(request.query, `标题-${request.query}`)], truncated: false }
+    },
+  }
+  const ctx = await setup(counting)
+
+  await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_search', arguments: { queries: ['赵泠 回答 21,526'] } }],
+    { signal },
+  )
+  const [blocked] = await ctx.tools.execute(
+    [{ id: 'c2', name: 'web_search', arguments: { queries: ['赵泠 回答 21,477', '赵泠 回答 21526'] } }],
+    { signal },
+  )
+
+  assert.deepEqual(seen, ['赵泠 回答 21,526'])
+  assert.match(blocked!.content, /只差数字/)
+  assert.match(blocked!.content, /用已经拿到的来源作答/)
+
+  // 年份与四位以内的型号是检索方向，换了照常搜
+  await ctx.tools.execute(
+    [{ id: 'c3', name: 'web_search', arguments: { queries: ['2024 年 GDP', '2025 年 GDP'] } }],
+    { signal },
+  )
+  await ctx.tools.execute(
+    [{ id: 'c4', name: 'web_search', arguments: { queries: ['GTX 1080 评测', 'GTX 2060 评测'] } }],
+    { signal },
+  )
+  assert.deepEqual(seen.slice(1), ['2024 年 GDP', '2025 年 GDP', 'GTX 1080 评测', 'GTX 2060 评测'])
+})
+
+test('同一批里既有只换数字的旧意图也有新词时，只搜新词', async () => {
+  const seen: string[] = []
+  const counting: WebSearchProvider = {
+    id: 'counting',
+    available: () => true,
+    async search(request) {
+      seen.push(request.query)
+      return { sources: [source(request.query, `标题-${request.query}`)], truncated: false }
+    },
+  }
+  const ctx = await setup(counting)
+
+  await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_search', arguments: { queries: ['赵泠 回答 21,526'] } }],
+    { signal },
+  )
+  const [mixed] = await ctx.tools.execute(
+    [{ id: 'c2', name: 'web_search', arguments: { queries: ['赵泠 回答 21,477', '赵泠 学历'] } }],
+    { signal },
+  )
+
+  assert.deepEqual(seen, ['赵泠 回答 21,526', '赵泠 学历'])
+  assert.match(mixed!.content, /标题-赵泠 学历/)
+  assert.match(mixed!.content, /只差数字、未执行/)
+})
+
+test('web_fetch 广播整站 robots 拒绝后，来源列表标出该站不可抓', async () => {
+  const ctx = await setup({
+    id: 'counting',
+    available: () => true,
+    async search() {
+      return {
+        sources: [
+          { url: 'https://www.zhihu.com/people/MarryMea', title: '赵泠 - 知乎', snippet: '回答 21,477' },
+          { url: 'https://example.org/a', title: '其他来源', snippet: '说明' },
+        ],
+        truncated: false,
+      }
+    },
+  })
+
+  ctx.emit('web/site-disallowed', 'www.zhihu.com', '/')
+  const [result] = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_search', arguments: { queries: ['赵泠 回答数'] } }],
+    { signal },
+  )
+
+  const text = result!.content
+  assert.match(text, /zhihu\.com\/people\/MarryMea[^\n]*robots 禁止抓取/)
+  assert.doesNotMatch(text, /example\.org\/a[^\n]*robots 禁止抓取/)
+})
+
+test('新一轮开始时清空整站 robots 记录，追问里重新标注', async () => {
+  const ctx = await setup({
+    id: 'counting',
+    available: () => true,
+    async search() {
+      return {
+        sources: [{ url: 'https://www.zhihu.com/people/MarryMea', title: '赵泠 - 知乎' }],
+        truncated: false,
+      }
+    },
+  })
+  const agent = { id: 'a1' } as never
+
+  ctx.emit('agent/status', agent, 'running')
+  ctx.emit('web/site-disallowed', 'www.zhihu.com', '/')
+  ctx.emit('agent/status', agent, 'idle')
+  ctx.emit('agent/status', agent, 'running')
+
+  const [result] = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_search', arguments: { queries: ['赵泠 回答数'] } }],
+    { signal },
+  )
+  assert.doesNotMatch(result!.content, /robots 禁止抓取/)
+})

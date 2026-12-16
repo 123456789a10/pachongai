@@ -223,6 +223,32 @@ test('robots 拒绝时明确说重复请求同一地址仍会被拒', async () =
   assert.match(String(outcome[0]?.content ?? ''), /重复请求同一地址只会再次被拒/)
 })
 
+test('整站被 robots 禁止时提示不要换该站其他地址重试，并广播站点', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: true })
+  ctx.robots.check = async () => ({
+    allowed: false,
+    reason: 'disallowed',
+    pattern: '/',
+    robotsUrl: 'https://www.zhihu.com/robots.txt',
+  })
+  const seen: string[] = []
+  ctx.on('web/site-disallowed', (host) => seen.push(host))
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://www.zhihu.com/people/MarryMea' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.match(content, /整站禁止抓取/)
+  assert.match(content, /不要换该站的其他地址重试/)
+  assert.deepEqual(seen, ['www.zhihu.com'])
+})
+
 test('Cloudflare 挑战页判为拦截，不当成正文交回', async () => {
   const { register, run } = await setup()
   register(

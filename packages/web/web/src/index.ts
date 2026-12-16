@@ -14,6 +14,14 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     web: WebRuntime
   }
+
+  interface Events {
+    /**
+     * 某站点被 robots.txt 整站禁止抓取，供检索结果标注来源。
+     * `host` 为主机名，`pattern` 为命中的规则。@mode emit
+     */
+    'web/site-disallowed'(host: string, pattern: string): void
+  }
 }
 
 export interface WebSearchRequest {

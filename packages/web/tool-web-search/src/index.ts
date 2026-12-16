@@ -10,6 +10,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@coridis/agent'
 import type {} from '@coridis/fs'
+import type {} from '@coridis/web'
 import { defineTool } from '@coridis/tools'
 import { Config, createSearchConfig, type SearchSettings } from './config.js'
 import { resolveBackends } from './backends/index.js'
@@ -18,7 +19,7 @@ import { searchWithPriority } from './parallel.js'
 import { BackendRanker } from './ranking.js'
 import type { SearchArgs } from './types.js'
 import { formatSearchOutput } from './utils/format.js'
-import { parseQueries } from './utils/query.js'
+import { parseQueries, querySkeleton } from './utils/query.js'
 
 export const name = 'tool-web-search'
 
@@ -43,12 +44,27 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   // 本轮已经真正发出去的检索词。跨轮必须清空：追问里同一句话往往需要重搜一次。
   const asked = new Set<string>()
+  // 已搜过检索词的骨架，用来拦住「只换数字」的试探。
+  const probed = new Set<string>()
+  // 本轮已确认被 robots 整站禁止抓取的主机，供来源列表标注。
+  const disallowedHosts = new Set<string>()
   ctx.effect(
     () =>
       ctx.on('agent/status', (_agent, status) => {
-        if (status === 'running') asked.clear()
+        if (status === 'running') {
+          asked.clear()
+          probed.clear()
+          disallowedHosts.clear()
+        }
       }),
     'tool-web-search:asked',
+  )
+  ctx.effect(
+    () =>
+      ctx.on('web/site-disallowed', (host) => {
+        disallowedHosts.add(host)
+      }),
+    'tool-web-search:disallowed',
   )
 
   ctx.effect(
@@ -58,8 +74,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           name: 'web_search',
           description:
             '检索网页，返回标题、链接与摘要。一次可传多个检索词，支持 site:、lang:、after: 等搜索语法。' +
-            '已经搜过的词本轮不会重复检索，拿到结果后直接看摘要或用 web_fetch 打开具体页面，' +
-            '不要为了「再确认一下」换近义词重搜。',
+            '已经搜过的词本轮不会重复检索，只换数字的检索也会被拦下；拿到结果后直接看摘要或用 web_fetch 打开具体页面，' +
+            '不要为了「再确认一下」换近义词重搜。来源里标了 robots 禁止抓取的站点无法读取正文，改用其他来源。',
           parameters: {
             type: 'object',
             properties: {
@@ -78,11 +94,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             // 同一检索词本轮只真搜一次：回执整段进入后续每步的请求，
             // 重复检索既花时间也花上下文，而结果与上次完全相同。
             const skipped = queries.filter((query) => asked.has(query))
-            const fresh = queries.filter((query) => !asked.has(query))
-            if (fresh.length === 0) {
+            const unseen = queries.filter((query) => !asked.has(query))
+            if (unseen.length === 0) {
               return (
                 `以下检索词本轮已经搜过，结果见上文，不再重复检索：${queries.join('、')}\n` +
                 '请直接使用已有的摘要；摘要不够就用 web_fetch 打开其中的链接，或换个更具体的方向。'
+              )
+            }
+            // 只换数字的试探（`赵泠 回答 21,526` → `赵泠 回答 21,477`）与上次检索
+            // 意图完全相同，搜索引擎不会因为数字变了就给出新答案，直接拒绝。
+            const probes = unseen.filter((query) => probed.has(querySkeleton(query)))
+            const fresh = unseen.filter((query) => !probed.has(querySkeleton(query)))
+            if (fresh.length === 0) {
+              return (
+                `以下检索词与已搜过的检索只差数字，结果不会变，本次调用没有执行：${probes.join('、')}\n` +
+                '不要再用相邻数字或近义词试探：用已经拿到的来源作答。' +
+                '查不到确切值时，如实说明数据来源与时点的不确定，也给出一个带出处的结论。'
               )
             }
             // 总量上限：换数字、换近义词的试探绕过了整串去重，只能靠总闸拦住
@@ -123,7 +150,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                 '如果同一个词反复超时，说明该后端此刻不通，改用 web_fetch 打开已知的公开页面。'
               )
             }
-            for (const query of fresh) asked.add(query)
+            for (const query of fresh) {
+              asked.add(query)
+              probed.add(querySkeleton(query))
+            }
             // 先落经验再判断全失败：失败的尝试同样应影响下次选择。
             if (memory) void memory.save()
             if (result.sources.length === 0 && result.failures.length > 0) {
@@ -131,10 +161,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                 `所有搜索后端都失败：${[...new Set(result.failures.map((failure) => failure.backend))].join(', ')}`,
               )
             }
-            const output = formatSearchOutput(result)
-            return skipped.length === 0
-              ? output
-              : `${output}\n\n（本轮已搜过、未重复检索：${skipped.join('、')}）`
+            const output = formatSearchOutput(result, disallowedHosts)
+            const notes: string[] = []
+            if (skipped.length > 0) notes.push(`本轮已搜过、未重复检索：${skipped.join('、')}`)
+            if (probes.length > 0) notes.push(`与已搜检索只差数字、未执行：${probes.join('、')}`)
+            return notes.length === 0 ? output : `${output}\n\n（${notes.join('；')}）`
           },
         }),
       ),

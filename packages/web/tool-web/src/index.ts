@@ -129,6 +129,15 @@ export function isEmptyPage(text: string): boolean {
   return contentChars(text) === 0
 }
 
+/** 从 URL 取小写主机名；无法解析时返回 undefined。 */
+function hostOf(url: string): string | undefined {
+  try {
+    return new URL(url).hostname.toLowerCase()
+  } catch {
+    return undefined
+  }
+}
+
 interface FetchArgs {
   url: string
   provider?: string
@@ -317,6 +326,11 @@ export function apply(ctx: Context, config: Config): void {
               if (!verdict.allowed) {
                 const detail = verdict.pattern ? `，命中规则 ${verdict.pattern}` : ''
                 const source = verdict.robotsUrl ? `（来源 ${verdict.robotsUrl}）` : ''
+                const wholeSite = verdict.reason === 'disallowed' && verdict.pattern === '/'
+                if (wholeSite) {
+                  const host = hostOf(url)
+                  if (host !== undefined) ctx.emit('web/site-disallowed', host, verdict.pattern ?? '/')
+                }
                 // 拒绝时把出路说清楚：同一站点上往往还有 robots 允许的分类页与详情页，
                 // 模型看到「只会被拒」容易反复重试同一个地址。
                 // 标成失败而不是成功，工具经验才会把它算进失败面；否则「被拒」在统计里
@@ -324,8 +338,10 @@ export function apply(ctx: Context, config: Config): void {
                 throw new Error(
                   `已跳过：robots.txt 不允许抓取该地址（${verdict.reason}${detail}）${source}\n${url}\n` +
                     '该路径是站点明确声明的不可抓取范围，本工具不会绕过；**重复请求同一地址只会再次被拒**。' +
-                    '若目标是下载入口，可改抓同一站点的分类页、详情页或站点地图中列出的公开地址；' +
-                    '若没有合规入口，改用 web_search 找其他来源。',
+                    (wholeSite
+                      ? '该站点被 robots.txt 整站禁止抓取：不要换该站的其他地址重试，改用 web_search 找其他来源。'
+                      : '若目标是下载入口，可改抓同一站点的分类页、详情页或站点地图中列出的公开地址；' +
+                        '若没有合规入口，改用 web_search 找其他来源。'),
                 )
               }
             }

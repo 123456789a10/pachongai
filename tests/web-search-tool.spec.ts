@@ -60,6 +60,9 @@ test('多查询去重合并后按上限截断，并给出引用要求', async ()
   assert.match(text, /web_fetch/)
   assert.match(text, /必须先用 web_fetch 读取正文/)
   assert.match(text, /robots 拒绝/)
+  // 计数类问题给多个快照时，要优先取原值而不是跨时点推算
+  assert.match(text, /快照原值/)
+  assert.match(text, /不要根据某两个时点的差值推算/)
 })
 
 test('provider 自己截断时也输出截断说明', async () => {

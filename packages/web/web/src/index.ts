@@ -95,6 +95,11 @@ export interface WebFetchResult {
   readonly text: string
   /** 跟随重定向后的真实落点；后端不跟随重定向时可以省略。 */
   readonly finalUrl?: string
+  /**
+   * 抓到的是一张图片时的内容：字节以 base64 给出，`text` 为空。
+   * 识图由消费方（`web_fetch`）拿去调模型，接缝本身不做 OCR。
+   */
+  readonly image?: { readonly mediaType: string; readonly data: string }
 }
 
 /** 搜索后端契约。`available()` 必须无副作用，用于调用前选择。 */

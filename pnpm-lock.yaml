@@ -651,6 +651,9 @@ importers:
       '@coridis/html':
         specifier: workspace:*
         version: link:../../html/html
+      '@coridis/llm':
+        specifier: workspace:*
+        version: link:../../llm/llm
       '@coridis/robots':
         specifier: workspace:*
         version: link:../robots

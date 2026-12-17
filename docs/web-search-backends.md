@@ -417,6 +417,7 @@ Web 相关的配置集中在仓库根目录的 `web.yml`，含接缝、搜索与
     respectRobots: true
     timeoutMs: 30000
     fetchMaxOutputChars: 30000
+    recognizeImages: true
 ```
 
 增删后端的规则：

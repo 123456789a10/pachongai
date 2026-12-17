@@ -29,6 +29,7 @@ export class HttpFetchProvider implements WebFetchProvider {
       contentType: result.contentType,
       text: result.text,
       finalUrl: result.finalUrl,
+      ...(result.image ? { image: result.image } : {}),
     }
   }
 }

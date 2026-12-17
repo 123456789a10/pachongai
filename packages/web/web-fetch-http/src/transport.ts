@@ -17,6 +17,8 @@ export interface HttpResult {
   readonly status: number
   readonly contentType: string | undefined
   readonly text: string
+  /** 抓到的是一张图片时的字节内容；此时 `text` 为空。 */
+  readonly image?: { readonly mediaType: string; readonly data: string }
   /** 跟随重定向后实际拿到内容的地址；与原请求不同即说明被重定向过。 */
   readonly finalUrl: string
 }
@@ -70,6 +72,22 @@ export function decode(bytes: Uint8Array, contentType: string | undefined): stri
   }
 }
 
+/**
+ * 识别图片的类型：模型读图只认 PNG、JPEG、GIF、WebP，按魔数判断，
+ * 不依赖服务端给的 Content-Type（某些图床把它标成 octet-stream）。
+ */
+export function imageMediaType(bytes: Uint8Array): string | undefined {
+  const at = (offset: number): number => bytes[offset] ?? -1
+  if (at(0) === 0x89 && at(1) === 0x50 && at(2) === 0x4e && at(3) === 0x47) return 'image/png'
+  if (at(0) === 0xff && at(1) === 0xd8 && at(2) === 0xff) return 'image/jpeg'
+  if (at(0) === 0x47 && at(1) === 0x49 && at(2) === 0x46) return 'image/gif'
+  if (
+    at(0) === 0x52 && at(1) === 0x49 && at(2) === 0x46 && at(3) === 0x46 &&
+    at(8) === 0x57 && at(9) === 0x45 && at(10) === 0x42 && at(11) === 0x50
+  ) return 'image/webp'
+  return undefined
+}
+
 /** 直连抓取：自己发请求、自己解码，不经过任何远端服务。 */
 export async function fetchHttp(
   url: string,
@@ -114,9 +132,19 @@ export async function fetchHttp(
       // 不是合法 gzip 就按原字节走下面的判定
     }
   }
+  const imageType = imageMediaType(body)
+  if (imageType) {
+    return {
+      status: response.status,
+      contentType,
+      text: '',
+      image: { mediaType: imageType, data: Buffer.from(body).toString('base64') },
+      finalUrl: response.url || url,
+    }
+  }
   if (!isTextual(contentType, body)) {
     throw new WebError(
-      `该地址返回的不是网页文本（${contentType ?? '未知类型'}）；图片与压缩包不在直连抓取范围内`,
+      `该地址返回的不是网页文本（${contentType ?? '未知类型'}）；压缩包等二进制文件不在直连抓取范围内`,
       'WEB_PROVIDER_INVALID_RESPONSE',
     )
   }

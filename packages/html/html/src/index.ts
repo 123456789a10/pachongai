@@ -42,6 +42,11 @@ export interface HtmlTextResult {
   readonly text: string
   /** 页面 JSON-LD 结构化数据，序列化为 JSON 字符串；没有时省略。 */
   readonly structured?: string
+  /**
+   * 正文区图片地址，按出现顺序去重；原样保留（可能是相对地址），
+   * 由调用方结合页面地址解析。没有图片时省略。
+   */
+  readonly images?: readonly string[]
 }
 
 export interface HtmlOutlineResult {

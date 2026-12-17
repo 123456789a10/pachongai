@@ -13,6 +13,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolCall, ToolResult } from '@coridis/tools'
 import type { LlmStreamChunk } from '@coridis/llm'
+import { isAuxiliary } from '@coridis/llm'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -65,13 +66,14 @@ export function apply(ctx: Context): void {
     }
   }, 'event-bridge:tools')
 
-  // 瀑布外层：不改变数据流，只在旁边看一眼
+  // 瀑布外层：不改变数据流，只在旁边看一眼。辅助请求（如工具识图）只记用量，
+  // 不把它的增量当成主线回复逐字画出去。
   ctx.effect(
     () =>
       ctx.on('llm/stream', (request, signal, next) =>
         tapText(
           next(),
-          (text) => ctx.emit('llm/delta', text),
+          isAuxiliary(request) ? () => {} : (text) => ctx.emit('llm/delta', text),
           (inputTokens, outputTokens) => ctx.emit('obs/llm-usage', { inputTokens, outputTokens }),
         ),
       ),

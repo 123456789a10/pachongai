@@ -475,6 +475,7 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
   name: '@coridis/tool-web'
   config:
     respectRobots: true
+    recognizeImages: true
 
 - id: tool-sitemap
   name: '@coridis/tool-sitemap'
@@ -515,7 +516,10 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
 整页 DOM 动辄几百 KB 的标签噪声，模型既读不起也读不懂。实测新浪首页 385 KB DOM
 清洗后是 15.5 KB 正文。清洗同时剥离 `header/footer/nav/aside` 等站点框架（整页都是框架时
 退回未剥离正文）；页面含 JSON-LD 时，把结构化数据附在正文之后（`[结构化数据 JSON-LD]`
-段，上限 2000 字符），比从自然语言里校读字段更准确。需要看页面结构（例如挑 `crawl_pages` 的条目选择器）时，
+段，上限 2000 字符），比从自然语言里校读字段更准确。正文区有图片时还会附 `[页面图片]`
+清单（`[页面图片]` 段，最多 12 张，相对地址按页面地址解析为绝对地址、去重并跳过
+`data:`）：正文若称榜单、表格、数据等「以图片形式发布」，模型可用 `web_fetch` 打开清单
+里的图片地址，工具会用当前会话模型读出图中文字当作正文返回。需要看页面结构（例如挑 `crawl_pages` 的条目选择器）时，
 用 `format=outline` 取骨架：只列带 class / id 的节点，同类兄弟折叠成「× n」，
 实测统计局长列表页压到 4.5 KB / 70 行。
 
@@ -669,6 +673,13 @@ PDF 走本机直连解析：`web-fetch-http` 用 `unpdf`（pdf.js）抽取文字
 零成本且不上远端渲染；扫描件没有文字层时明确报错，不返回空白。Firecrawl 仍拒绝
 `.pdf` 地址（按页计费），所以 PDF 请求不会打到计费后端。
 
+图片走工具内部识图：`web-fetch-http` 按魔数识别 PNG / JPEG / GIF / WebP，把字节以
+base64 放进 `WebFetchResult.image`（`text` 为空）；`tool-web` 的 `web_fetch` 用当前会话
+的 provider 与模型发一次带图片内容块的内部请求（`markAuxiliary` 标记），把转写出的
+图中文字作为正文返回。工具结果只能是字符串，这是不修改 `packages/core` 前提下的
+最小接法。识图请求的增量不发成 `llm/delta`，用量仍计入 `obs/llm-usage`；压缩包等
+非图片二进制仍按原错误拒绝。
+
 截图抓取会遇到拦截墙：Chrome 不做反爬对抗，验证中心、安全检测、扫码登录页会原样交回，
 且 `status` 恒为 200。`web_fetch` 因此在正文**开头 400 字**内匹配拦截特征
 （`人机验证`、`验证中心`、`安全检测`、`请求存在异常`、`captcha`、`扫码登录`、
@@ -731,6 +742,7 @@ Markdown 不是 DOM，按选择器抽取基本不会命中。
 | `timeoutMs` | 30000 | 单次工具调用超时 |
 | `fetchMaxOutputChars` | 30000 | 交回模型的正文上限，超出截断 |
 | `thinTextChars` | 400 | 正文不足该字数时自动换渲染后端重抓；0 关闭 |
+| `recognizeImages` | true | 抓图片地址时调用当前会话模型识别图中文字；false 关闭 |
 
 `tool-sitemap` 的配置：
 
@@ -803,14 +815,14 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/web-search-relevance.spec.ts` | 查询语言判定、匹配单元切分、相关性只看前 5 条 |
 | `tests/web-search-memory.spec.ts` | `.dsh` 写入与恢复、损坏回退、未知版本只读 |
 | `tests/web-provider.spec.ts` | 抓取 provider 的选择、配置缺失与歧义 |
-| `tests/web-fetch-http.spec.ts` | 直连抓取、GBK/GB2312 解码、PDF 文字层抽取与扫描件报错、gzip 站点地图解压、二进制拒绝、体积上限 |
+| `tests/web-fetch-http.spec.ts` | 直连抓取、GBK/GB2312 解码、PDF 文字层抽取与扫描件报错、gzip 站点地图解压、图片返回 `image` 字段、压缩包拒绝、体积上限 |
 | `tests/web-cache.spec.ts` | 同 URL 命中缓存、格式与后端隔离、容量淘汰、失败不缓存 |
 | `tests/firecrawl-guard.spec.ts` | PDF 地址拒绝且不发请求、`maxCalls` 上限与退出选择 |
 | `tests/firecrawl-runner.spec.ts` | HTML 转 Markdown、`onlyMainContent` 去框架、`/v2/scrape` 兼容响应、错误状态、Firecrawl 后端对接本机服务、插件挂载后随卸载关闭 |
 | `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果、默认后端失败后按成本顺序换后端、失败过的后端不重复询问、`actions` 交给 chrome 后端并按 URL + actions 分开记账 |
 | `tests/web-search-parallel.spec.ts` | 工具超时保留已拿到的结果、调用方取消整批作废 |
 | `tests/web-search-tool.spec.ts` | 工具层：多词合并、整串去重、只换数字的检索拦截、整站 robots 标注与跨轮清空、总量上限、超时不记账、无可用后端时说明配置问题 |
-| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、同地址二次抓取只回指针、不同地址各自交回 |
+| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、同地址二次抓取只回指针、不同地址各自交回、页面图片清单、图片地址识图与关闭开关、outline 遇图片报错 |
 | `tests/web-render-chrome.spec.ts` | Chrome 参数构造、CDP 模式不带 `--dump-dom` / `--virtual-time-budget` / `--timeout`、点击展开与滚动触发懒加载后导出 DOM |
 | `tests/tool-sitemap.spec.ts` | `sitemapindex` / `urlset` 与 CDATA / 实体解析、robots 声明发现与过滤、`path_prefix` 与 `max_urls` 截断、整站 robots 拒绝、`include_disallowed` 保留 |
 | `tests/robots.spec.ts` | RFC 9309 判定、`Sitemap:` 声明提取 |

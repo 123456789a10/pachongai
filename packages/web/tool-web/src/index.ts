@@ -14,10 +14,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@coridis/tools'
 import type {} from '@coridis/web'
-import type { WebFetchAction } from '@coridis/web'
+import type { WebFetchAction, WebFetchResult } from '@coridis/web'
 import type {} from '@coridis/robots'
 import type {} from '@coridis/html'
-import type {} from '@coridis/agent'
+import type { Agent } from '@coridis/agent'
+import { markAuxiliary, type LlmImagePart } from '@coridis/llm'
 
 export const name = 'tool-web'
 
@@ -34,6 +35,8 @@ export interface Config {
   respectRobots?: boolean
   /** 正文短于该字数视为「没抓到内容」，自动换渲染后端重试。0 表示关闭。 */
   thinTextChars?: number
+  /** 抓取图片地址时是否调用当前会话模型读取图上的文字。 */
+  recognizeImages?: boolean
 }
 
 export const Config: z<Config> = z.object({
@@ -42,7 +45,20 @@ export const Config: z<Config> = z.object({
   fetchMaxOutputChars: z.number().step(1).min(1).default(30_000),
   respectRobots: z.boolean().default(true),
   thinTextChars: z.number().step(1).min(0).default(400),
+  recognizeImages: z.boolean().default(true),
 })
+
+/** 正文区配图清单的上限：图片多由头像、图标堆出来，全列会淹没正文。 */
+const MAX_PAGE_IMAGES = 12
+
+/** 识图提示：转写文字优先，其次才是图像内容。 */
+function visionPrompt(url: string): string {
+  return (
+    `这是从 ${url} 抓取到的图片。请完整转写图片中的所有文字，保持原有的顺序、` +
+    '编号与行列关系（例如榜单名次与对应名称要逐行对上），并简要说明图像本身画了什么。' +
+    '只输出识别结果，不要寒暄。'
+  )
+}
 
 /** 只有 HTML 需要转正文；Markdown 与纯文本原样交出。 */
 function isHtml(contentType: string | undefined, text: string): boolean {
@@ -186,6 +202,9 @@ export function apply(ctx: Context, config: Config): void {
   const respectRobots = config.respectRobots !== false
   const thinTextChars = config.thinTextChars ?? 400
   const limit = config.fetchMaxOutputChars ?? 30_000
+  const recognizeImages = config.recognizeImages !== false
+  /** 正在跑的会话句柄：识图要沿用它的 provider 与模型，而不是写死某个后端。 */
+  let active: Agent | undefined
   /**
    * 本轮已经交回过的正文，按 URL 记。
    *
@@ -197,20 +216,90 @@ export function apply(ctx: Context, config: Config): void {
 
   // 新一轮开始时清空：跨轮复用会让模型在追问里拿不到本该重发的正文。
   ctx.effect(
-    () => ctx.on('agent/status', (_agent, status) => {
-      if (status === 'running') seen.clear()
-    }),
+    () =>
+      ctx.on('agent/status', (agent, status) => {
+        if (status !== 'running') return
+        active = agent
+        seen.clear()
+      }),
     'tool-web:seen',
   )
 
-  /** 把任意抓取结果转成可读正文：HTML 走解析，Markdown 原样。 */
-  const toText = async (result: { contentType?: string; text: string }): Promise<string> => {
-    if (!isHtml(result.contentType, result.text)) return result.text
+  /** 调用当前会话模型读图，把图上的文字取回来；图片为内容块，只存在于这次内部请求。 */
+  const recognize = async (image: { mediaType: string; data: string }, url: string, signal: AbortSignal): Promise<string> => {
+    const llm = ctx.get('llm') as {
+      defaultProvider: string
+      stream(request: unknown, s: AbortSignal): AsyncIterable<{ type: string; text?: string; reason?: string }>
+    } | undefined
+    if (!llm) {
+      throw new Error(
+        `该地址返回一张图片（${image.mediaType}），但当前没有加载模型服务，无法读取图中文字。` +
+          '请让部署配置加载 `@coridis/llm` 与对应适配器后再试。',
+      )
+    }
+    const part: LlmImagePart = { type: 'image', mediaType: image.mediaType, data: image.data }
+    const request = markAuxiliary({
+      provider: active?.provider ?? llm.defaultProvider,
+      model: active?.model ?? '',
+      messages: [
+        {
+          role: 'user',
+          content: [{ type: 'text', text: visionPrompt(url) }, part],
+        },
+      ],
+      maxTokens: 2048,
+    })
+    let text = ''
+    for await (const chunk of llm.stream(request as never, signal)) {
+      if (chunk.type === 'text-delta') text += chunk.text ?? ''
+    }
+    const trimmed = text.trim()
+    if (!trimmed) throw new Error('识图模型没有返回文字结果；可以稍后重试同一图片地址。')
+    return trimmed
+  }
+
+  /** 把页面上的图片地址变成绝对地址并去重；只保留 http(s)。 */
+  const resolveImages = (raw: readonly string[], baseUrl: string): string[] => {
+    const out: string[] = []
+    const seenUrl = new Set<string>()
+    for (const item of raw) {
+      let absolute: string
+      try {
+        absolute = new URL(item, baseUrl).toString()
+      } catch {
+        continue
+      }
+      if (!/^https?:/i.test(absolute) || seenUrl.has(absolute)) continue
+      seenUrl.add(absolute)
+      out.push(absolute)
+    }
+    return out
+  }
+
+  /**
+   * 把抓取结果转成可读正文：HTML 走解析（并附页面配图清单），Markdown 原样。
+   * 返回的 `body` 只含正文，配图清单与 JSON-LD 单独放在 `extras`，
+   * 好让空壳判定只看真正的内容。
+   */
+  const toText = async (
+    result: { contentType?: string; text: string },
+    baseUrl: string,
+  ): Promise<{ body: string; extras: string[] }> => {
+    if (!isHtml(result.contentType, result.text)) return { body: result.text, extras: [] }
     const page = await ctx.html.text(result.text)
     const body = page.title ? `${page.title}\n\n${page.text}` : page.text
-    return page.structured
-      ? `${body}\n\n[结构化数据 JSON-LD]\n${page.structured}`
-      : body
+    const extras: string[] = []
+    if (page.structured) extras.push(`[结构化数据 JSON-LD]\n${page.structured}`)
+    const images = resolveImages(page.images ?? [], baseUrl)
+    if (images.length > 0) {
+      const shown = images.slice(0, MAX_PAGE_IMAGES)
+      const more = images.length > shown.length ? `\n(共 ${images.length} 张，仅列出前 ${shown.length} 张)` : ''
+      extras.push(
+        `[页面图片]\n${shown.map((item) => `- ${item}`).join('\n')}${more}\n` +
+          '正文若称内容（如榜单、表格、数据）只以图片发布，可用 web_fetch 打开上面的图片地址读取图中文字。',
+      )
+    }
+    return { body, extras }
   }
 
   /**
@@ -223,7 +312,13 @@ export function apply(ctx: Context, config: Config): void {
     requested: string | undefined,
     signal: AbortSignal,
     actions?: readonly WebFetchAction[],
-  ): Promise<{ result: Awaited<ReturnType<typeof ctx.web.fetch>>; text: string; upgrade?: string; switch?: string }> => {
+  ): Promise<{
+    result: Awaited<ReturnType<typeof ctx.web.fetch>>
+    text: string
+    extras: string[]
+    upgrade?: string
+    switch?: string
+  }> => {
     // 交互动作只有本机 Chrome 经 DevTools 协议执行；显式指定或自动升级都走 chrome。
     if (actions && actions.length > 0) {
       if (requested && requested !== 'chrome') {
@@ -233,12 +328,16 @@ export function apply(ctx: Context, config: Config): void {
         )
       }
       const result = await ctx.web.fetch({ url, provider: 'chrome', actions }, signal)
-      return { result, text: await toText(result) }
+      if (result.image) return { result, text: '', extras: [] }
+      const { body, extras } = await toText(result, result.finalUrl || url)
+      return { result, text: body, extras }
     }
     // 显式指定后端的调用尊重调用方，不做升级
     if (requested) {
       const result = await ctx.web.fetch({ url, provider: requested }, signal)
-      return { result, text: await toText(result) }
+      if (result.image) return { result, text: '', extras: [] }
+      const { body, extras } = await toText(result, result.finalUrl || url)
+      return { result, text: body, extras }
     }
 
     // 首选后端整体失败时按成本顺序换后端：直连 403 是常见情况（政府站与 Cloudflare
@@ -260,9 +359,12 @@ export function apply(ctx: Context, config: Config): void {
     }
     const fallback = used === ctx.web.defaultFetchProvider() ? undefined : used
 
-    const text = await toText(result)
+    // 图片不是空壳：交给调用方识图，不换后端重抓
+    if (result.image) return { result, text: '', extras: [], switch: fallback }
+
+    const { body: text, extras } = await toText(result, result.finalUrl || url)
     // PDF 已由直连后端抽出文字层，全文就在这里；短 PDF 不必再升级重抓
-    if (isPdfUrl(url) || /pdf/i.test(result.contentType ?? '')) return { result, text, switch: fallback }
+    if (isPdfUrl(url) || /pdf/i.test(result.contentType ?? '')) return { result, text, extras, switch: fallback }
     // 直连拿到的原文是判断「空壳」的依据：清洗后的正文会丢掉链接标签，
     // 只剩导航文字，看不出这一页到底有没有内容
     const shell =
@@ -273,7 +375,7 @@ export function apply(ctx: Context, config: Config): void {
     // 拦截页同样要升级：UNESCO 那类站点直连就能拿到 200 的验证页，
     // 正文「够长」不算空壳，但把「请稍候…」交回给模型毫无用处。
     const blocked = isBlockedPage(text)
-    if (!shell && !blocked) return { result, text, switch: fallback }
+    if (!shell && !blocked) return { result, text, extras, switch: fallback }
 
     // 按 UPGRADE_ORDER 依次试，取第一个能给出更完整正文的后端；失败过的后端不再问一遍。
     // 升级的判据是「比当前更好」：越过拦截页，或正文明显更长。
@@ -281,17 +383,23 @@ export function apply(ctx: Context, config: Config): void {
       tried.add(renderer.id)
       try {
         const rendered = await ctx.web.fetch({ url, provider: renderer.id }, signal)
-        const renderedText = await toText(rendered)
+        const { body: renderedText, extras: renderedExtras } = await toText(rendered, rendered.finalUrl || url)
         // 重抓也拿不到更完整的内容时换下一个，不假装升级成功
         if (isBlockedPage(renderedText)) continue
         if (contentChars(renderedText) <= contentChars(text) && !blocked) continue
-        return { result: rendered, text: renderedText, upgrade: renderer.id, switch: fallback }
+        return {
+          result: rendered,
+          text: renderedText,
+          extras: renderedExtras,
+          upgrade: renderer.id,
+          switch: fallback,
+        }
       } catch (error) {
         // 取消要如实抛出；其余失败换下一个后端，至少不是空手而归
         if (signal.aborted) throw error
       }
     }
-    return { result, text, switch: fallback }
+    return { result, text, extras, switch: fallback }
   }
 
   /**
@@ -331,6 +439,8 @@ export function apply(ctx: Context, config: Config): void {
     for (const id of ordered) {
       try {
         const result = await ctx.web.fetch({ url, provider: id, format: 'html' }, signal)
+        // 拿到图片就不必再问下一个后端：地址本身就是一张图，交回给调用方报错
+        if (result.image) return result
         if (isHtml(result.contentType, result.text)) return result
         last = new Error(`${id} 只返回了 ${result.contentType ?? '未知类型'}`)
       } catch (error) {
@@ -350,7 +460,7 @@ export function apply(ctx: Context, config: Config): void {
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。要按 CSS 选择器批量抽取时直接用 crawl_pages：选择器不匹配时它的回执会带上页面结构骨架，不必先用本工具探路。默认由 HTTP 直连抓取（零成本、最快）；直连失败、或只拿到依赖 JS 渲染的空壳或验证页时会自动升级到 Firecrawl，再退到本机 Chrome 重抓。内容藏在「加载更多」、折叠区、标签页或懒加载里时，用 actions 让本机 Chrome 先点击/滚动/等待再抽取；动作的选择器没命中会报错，可先用 format=outline 看页面结构。命中 robots.txt 禁止时不会发起请求，重复请求同一地址只会再次被拒，应换同站的公开列表页、详情页、站点地图或其他来源；返回验证页或登录墙时报失败，不会绕过。正文里已经出现答案时直接作答，不要为了「再确认一下」重复抓取同一地址。',
+            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。正文后可能附 [页面图片] 清单：若正文说榜单、表格、数据等「以图片形式发布」，用 web_fetch 打开清单里的图片地址即可读取图中文字（工具会调用当前模型识图），不必另找来源。要按 CSS 选择器批量抽取时直接用 crawl_pages：选择器不匹配时它的回执会带上页面结构骨架，不必先用本工具探路。默认由 HTTP 直连抓取（零成本、最快）；直连失败、或只拿到依赖 JS 渲染的空壳或验证页时会自动升级到 Firecrawl，再退到本机 Chrome 重抓。内容藏在「加载更多」、折叠区、标签页或懒加载里时，用 actions 让本机 Chrome 先点击/滚动/等待再抽取；动作的选择器没命中会报错，可先用 format=outline 看页面结构。命中 robots.txt 禁止时不会发起请求，重复请求同一地址只会再次被拒，应换同站的公开列表页、详情页、站点地图或其他来源；返回验证页或登录墙时报失败，不会绕过。正文里已经出现答案时直接作答，不要为了「再确认一下」重复抓取同一地址。',
           parameters: {
             type: 'object',
             properties: {
@@ -419,6 +529,11 @@ export function apply(ctx: Context, config: Config): void {
               const result = actions
                 ? await ctx.web.fetch({ url, provider: 'chrome', actions }, signal)
                 : await fetchHtml(url, args.provider, signal)
+              if (result.image) {
+                throw new Error(
+                  `该地址返回一张图片（${result.image.mediaType}），没有可画的结构骨架；改用默认 format=text 可读取图中文字。`,
+                )
+              }
               const page = await ctx.html.outline(result.text)
               const outline = page.text || '(页面里没有带 class / id 的节点)'
               return `HTTP ${result.status}\n结构骨架（缩进表示层级，× n 表示同类兄弟的个数）：\n${outline}`
@@ -441,7 +556,12 @@ export function apply(ctx: Context, config: Config): void {
               )
             }
 
-            const { result, text: body, upgrade, switch: switched } = await fetchPage(url, args.provider, signal, actions)
+            const { result, text: body, extras, upgrade, switch: switched } = await fetchPage(
+              url,
+              args.provider,
+              signal,
+              actions,
+            )
             // 重定向可以把请求带到另一台主机、另一条路径，而 robots 判定针对的只是
             // 原地址。落点与请求地址不一致时再判一次，不把越界页面的正文交给模型。
             if (respectRobots && result.finalUrl && result.finalUrl !== url) {
@@ -459,6 +579,18 @@ export function apply(ctx: Context, config: Config): void {
               switched ? `默认后端抓取失败，已改用 ${switched} 重抓\n` : '',
               upgrade ? `正文过少或被拦截，已改用 ${upgrade} 重抓\n` : '',
             ].join('')
+            // 图片地址：调用当前会话模型读图，把图上的文字当作正文交给模型。
+            // 工具结果只能是字符串，图片本身不能随结果回传，识图因此发生在工具内部。
+            if (result.image) {
+              if (!recognizeImages) {
+                return `${url}\n该地址返回一张图片（${result.image.mediaType}），识图已关闭，未读取图中文字。`
+              }
+              const recognized = await recognize(result.image, result.finalUrl || url, signal)
+              const marked = recognized.length > limit ? `${recognized.slice(0, limit)}\n[已截断]` : recognized
+              const head = `HTTP ${result.status} ${result.image.mediaType}（图片，已用当前模型识别图中文字）`
+              seen.set(seenKey, `${marked.length} 字符（识图）`)
+              return `${head}\n\n${marked}`
+            }
             if (isBlockedPage(body)) {
               seen.set(seenKey, '被站点拦截：返回验证 / 登录页')
               return (
@@ -475,7 +607,8 @@ export function apply(ctx: Context, config: Config): void {
                 '重试同一地址通常仍是空白；可先用 web_search 确认页面是否可访问，或改抓同主题的其他来源。'
               )
             }
-            const text = body.length > limit ? `${body.slice(0, limit)}\n[已截断]` : body
+            const combined = [body, ...extras].join('\n\n')
+            const text = combined.length > limit ? `${combined.slice(0, limit)}\n[已截断]` : combined
             const head = `${notes}HTTP ${result.status} ${result.contentType ?? ''}`
             seen.set(seenKey, `${text.length} 字符`)
             return `${head}\n\n${text}`

@@ -38,6 +38,9 @@
 - `actions`：要在页面里执行的交互动作序列（`click` / `scroll` / `wait`），目前只有
   `web-render-chrome` 的 CDP 路径实现；请求带 `actions` 时 `chrome` 后端不用
   `--dump-dom`，而是按动作逐步执行后导出 DOM，并在结果的 `finalUrl` 给出真实落点。
+- 图片地址：能拿到原始字节的后端（`http`）把图片放进 `result.image`
+  （`mediaType` 与 base64 `data`），`text` 留空；是否读取图上的文字由消费方
+  （`web_fetch` 调模型）决定，接缝不做 OCR。
 
 ## 搜索契约
 

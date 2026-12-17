@@ -148,7 +148,7 @@ test('没有文字层的 PDF 明确报错，不返回空白正文', async () => 
   }
 })
 
-test('PDF 被明确拒绝，不会把二进制塞进上下文', async () => {
+test('图片响应返回 image 字段（base64 原样），text 为空', async () => {
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01])
   const restore = stubFetch(
     () =>
@@ -158,7 +158,26 @@ test('PDF 被明确拒绝，不会把二进制塞进上下文', async () => {
       }),
   )
   try {
-    await assert.rejects(() => provider().fetch({ url: 'https://x.test/a.png' }, signal), /不是网页文本/)
+    const result = await provider().fetch({ url: 'https://x.test/a.png' }, signal)
+    assert.equal(result.image?.mediaType, 'image/png')
+    assert.equal(result.image?.data, Buffer.from(png).toString('base64'))
+    assert.equal(result.text, '')
+  } finally {
+    restore()
+  }
+})
+
+test('压缩包等非图片二进制被明确拒绝，不会把二进制塞进上下文', async () => {
+  const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0x01])
+  const restore = stubFetch(
+    () =>
+      new Response(zip, {
+        status: 200,
+        headers: { 'content-type': 'application/zip' },
+      }),
+  )
+  try {
+    await assert.rejects(() => provider().fetch({ url: 'https://x.test/a.zip' }, signal), /压缩包等二进制/)
   } finally {
     restore()
   }

@@ -6,7 +6,7 @@ import Session from '@coridis/session'
 import Tools from '@coridis/tools'
 import SystemPrompt from '@coridis/system-prompt'
 import AgentRegistry from '@coridis/agent'
-import Llm from '@coridis/llm'
+import Llm, { markAuxiliary } from '@coridis/llm'
 import AgentLoop from '@coridis/agent-loop'
 import Web from '@coridis/web'
 import Html from '@coridis/html-cheerio'
@@ -154,4 +154,31 @@ test('分页采集每翻一页播报一次进度', async () => {
   } finally {
     server.close()
   }
+})
+
+test('辅助请求（识图）的增量不发成 llm/delta，用量照常累计', async () => {
+  const ctx = new Context()
+  await ctx.plugin(Tools)
+  await ctx.plugin(Llm, { defaultProvider: 'fake' })
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: () =>
+      (async function* () {
+        yield { type: 'text-delta', text: '识图结果' }
+        yield { type: 'usage', inputTokens: 30, outputTokens: 5 }
+        yield { type: 'finish', reason: 'stop' }
+      })(),
+  })
+  await ctx.plugin(Bridge)
+
+  const deltas: string[] = []
+  const usage: Array<{ inputTokens: number; outputTokens: number }> = []
+  ctx.on('llm/delta', (text) => deltas.push(text))
+  ctx.on('obs/llm-usage', (item) => usage.push(item))
+
+  const request = markAuxiliary({ provider: 'fake', model: 'm', messages: [] })
+  for await (const _ of ctx.llm.stream(request, new AbortController().signal)) {}
+
+  assert.deepEqual(deltas, [])
+  assert.deepEqual(usage, [{ inputTokens: 30, outputTokens: 5 }])
 })

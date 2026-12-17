@@ -235,6 +235,31 @@ function extractJsonLd($: ReturnType<typeof load>): string | undefined {
   return `${serialized.slice(0, JSON_LD_LIMIT)}…[已截断]`
 }
 
+/**
+ * 收集正文区图片地址。
+ *
+ * 懒加载页面常把占位图放在 `src`、真实地址放在 `data-src` 等属性里，优先取后者；
+ * `data:` 内联图与重复地址跳过。地址原样保留，相对路径交给调用方按页面地址解析。
+ */
+function extractImages($: ReturnType<typeof load>, selector: string): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const element of $(`${selector} img`).toArray()) {
+    const holder = $(element)
+    const raw = (
+      holder.attr('data-src') ??
+      holder.attr('data-original') ??
+      holder.attr('data-lazy-src') ??
+      holder.attr('src') ??
+      ''
+    ).trim()
+    if (!raw || raw.startsWith('data:') || seen.has(raw)) continue
+    seen.add(raw)
+    out.push(raw)
+  }
+  return out
+}
+
 /** 静态 HTML 解析提供者。 */
 export class CheerioParser extends HtmlParser {
   override async query(request: HtmlQueryRequest): Promise<HtmlQueryResult> {
@@ -297,11 +322,18 @@ export class CheerioParser extends HtmlParser {
     $(NOISE).remove()
     const selector = $('body').length > 0 ? 'body' : ':root'
     const full = blockText($, selector)
+    const fullImages = extractImages($, selector)
     $(BOILERPLATE).remove()
     const stripped = blockText($, selector)
     // 整页内容都落在 nav / aside 里时剥完就是空的，退回未剥离的正文，不吞掉真实内容
     const text = stripped.length > 0 ? stripped : full
-    return structured === undefined ? { title, text } : { title, text, structured }
+    const images = stripped.length > 0 ? extractImages($, selector) : fullImages
+    return {
+      title,
+      text,
+      ...(structured === undefined ? {} : { structured }),
+      ...(images.length === 0 ? {} : { images }),
+    }
   }
 
   override async outline(html: string): Promise<HtmlOutlineResult> {

@@ -13,7 +13,7 @@ import z from '@deepseek-ai/schemastery'
 import { HttpFetchProvider } from './provider.js'
 
 export { HttpFetchProvider, HTTP_FETCH_PROVIDER_ID } from './provider.js'
-export { decode, isTextual } from './transport.js'
+export { decode, isTextual, imageMediaType } from './transport.js'
 
 export const name = 'web-fetch-http'
 

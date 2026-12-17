@@ -236,3 +236,38 @@ test('JSON-LD 过大时截断并标注', async () => {
   assert.ok(result.structured.length <= 2000 + 20, String(result.structured.length))
   assert.match(result.structured, /已截断/)
 })
+
+test('正文区图片地址：懒加载属性优先，跳过 data: 并去重', async () => {
+  const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+  const page = `<!doctype html><html><body><article>
+<p>正文</p>
+<img data-src="/a.jpg" src="/placeholder.gif">
+<img src="https://cdn.test/b.png">
+<img src="/a.jpg">
+<img src="data:image/png;base64,AAAA">
+</article></body></html>`
+
+  const result = await ctx.html.text(page)
+  assert.deepEqual(result.images, ['/a.jpg', 'https://cdn.test/b.png'])
+})
+
+test('没有图片时不输出 images 字段', async () => {
+  const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+  const result = await ctx.html.text('<html><body><p>纯文字</p></body></html>')
+  assert.equal(result.images, undefined)
+})
+
+test('图片清单只取清洗后的正文区，不含页眉页脚配图', async () => {
+  const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+  const page = `<!doctype html><html><body>
+<header><img src="/logo.png"></header>
+<article><p>很长的正文内容，用来确保正文区能被识别出来。</p><img src="/content.jpg"></article>
+<footer><img src="/footer.png"></footer>
+</body></html>`
+
+  const result = await ctx.html.text(page)
+  assert.deepEqual(result.images, ['/content.jpg'])
+})

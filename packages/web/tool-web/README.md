@@ -38,6 +38,20 @@
 正文由 `ctx.html.text()` 清洗：移除脚本、样式与 `header/footer/nav/aside` 站点框架；
 页面有 JSON-LD 结构化数据时附在正文之后，供直接取标题、日期、价格等字段。
 
+## 页面图片与识图
+
+工具结果只能是字符串，所以图片不会随工具结果回传；识图在工具内部完成。
+
+- **正文配图清单**：HTML 正文之后附 `[页面图片]` 清单（最多 12 张，相对地址按页面
+  地址解析为绝对地址，去重并跳过 `data:`）。正文若称榜单、表格等「以图片形式发布」，
+  模型可用 `web_fetch` 打开清单里的图片地址。
+- **抓图片地址**：`web-fetch-http` 按魔数识别 PNG / JPEG / GIF / WebP，把字节以
+  base64 放进 `WebFetchResult.image`；`web_fetch` 用当前会话的 provider 与模型发一次
+  带图片内容块的内部请求（打 `markAuxiliary` 标记），把转写出的图中文字作为正文返回。
+  识图请求的增量不发成 `llm/delta`，用量仍计入 `obs/llm-usage`。
+- `recognizeImages: false` 关闭识图，抓图片时只说明该地址是一张图片。
+- `format=outline` 遇到图片时报错并提示改用 `format=text`。
+
 ### 空壳判定
 
 只看字数分不出「服务端渲染但内容少」和「列表靠 JS 拼出来、只剩导航」：中国政府网

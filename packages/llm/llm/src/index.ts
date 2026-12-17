@@ -68,6 +68,19 @@ export function hasImage(content: LlmMessage['content']): boolean {
   return typeof content !== 'string' && content.some((part) => part.type === 'image')
 }
 
+/** 辅助请求标记：插件自己发起的读图等调用，不属于主线对话流。 */
+const AUXILIARY = Symbol.for('coridis/llm:auxiliary')
+
+/** 给请求打上辅助标记；界面据此不把它的增量当成助手回复展示，用量仍照常累计。 */
+export function markAuxiliary(request: LlmRequest): LlmRequest {
+  return Object.assign({}, request, { [AUXILIARY]: true })
+}
+
+/** 该请求是否是插件自己发起的辅助调用。 */
+export function isAuxiliary(request: LlmRequest): boolean {
+  return Boolean((request as unknown as Record<symbol, unknown>)[AUXILIARY])
+}
+
 export interface LlmToolCall {
   readonly id: string
   readonly name: string

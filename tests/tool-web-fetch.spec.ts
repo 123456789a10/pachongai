@@ -8,9 +8,15 @@ import WebPlugin from '../packages/web/web/src/index.ts'
 import RobotsPlugin from '../packages/web/robots/src/index.ts'
 import CheerioParser from '../packages/html/html-cheerio/src/index.ts'
 import { apply as applyWebTool } from '../packages/web/tool-web/src/index.ts'
+import LlmRuntime from '@coridis/llm'
+import { isAuxiliary } from '@coridis/llm'
 
 /** 只返回固定内容的抓取后端，避免测试依赖网络与 Chrome。 */
-function stubProvider(result: { text: string; contentType?: string }): WebFetchProvider {
+function stubProvider(result: {
+  text: string
+  contentType?: string
+  image?: { mediaType: string; data: string }
+}): WebFetchProvider {
   return {
     id: 'stub',
     available: () => true,
@@ -363,4 +369,170 @@ test('web_fetch 把 JSON-LD 结构化数据附在正文之后', async () => {
   assert.match(content, /\[结构化数据 JSON-LD\]/)
   assert.match(content, /"headline":"标题"/)
   assert.ok(!content.includes('首页'), content)
+})
+
+test('web_fetch 在正文后附 [页面图片] 清单：解析为绝对地址并去重', async () => {
+  const { register, run } = await setup()
+  register(stubProvider({
+    contentType: 'text/html',
+    text: `<!doctype html><html><head><title>榜单</title></head><body><article>
+<p>本期榜单明细以图片形式发布，请查看下方长图。</p>
+<img src="/upload/bangdan.jpg">
+<img src="https://cdn.example.com/upload/bangdan.jpg">
+<img data-src="/upload/bangdan2.jpg" src="/placeholder.gif">
+</article></body></html>`,
+  }))
+
+  const content = await run('https://example.com/rank')
+  assert.match(content, /\[页面图片\]/)
+  assert.match(content, /- https:\/\/example\.com\/upload\/bangdan\.jpg/)
+  assert.match(content, /- https:\/\/example\.com\/upload\/bangdan2\.jpg/)
+  assert.match(content, /- https:\/\/cdn\.example\.com\/upload\/bangdan\.jpg/)
+  assert.match(content, /web_fetch 打开上面的图片地址/)
+  // 图片地址不计入空壳判定用的正文长度：清单放在正文之后，正文仍是正文本身
+  assert.ok(content.indexOf('[页面图片]') > content.indexOf('本期榜单明细'))
+})
+
+test('抓取图片地址时调用当前模型识图，把图中文字作为正文返回', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'fake' })
+
+  const requests: unknown[] = []
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: async function* (request) {
+      requests.push(request)
+      yield { type: 'text-delta', text: '1. 来偷浮生的半日闲\n2. 一起喝杯红茶拿铁' }
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  applyWebTool(ctx, { fetch: true, respectRobots: false })
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'image/jpeg',
+      text: '',
+      image: { mediaType: 'image/jpeg', data: 'AAAA' },
+    }),
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/a.jpg' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.match(content, /图片，已用当前模型识别图中文字/)
+  assert.match(content, /来偷浮生的半日闲/)
+
+  assert.equal(requests.length, 1)
+  const sent = requests[0] as {
+    provider: string
+    maxTokens?: number
+    messages: Array<{ role: string; content: Array<{ type: string; text?: string }> }>
+  }
+  assert.equal(sent.provider, 'fake')
+  assert.equal(sent.maxTokens, 2048)
+  const parts = sent.messages[0]!.content
+  assert.equal(parts[0]!.type, 'text')
+  assert.match(parts[0]!.text ?? '', /转写图片中的所有文字/)
+  assert.ok(parts.some((part) => part.type === 'image'), JSON.stringify(parts))
+  assert.equal(isAuxiliary(sent as never), true, '识图请求应打辅助标记，不进入主线增量')
+})
+
+test('recognizeImages=false 时不调用模型，明确说明未识图', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'fake' })
+  let called = false
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: async function* () {
+      called = true
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  applyWebTool(ctx, { fetch: true, respectRobots: false, recognizeImages: false })
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'image/png',
+      text: '',
+      image: { mediaType: 'image/png', data: 'AAAA' },
+    }),
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/a.png' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.match(content, /识图已关闭/)
+  assert.equal(called, false)
+})
+
+test('format=outline 遇到图片时明确提示改用 text', async () => {
+  const { register, run } = await setup()
+  register(stubProvider({
+    contentType: 'image/png',
+    text: '',
+    image: { mediaType: 'image/png', data: 'AAAA' },
+  }))
+
+  const content = await run({ url: 'https://example.com/a.png', format: 'outline' })
+  assert.match(content, /没有可画的结构骨架/)
+  assert.match(content, /format=text/)
+})
+
+test('识图沿用当前会话的 provider 与模型，而不是默认 provider', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'default' })
+
+  const requests: Array<{ provider: string; model: string }> = []
+  ctx.llm.registerAdapter({
+    provider: 'session',
+    stream: async function* (request) {
+      requests.push(request)
+      yield { type: 'text-delta', text: '图中文字' }
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  applyWebTool(ctx, { fetch: true, respectRobots: false })
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'image/png',
+      text: '',
+      image: { mediaType: 'image/png', data: 'AAAA' },
+    }),
+  })
+  ctx.emit('agent/status', { provider: 'session', model: 'session-model' } as never, 'running')
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/a.png' } }],
+    {},
+  )
+  assert.match(String(outcome[0]?.content ?? ''), /图中文字/)
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0]!.provider, 'session')
+  assert.equal(requests[0]!.model, 'session-model')
 })

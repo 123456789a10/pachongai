@@ -147,10 +147,11 @@ packages/web/
 ├── web-fetch-deepseek/        # Provider：DeepSeek Fetch API（页面 Markdown）
 ├── web-search-serper/         # Provider：Serper.dev（Google）
 ├── web-search-tavily/         # Provider：Tavily
-├── web-render-chrome/         # Provider：无头 Chrome 渲染抓取
+├── web-render-chrome/         # Provider：无头 Chrome 渲染抓取（含 CDP 交互模式）
 ├── firecrawl-runner/          # 本机服务：兼容 Firecrawl /v2/scrape，用本机 Chrome 渲染
 ├── tool-web-search/           # Consumer：web_search（按质量编排多后端）
 └── tool-web/                  # Consumer：web_fetch
+packages/crawl/tool-sitemap/   # Consumer：discover_urls（站点地图发现）
 ```
 
 命名规则：
@@ -474,6 +475,14 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
   name: '@coridis/tool-web'
   config:
     respectRobots: true
+
+- id: tool-sitemap
+  name: '@coridis/tool-sitemap'
+  config:
+    maxSitemaps: 10
+    maxUrls: 200
+    timeBudgetMs: 30000
+    respectRobots: true
 ```
 
 启动器按 `cordis.yml` → `web.yml` → preset → `--patch` 的顺序叠加；`web.yml`
@@ -488,7 +497,7 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
 | 后端 | id | 返回 | 成本 | 适用 |
 |---|---|---|---|---|
 | HTTP 直连 | `http` | 原始 HTML | 零 | 服务端渲染的站点（中文政府站、新闻站大多如此） |
-| 本机无头 Chrome | `chrome` | 渲染后的 HTML | 零（耗时 5～15 秒） | 依赖 JS 的页面 |
+| 本机无头 Chrome | `chrome` | 渲染后的 HTML | 零（耗时 5～15 秒） | 依赖 JS 的页面；传 `actions` 时执行点击 / 滚动 / 等待 |
 | Firecrawl | `firecrawl` | Markdown 或 HTML | 按次计费 | 前两者都失败的站点 |
 | DeepSeek Fetch API | `deepseek-fetch-api` | 页面 Markdown | 按次计费 | 直接读正文、给模型总结 |
 
@@ -571,6 +580,48 @@ Chrome 之前后，这类页面直接走 Firecrawl，不必再等本机渲染。
 
 失败过的后端记在 `tried` 里，不会在后续的升级循环中被再问一遍。两处边界：
 显式传 `provider` 时不切换；换过的后端本身内容仍然偏少时，继续按顺序试下一个。
+
+### 交互渲染（隐藏 DOM：折叠区 / 懒加载）
+
+`--dump-dom` 只能拿到页面初次渲染后的 DOM，点击「展开」或滚动触发懒加载的内容
+不在其中。`WebFetchRequest.actions` 让调用方声明若干步交互动作，`web_fetch` 暴露
+对应的 `actions` 参数：`type`（`click` / `scroll` / `wait`）、`selector`、`times`、
+`wait_ms`。只有 `chrome` 后端支持动作型抓取；传了 `actions` 却指定其他 provider 时
+直接报错，不做静默改写。
+
+CDP 模式与 `--dump-dom` 的差别：不走进程启动参数，而是以 `--remote-debugging-port=0`
+启动一个临时 profile 的 Chrome，连上 WebSocket 后 `Target.createTarget`、`attachToTarget`
+（flatten）、`Page.navigate`，轮询 `document.readyState === 'complete'` 再执行动作，
+最后用 `Runtime.evaluate` 导出 `{ href, html }`。`click` 用 `querySelector` 命中后
+`scrollIntoView()` 再 `el.click()`，元素不存在时给出「先用 format=outline 查看页面
+结构」的提示；`scroll` 每次滚到底部并等待 `waitMs`；`wait` 只等待。
+
+一条实测约束：CDP 模式下**不能**带 `--virtual-time-budget` 与 `--timeout`。这两个
+参数只用于 `--dump-dom`；在 CDP 模式下出现会让新建的 page target 立即失效，报
+`Session with given id not found`。因此超时改由 CDP 侧的 `timeoutMs` / `pageTimeoutMs`
+控制。结束时会 `SIGKILL` Chrome 并清理临时 profile。
+
+去重与缓存键都按「URL + actions」区分：同一页面先抓静态、再带动作抓一次，两份
+结果各自记账，不会互相指回对方。
+
+### 站点地图发现（`discover_urls`）
+
+不知道目标页地址、或栏目页里找不到详情页时，站点主动公开的地址清单是更快的入口。
+`robots` 的 `parseSitemaps()` 从 robots.txt 任意位置提取 `Sitemap:` 声明（与分组
+无关），`RobotsPolicy.sitemaps()` 返回 `{ sitemaps, robotsUrl, cached }`；
+`@coridis/tool-sitemap` 的 `discover_urls` 据此读取站点地图：
+
+- 有 `Sitemap:` 声明时优先用声明，没有时回退 `<origin>/sitemap.xml`；显式传入
+  sitemap 地址时先做 robots 判定，拒绝即抛错，不换同站其他地图重试；
+- `<sitemapindex>` 展开子地图（受 `maxSitemaps` 上限约束），`<urlset>` 里的
+  `<loc>` 支持 CDATA 与 XML 实体；
+- `.xml.gz` 站点地图按 gzip 魔数 `0x1f 0x8b` 在 `web-fetch-http` 中解压；
+- 结果逐条过 `ctx.robots.check()`，默认过滤禁止项（`include_disallowed` 可保留），
+  回执注明过滤数量、来源与读取失败的站点地图；
+- 受 `max_urls`、`path_prefix`、`contains` 与 `timeBudgetMs` 约束。
+
+站点地图只代表站点主动公开的地址，不代替站内爬行；结果交给 `web_fetch` 或
+`crawl_pages` 继续抽取。
 
 ### 重定向落点
 
@@ -681,6 +732,15 @@ Markdown 不是 DOM，按选择器抽取基本不会命中。
 | `fetchMaxOutputChars` | 30000 | 交回模型的正文上限，超出截断 |
 | `thinTextChars` | 400 | 正文不足该字数时自动换渲染后端重抓；0 关闭 |
 
+`tool-sitemap` 的配置：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `maxSitemaps` | 10 | 单次调用最多读取的站点地图数量（含子地图） |
+| `maxUrls` | 200 | 返回地址上限 |
+| `timeBudgetMs` | 30000 | 单次调用的总时间预算 |
+| `respectRobots` | true | 是否逐条做 robots 判定并过滤禁止项 |
+
 `tool-web-search` 的配置：
 
 | 字段 | 默认值 | 说明 |
@@ -743,14 +803,17 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/web-search-relevance.spec.ts` | 查询语言判定、匹配单元切分、相关性只看前 5 条 |
 | `tests/web-search-memory.spec.ts` | `.dsh` 写入与恢复、损坏回退、未知版本只读 |
 | `tests/web-provider.spec.ts` | 抓取 provider 的选择、配置缺失与歧义 |
-| `tests/web-fetch-http.spec.ts` | 直连抓取、GBK/GB2312 解码、PDF 文字层抽取与扫描件报错、二进制拒绝、体积上限 |
+| `tests/web-fetch-http.spec.ts` | 直连抓取、GBK/GB2312 解码、PDF 文字层抽取与扫描件报错、gzip 站点地图解压、二进制拒绝、体积上限 |
 | `tests/web-cache.spec.ts` | 同 URL 命中缓存、格式与后端隔离、容量淘汰、失败不缓存 |
 | `tests/firecrawl-guard.spec.ts` | PDF 地址拒绝且不发请求、`maxCalls` 上限与退出选择 |
 | `tests/firecrawl-runner.spec.ts` | HTML 转 Markdown、`onlyMainContent` 去框架、`/v2/scrape` 兼容响应、错误状态、Firecrawl 后端对接本机服务、插件挂载后随卸载关闭 |
-| `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果、默认后端失败后按成本顺序换后端、失败过的后端不重复询问 |
+| `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果、默认后端失败后按成本顺序换后端、失败过的后端不重复询问、`actions` 交给 chrome 后端并按 URL + actions 分开记账 |
 | `tests/web-search-parallel.spec.ts` | 工具超时保留已拿到的结果、调用方取消整批作废 |
 | `tests/web-search-tool.spec.ts` | 工具层：多词合并、整串去重、只换数字的检索拦截、整站 robots 标注与跨轮清空、总量上限、超时不记账、无可用后端时说明配置问题 |
 | `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、同地址二次抓取只回指针、不同地址各自交回 |
+| `tests/web-render-chrome.spec.ts` | Chrome 参数构造、CDP 模式不带 `--dump-dom` / `--virtual-time-budget` / `--timeout`、点击展开与滚动触发懒加载后导出 DOM |
+| `tests/tool-sitemap.spec.ts` | `sitemapindex` / `urlset` 与 CDATA / 实体解析、robots 声明发现与过滤、`path_prefix` 与 `max_urls` 截断、整站 robots 拒绝、`include_disallowed` 保留 |
+| `tests/robots.spec.ts` | RFC 9309 判定、`Sitemap:` 声明提取 |
 | `tests/web-search-multi.spec.ts` | 多搜索后端：歧义、配置优先、请求级覆盖、dispose、重复 id、接缝截断、失败切换、取消不切换、工具切换 |
 | `tests/search-probe.mjs` | 真实 Key 的联调脚本，保持辅助脚本命名 |
 

@@ -82,6 +82,9 @@
       "@coridis/tool-paginate": [
         "packages/crawl/tool-paginate/src/index.ts"
       ],
+      "@coridis/tool-sitemap": [
+        "packages/crawl/tool-sitemap/src/index.ts"
+      ],
       "@coridis/tool-web": [
         "packages/web/tool-web/src/index.ts"
       ],

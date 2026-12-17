@@ -53,7 +53,7 @@ context 贡献服务、类型化事件与可回退的副作用。没有需要打
  sessions               llm   (anthropic / doubao)         tool-fs         tool-export
  systemPrompt           fs    (local)                      tool-web        tool-html
  tools                  web   (deepseek / chrome / search) tool-web-search tool-paginate
- agents                 html  (cheerio)                    crawl-planner
+ agents                 html  (cheerio)                    crawl-planner   tool-sitemap
  agentLoop              robots (RFC 9309)                  event-bridge（观测）
                                                            tool-experience（记忆）
                                                            llm-retry（策略）
@@ -206,7 +206,7 @@ undici 此时只给出 `TypeError: fetch failed`，真正原因在其 `cause` �
 
 一次启动由有序层叠加得到：
 
-1. `cordis.yml`（默认装配，28 个插件）；
+1. `cordis.yml`（默认装配，33 个插件）；
 2. `web.yml`（Web 接缝、搜索/抓取后端与对应工具，可独立增删后端）；
 3. profile 文件（存在时覆盖同 id、追加新 id）；
 4. `--patch` 指定的覆盖层，可重复。

@@ -16,6 +16,9 @@ import { execFile, spawnSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import z from '@deepseek-ai/schemastery'
 import type { WebFetchProvider, WebFetchRequest, WebFetchResult } from '@coridis/web'
+import { baseChromeFlags, renderInteractive } from './cdp.js'
+
+export { baseChromeFlags, renderInteractive } from './cdp.js'
 
 const run = promisify(execFile)
 
@@ -68,19 +71,7 @@ export function buildArgs(options: {
   extraArgs?: readonly string[]
 }): string[] {
   return [
-    '--headless=new',
-    '--disable-gpu',
-    '--no-sandbox',
-    '--disable-dev-shm-usage',
-    '--disable-extensions',
-    '--disable-background-networking',
-    '--disable-sync',
-    '--disable-default-apps',
-    '--no-first-run',
-    '--hide-scrollbars',
-    '--mute-audio',
-    // 图片与视频不参与结构抽取，关掉可显著降低内存与流量
-    '--blink-settings=imagesEnabled=false',
+    ...baseChromeFlags(),
     `--virtual-time-budget=${options.budgetMs}`,
     // 页面持续发请求时虚拟时间可能一直不收敛，`--dump-dom` 会永久挂住；
     // Chrome 自带的导航超时兜底，超时后照常导出当前 DOM。
@@ -91,6 +82,28 @@ export function buildArgs(options: {
     ...(options.extraArgs ?? []),
     '--dump-dom',
     options.url,
+  ]
+}
+
+/**
+ * CDP 模式下的启动参数。
+ *
+ * 不带 `--dump-dom`、`--virtual-time-budget` 与 `--timeout`：后两者只服务于
+ * `--dump-dom`，在 CDP 模式下会让新建的页面目标立即失效（会话报
+ * `Session with given id not found`）。超时由 CDP 侧的 `timeoutMs` / `pageTimeoutMs` 控制。
+ */
+export function buildInteractiveArgs(options: {
+  userAgent: string
+  acceptLanguage?: string
+  extraArgs?: readonly string[]
+}): string[] {
+  return [
+    ...baseChromeFlags(),
+    `--user-agent=${options.userAgent}`,
+    `--accept-lang=${options.acceptLanguage ?? 'zh-CN,zh;q=0.9'}`,
+    // 调试端口交给系统分配，配合临时 profile 避免多个进程争用同一端口
+    '--remote-debugging-port=0',
+    ...(options.extraArgs ?? []),
   ]
 }
 
@@ -131,6 +144,35 @@ export class ChromeRenderProvider implements WebFetchProvider {
   }
 
   fetch(request: WebFetchRequest, signal: AbortSignal): Promise<WebFetchResult> {
+    if (request.actions && request.actions.length > 0) {
+      return serial(async () => {
+        if (!this.available()) {
+          throw new Error(`渲染 provider 不可用：找不到 ${this.binary}`)
+        }
+        const args = buildInteractiveArgs({
+          userAgent: this.userAgent,
+          acceptLanguage: this.acceptLanguage,
+          extraArgs: this.extraArgs,
+        })
+        const rendered = await renderInteractive({
+          binary: this.binary,
+          launchArgs: args,
+          url: request.url,
+          actions: request.actions ?? [],
+          timeoutMs: this.timeoutMs,
+          pageTimeoutMs: this.pageTimeoutMs,
+          maxHtmlBytes: this.maxHtmlBytes,
+          signal,
+        })
+        return {
+          url: request.url,
+          status: 200,
+          contentType: 'text/html; rendered',
+          text: rendered.html,
+          finalUrl: rendered.finalUrl,
+        }
+      })
+    }
     return serial(async () => {
       if (!this.available()) {
         throw new Error(`渲染 provider 不可用：找不到 ${this.binary}`)

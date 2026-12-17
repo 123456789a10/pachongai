@@ -114,6 +114,14 @@
     # 而一道题的总预算只有 180 秒
     timeBudgetMs: 60000
 
+- id: tool-sitemap
+  name: '@coridis/tool-sitemap'
+  config:
+    maxSitemaps: 10
+    maxUrls: 200
+    timeBudgetMs: 30000
+    respectRobots: true
+
 - id: crawl-planner
   name: '@coridis/crawl-planner'
 

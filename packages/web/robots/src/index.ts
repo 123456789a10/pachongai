@@ -117,6 +117,27 @@ export function parseRobots(text: string): RobotsGroup[] {
   return groups
 }
 
+/**
+ * 提取 robots.txt 中的 `Sitemap:` 指令。
+ *
+ * 与 `User-agent` 分组无关，可以出现在文件任意位置（RFC 9309 允许），
+ * 所以单独扫描而不是塞进分组；值按原样返回，调用方负责解析成绝对地址。
+ */
+export function parseSitemaps(text: string): string[] {
+  const sitemaps: string[] = []
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.split('#')[0]?.trim() ?? ''
+    if (!line) continue
+    const colon = line.indexOf(':')
+    if (colon < 0) continue
+    const field = line.slice(0, colon).trim().toLowerCase()
+    if (field !== 'sitemap') continue
+    const value = line.slice(colon + 1).trim()
+    if (value && !sitemaps.includes(value)) sitemaps.push(value)
+  }
+  return sitemaps
+}
+
 /** 选出适用于该 UA 的分组：最长子串匹配优先，`*` 兜底。 */
 export function pickGroup(groups: readonly RobotsGroup[], userAgent: string): RobotsGroup | undefined {
   const ua = userAgent.toLowerCase()
@@ -148,6 +169,7 @@ export function matchPath(group: RobotsGroup | undefined, path: string): { allow
 
 interface CacheEntry {
   readonly groups: readonly RobotsGroup[]
+  readonly sitemaps: readonly string[]
   readonly at: number
   readonly unavailable: boolean
 }
@@ -215,10 +237,34 @@ export class RobotsPolicy extends Service {
     }
   }
 
+  /** 读取 robots.txt 中声明的 Sitemap 地址；用于站点地图发现。 */
+  async sitemaps(url: string, signal?: AbortSignal): Promise<{ sitemaps: readonly string[]; robotsUrl: string; cached?: boolean }> {
+    let target: URL
+    try {
+      target = new URL(url)
+    } catch {
+      return { sitemaps: [], robotsUrl: '' }
+    }
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+      return { sitemaps: [], robotsUrl: '' }
+    }
+    const signature = AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(this.timeoutMs)])
+    const loaded = await this.load(target.origin, signature)
+    // 相对地址按站点 origin 解析；非法值与其它主机留给调用方判断
+    const sitemaps = loaded.sitemaps.flatMap((value) => {
+      try {
+        return [new URL(value, target.origin).toString()]
+      } catch {
+        return []
+      }
+    })
+    return { sitemaps, robotsUrl: loaded.robotsUrl, cached: loaded.cached }
+  }
+
   private async load(
     origin: string,
     signal: AbortSignal,
-  ): Promise<{ groups: readonly RobotsGroup[]; unavailable: boolean; cached: boolean; robotsUrl: string }> {
+  ): Promise<{ groups: readonly RobotsGroup[]; sitemaps: readonly string[]; unavailable: boolean; cached: boolean; robotsUrl: string }> {
     const robotsUrl = `${origin}/robots.txt`
     const hit = this.cache.get(origin)
     // 拉取失败只记一小会儿：一次网络抖动不该把整轮都锁死在该站点之外。
@@ -226,7 +272,7 @@ export class RobotsPolicy extends Service {
     // 若沿用成功结果的一小时 TTL，这次抖动会让之后每次抓取都被判为不可达。
     const ttl = hit?.unavailable ? Math.min(this.ttlMs, UNAVAILABLE_TTL_MS) : this.ttlMs
     if (hit && Date.now() - hit.at < ttl) {
-      return { groups: hit.groups, unavailable: hit.unavailable, cached: true, robotsUrl }
+      return { groups: hit.groups, sitemaps: hit.sitemaps, unavailable: hit.unavailable, cached: true, robotsUrl }
     }
 
     try {
@@ -236,20 +282,21 @@ export class RobotsPolicy extends Service {
         headers: { 'user-agent': this.userAgent },
       })
       if (response.status >= 400 && response.status < 500 && response.status !== 429) {
-        const empty: RobotsGroup[] = []
-        this.cache.set(origin, { groups: empty, at: Date.now(), unavailable: false })
-        return { groups: empty, unavailable: false, cached: false, robotsUrl }
+        this.cache.set(origin, { groups: [], sitemaps: [], at: Date.now(), unavailable: false })
+        return { groups: [], sitemaps: [], unavailable: false, cached: false, robotsUrl }
       }
       if (!response.ok) {
-        this.cache.set(origin, { groups: [], at: Date.now(), unavailable: true })
-        return { groups: [], unavailable: true, cached: false, robotsUrl }
+        this.cache.set(origin, { groups: [], sitemaps: [], at: Date.now(), unavailable: true })
+        return { groups: [], sitemaps: [], unavailable: true, cached: false, robotsUrl }
       }
-      const groups = parseRobots(await response.text())
-      this.cache.set(origin, { groups, at: Date.now(), unavailable: false })
-      return { groups, unavailable: false, cached: false, robotsUrl }
+      const text = await response.text()
+      const groups = parseRobots(text)
+      const sitemaps = parseSitemaps(text)
+      this.cache.set(origin, { groups, sitemaps, at: Date.now(), unavailable: false })
+      return { groups, sitemaps, unavailable: false, cached: false, robotsUrl }
     } catch {
-      this.cache.set(origin, { groups: [], at: Date.now(), unavailable: true })
-      return { groups: [], unavailable: true, cached: false, robotsUrl }
+      this.cache.set(origin, { groups: [], sitemaps: [], at: Date.now(), unavailable: true })
+      return { groups: [], sitemaps: [], unavailable: true, cached: false, robotsUrl }
     }
   }
 }

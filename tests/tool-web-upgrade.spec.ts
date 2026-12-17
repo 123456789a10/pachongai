@@ -342,3 +342,86 @@ test('PDF 抽出的正文不再升级重抓，也不会在解析失败后换渲�
   assert.match(failed, /没有可提取的文字层/)
   assert.equal(fallbackCalls, 0)
 })
+
+test('actions 交给 chrome 后端执行，交回展开后的正文', async () => {
+  const { register, run } = await setup()
+  let asked: unknown
+  register({
+    ...provider('chrome', { ...RICH, contentType: 'text/html; rendered' }),
+    fetch: async (request) => {
+      asked = request
+      return {
+        url: request.url,
+        status: 200,
+        contentType: 'text/html; rendered',
+        text: '<html><body><div id="expanded">展开后的隐藏内容</div></body></html>',
+      }
+    },
+  })
+
+  const content = await run('https://example.com/list', {
+    actions: [{ type: 'click', selector: 'button.more', times: 2, wait_ms: 300 }],
+  })
+  assert.match(content, /展开后的隐藏内容/)
+  assert.match(content, /已用本机 Chrome 执行交互动作后抽取/)
+  const request = asked as { provider?: string; format?: string; actions?: unknown[] }
+  assert.equal(request.provider, 'chrome')
+  assert.deepEqual(request.actions, [{ type: 'click', selector: 'button.more', times: 2, waitMs: 300 }])
+})
+
+test('actions 搭配非 chrome 后端时报错，不静默忽略', async () => {
+  const { register, run } = await setup()
+  let chromeCalls = 0
+  register(provider('statik', THIN))
+  register({
+    ...provider('chrome', RICH),
+    fetch: async (request) => {
+      chromeCalls += 1
+      return { url: request.url, status: 200, contentType: 'text/html; rendered', text: RICH.text }
+    },
+  })
+
+  const content = await run('https://example.com/list', {
+    provider: 'statik',
+    actions: [{ type: 'click', selector: 'button.more' }],
+  })
+  assert.match(content, /只支持 provider=chrome/)
+  assert.equal(chromeCalls, 0)
+})
+
+test('actions 的类型非法时报告可用类型', async () => {
+  const { register, run } = await setup()
+  register(provider('chrome', RICH))
+  const content = await run('https://example.com/list', { actions: [{ type: 'hover' }] })
+  assert.match(content, /不支持的交互动作：hover/)
+  assert.match(content, /click、scroll、wait/)
+})
+
+test('带 actions 与不带 actions 的抓取结果分开记账，不会误判重复', async () => {
+  let calls = 0
+  const { register, run } = await setup()
+  register({
+    id: 'chrome',
+    available: () => true,
+    fetch: async (request) => {
+      calls += 1
+      return {
+        url: request.url,
+        status: 200,
+        contentType: 'text/html; rendered',
+        text: `<html><body><div>${'展开后的内容'.repeat(100)}</div></body></html>`,
+      }
+    },
+  })
+
+  const plain = await run('https://example.com/page')
+  const expanded = await run('https://example.com/page', { actions: [{ type: 'scroll' }] })
+  assert.match(plain, /展开后的内容/)
+  assert.match(expanded, /展开后的内容/)
+  assert.ok(!expanded.includes('本轮已抓过'))
+  assert.equal(calls, 2)
+
+  const again = await run('https://example.com/page', { actions: [{ type: 'scroll' }] })
+  assert.match(again, /本轮已抓过/)
+  assert.equal(calls, 2)
+})

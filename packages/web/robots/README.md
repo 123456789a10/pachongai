@@ -18,3 +18,10 @@
 - **拿不到 robots.txt**：4xx（429 除外）视为无限制；5xx 或网络错误按 RFC 视为不可用，
   默认**拒绝**（`onError: 'deny'`），可配置为 `allow`。
 - 空 `Disallow:` 表示不限制任何路径。
+
+## 站点地图声明
+
+`parseSitemaps(text)` 提取 robots.txt 中任意位置的 `Sitemap:` 指令（与 `User-agent`
+分组无关），去重并忽略注释行。`ctx.robots.sitemaps(url, signal?)` 读取并缓存某站点
+robots.txt 的 `Sitemap:` 列表，返回 `{ sitemaps, robotsUrl, cached }`；相对地址按
+站点 origin 解析。`discover_urls`（`@coridis/tool-sitemap`）据此读取站点地图。

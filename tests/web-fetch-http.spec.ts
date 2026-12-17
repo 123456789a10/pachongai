@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { gzipSync } from 'node:zlib'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { Context } from '@deepseek-ai/cordis'
@@ -195,6 +196,20 @@ test('注册到 ctx.web 后可作为默认抓取后端', async () => {
     ctx.web.registerFetchProvider(provider())
     const result = await ctx.web.fetch({ url: 'https://x.test/' }, signal)
     assert.match(result.text, /直连正文/)
+  } finally {
+    restore()
+  }
+})
+
+test('gzip 压缩的站点地图按文本解压后返回', async () => {
+  const xml = '<urlset><url><loc>https://x.test/a</loc></url></urlset>'
+  const gz = gzipSync(Buffer.from(xml))
+  const restore = stubFetch(
+    () => new Response(gz, { status: 200, headers: { 'content-type': 'application/gzip' } }),
+  )
+  try {
+    const result = await provider().fetch({ url: 'https://x.test/sitemap.xml.gz' }, signal)
+    assert.match(result.text, /https:\/\/x\.test\/a/)
   } finally {
     restore()
   }

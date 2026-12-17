@@ -27,6 +27,8 @@ HTTP 直连抓取后端，注册到 `ctx.web`，provider id 为 `http`。
 
 ## 响应过滤
 
+- **gzip 站点地图**：按 gzip 魔数 `0x1f 0x8b` 识别并用 `node:zlib` 解压，解压失败
+  时退回原字节按文本处理，供 `discover_urls` 读取 `.xml.gz` 站点地图；
 - **PDF 抽文字层**：按 Content-Type 或文件头 `%PDF-` 识别 PDF，用 `unpdf`（pdf.js）
   抽取文字层作为正文返回；没有文字层的扫描件明确报错，不把一页空白当正文；
 - **非文本拒绝**：图片、压缩包等二进制文件（前 512 字节出现 NUL）直接抛错，

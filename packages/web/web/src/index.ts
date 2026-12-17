@@ -59,6 +59,18 @@ export interface WebSearchResult {
   readonly truncated: boolean
 }
 
+/** 交互渲染动作：只做确定性的公开内容展开（点击 / 滚动 / 等待），不做反爬对抗。 */
+export interface WebFetchAction {
+  /** `click` 点击选择器命中的首个元素；`scroll` 滚动到底触发懒加载；`wait` 等待。 */
+  readonly type: 'click' | 'scroll' | 'wait'
+  /** `click` 用的 CSS 选择器。 */
+  readonly selector?: string
+  /** 重复次数：点击默认 1（上限 10），滚动默认 3（上限 20）。 */
+  readonly times?: number
+  /** 每次动作后的等待（ms），给 DOM 更新与异步请求留时间。 */
+  readonly waitMs?: number
+}
+
 export interface WebFetchRequest {
   readonly url: string
   /** 指定本次使用的抓取后端，覆盖全局配置；用于按需切换静态抓取与渲染。 */
@@ -69,6 +81,11 @@ export interface WebFetchRequest {
    * 消费者据 `contentType` 判断拿到的是什么。
    */
   readonly format?: 'text' | 'html'
+  /**
+   * 交互渲染动作（隐藏 DOM 展开）。只有本机 Chrome 等支持 DevTools 协议的后端会执行；
+   * 不支持的后端忽略该字段。
+   */
+  readonly actions?: readonly WebFetchAction[]
 }
 
 export interface WebFetchResult {
@@ -138,7 +155,7 @@ export default class WebRuntime extends Service {
 
   private readonly searches = new Map<string, WebSearchProvider>()
   private readonly fetches = new Map<string, WebFetchProvider>()
-  /** 已完成的抓取结果，键为「后端 + 格式 + URL」；LRU 由 Map 的插入序维护。 */
+  /** 已完成的抓取结果，键为「后端 + 格式 + 交互动作 + URL」；LRU 由 Map 的插入序维护。 */
   private readonly cache = new Map<string, WebFetchResult>()
   private readonly config: Config
 
@@ -239,7 +256,9 @@ export default class WebRuntime extends Service {
 
   async fetch(request: WebFetchRequest, signal: AbortSignal): Promise<WebFetchResult> {
     const provider = this.pick('fetch', request.provider ?? this.config.fetchProvider, this.fetches)
-    const key = `${provider.id}\u0000${request.format ?? 'text'}\u0000${request.url}`
+    const key = `${provider.id}\u0000${request.format ?? 'text'}\u0000${
+      request.actions?.length ? JSON.stringify(request.actions) : ''
+    }\u0000${request.url}`
     const cached = this.cache.get(key)
     if (cached) {
       // 命中后移到队尾，保证淘汰的是最久未用的那条

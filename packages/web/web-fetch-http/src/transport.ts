@@ -1,3 +1,4 @@
+import { gunzipSync } from 'node:zlib'
 import { WebError } from '@coridis/web'
 import { extractPdfText, isPdf } from './pdf.js'
 
@@ -103,12 +104,22 @@ export async function fetchHttp(
     const text = await extractPdfText(bytes)
     return { status: response.status, contentType, text, finalUrl: response.url || url }
   }
-  if (!isTextual(contentType, bytes)) {
+  let body = bytes
+  // 站点地图常以 .xml.gz 提供：`Content-Encoding` 由 fetch 自动解开，但文件本身
+  // 是 gzip 时不会，这里按魔数补一次解压，否则会被当成二进制拒绝
+  if (bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    try {
+      body = new Uint8Array(gunzipSync(bytes))
+    } catch {
+      // 不是合法 gzip 就按原字节走下面的判定
+    }
+  }
+  if (!isTextual(contentType, body)) {
     throw new WebError(
       `该地址返回的不是网页文本（${contentType ?? '未知类型'}）；图片与压缩包不在直连抓取范围内`,
       'WEB_PROVIDER_INVALID_RESPONSE',
     )
   }
 
-  return { status: response.status, contentType, text: decode(bytes, contentType), finalUrl: response.url || url }
+  return { status: response.status, contentType, text: decode(body, contentType), finalUrl: response.url || url }
 }

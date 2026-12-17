@@ -38,5 +38,5 @@ test('未知 preset 直接报错，不静默退回 base', async () => {
 test('patch 仍可叠加在 preset 之上', async () => {
   const rows = await compose('minimal', [])
   const base = await compose('base', [])
-  assert.equal(rows.length, base.length - 6)
+  assert.equal(rows.length, base.length - 7)
 })

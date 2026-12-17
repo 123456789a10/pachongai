@@ -26,6 +26,8 @@ test('web.yml 集中配置接缝、搜索与抓取后端', async () => {
   assert.equal(search?.config?.['backends'], undefined, '默认按 web.yml 行序决定冷启动优先级')
 
   assert.equal(byId.get('tool-web')?.config?.['respectRobots'], true)
+  assert.equal(byId.get('tool-sitemap')?.config?.['respectRobots'], true)
+  assert.equal(byId.get('tool-sitemap')?.config?.['maxUrls'], 200)
 })
 
 test('后端在装配中的先后顺序与 web.yml 一致', async () => {

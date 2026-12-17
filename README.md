@@ -14,8 +14,8 @@
 - **模型可见 ⇔ 已记录**：模型请求必须能从追加式会话日志重建。
 - **组合而非补丁核心**：通过 `cordis.yml`、`web.yml` 的行与 patch 层扩展，没有需要修改的特权内核。
 
-> **当前状态**：核心内核、网页采集链路与交互界面已落地。27 个插件、7 个工具，
-> 覆盖抓取（静态 / 渲染）、robots 合规、结构化抽取、分页采集、需求解析、工具经验与 CSV 导出。
+> **当前状态**：核心内核、网页采集链路与交互界面已落地。33 个插件、8 个工具，
+> 覆盖抓取（静态 / 渲染 / 交互动作）、robots 合规、站点地图发现、结构化抽取、分页采集、需求解析、工具经验与 CSV 导出。
 
 ## 用法
 
@@ -124,6 +124,7 @@ ssh -R 3100:127.0.0.1:3100 <本机地址>   # 在中转机上执行，把它的 
     │   └── tool-web-search/      # web_search：按质量编排多后端
     ├── crawl/
     │   ├── tool-paginate/        # crawl_pages：分页串联与汇总
+    │   ├── tool-sitemap/         # discover_urls：从站点地图发现公开地址
     │   └── crawl-planner/        # plan_crawl：需求解析与采集计划
     ├── memory/
     │   └── tool-experience/      # 工具经验：统计调用并注入提示词
@@ -156,15 +157,16 @@ ssh -R 3100:127.0.0.1:3100 <本机地址>   # 在中转机上执行，把它的 
 | `@coridis/tool-html` | Consumer | 注入 `tools`、`html` | `html_extract` 工具 |
 | `@coridis/web` | Definition | `web` | 搜索 / 抓取 provider 注册与选择 |
 | `@coridis/web-fetch-deepseek` | Provider | 注入 `web` | DeepSeek Fetch API，返回页面 Markdown |
-| `@coridis/web-render-chrome` | Provider | 注入 `web` | 无头 Chrome 渲染抓取 |
+| `@coridis/web-render-chrome` | Provider | 注入 `web` | 无头 Chrome 渲染抓取；带 `actions` 时用 CDP 执行点击 / 滚动 / 等待 |
 | `@coridis/firecrawl-runner` | Service | 无 | 本机兼容 Firecrawl `/v2/scrape` 的 HTTP 服务，用本机 Chrome 渲染 |
 | `@coridis/web-search` | Provider | 注入 `web` | DeepSeek Search API |
 | `@coridis/web-search-serper` | Provider | 注入 `web` | Serper.dev Google 搜索 |
 | `@coridis/web-search-tavily` | Provider | 注入 `web` | Tavily 搜索 |
-| `@coridis/robots` | Service | `robots` | RFC 9309 获取、缓存与判定 |
-| `@coridis/tool-web` | Consumer | 注入 `tools`、`web`、`robots` | `web_fetch` |
+| `@coridis/robots` | Service | `robots` | RFC 9309 获取、缓存与判定，解析 `Sitemap:` 声明 |
+| `@coridis/tool-web` | Consumer | 注入 `tools`、`web`、`robots` | `web_fetch`（含 `actions` 交互渲染） |
 | `@coridis/tool-web-search` | Consumer | 注入 `tools`、`web`；可选 `fs` | `web_search`：按经验为中英文查询各选单个后端、合并去重、失败归因，经验存 `.dsh` |
 | `@coridis/tool-paginate` | Consumer | 注入 `tools`、`web`、`html`、`robots` | `crawl_pages` |
+| `@coridis/tool-sitemap` | Consumer | 注入 `tools`、`web`、`robots` | `discover_urls`：读取站点地图并按 robots 过滤公开地址 |
 | `@coridis/crawl-planner` | Consumer | 注入 `tools` | `plan_crawl` |
 
 依赖规则：**Consumer 只依赖 Definition，永远不 import 具体 Provider。** 替换 provider
@@ -173,7 +175,7 @@ ssh -R 3100:127.0.0.1:3100 <本机地址>   # 在中转机上执行，把它的 
 
 ## 装配
 
-`cordis.yml` 与 `web.yml` 是启动器读取的默认组合，共 27 个插件。同 id 整行替换，
+`cordis.yml` 与 `web.yml` 是启动器读取的默认组合，共 33 个插件。同 id 整行替换，
 新 id 追加；Web 接缝、搜索/抓取后端与对应工具都集中在 `web.yml`，增删后端只改那一处：
 
 ```bash
@@ -202,13 +204,14 @@ dsh --patch my.patch.yml   # 叠加覆盖层，可重复
 
 ## 测试
 
-263 个用例，按文件运行：
+454 个用例，按文件运行：
 
 ```bash
 node --import tsx --test tests/turn.spec.ts        # 内核
 node --import tsx --test tests/paginate.spec.ts    # 分页采集
 node --import tsx --test tests/planner.spec.ts     # 需求解析
 node --import tsx --test tests/robots.spec.ts      # 合规判定
+node --import tsx --test tests/tool-sitemap.spec.ts  # 站点地图发现
 ```
 
 真实搜索/抓取联调需要 `.env` 里的 `DEEPSEEK_API_KEY`；默认对话联调需要

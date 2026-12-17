@@ -32,6 +32,18 @@
 
 `userAgent` 必须与 `robots.userAgent` 一致，否则 robots 判定与实际请求的 UA 不符。
 
+## 交互模式（actions）与 `--dump-dom`
+
+不带 `actions` 时走 `--dump-dom`：Chrome 渲染完把 DOM 打到 stdout，超时由
+`--virtual-time-budget` 与 `--timeout` 控制。传了 `actions`（见 `WebFetchAction`）
+时改用 CDP：以 `--remote-debugging-port=0` 启动临时 profile 的 Chrome，连上
+WebSocket 后 `Page.navigate`，轮询 `readyState === 'complete'`，依次执行
+`click` / `scroll` / `wait`，再导出 `{ href, html }`。
+
+CDP 模式下**不能**带 `--virtual-time-budget` 与 `--timeout`，它们只服务于
+`--dump-dom`；在 CDP 模式下出现会让新建的 page target 立即失效（报
+`Session with given id not found`）。超时改由 `timeoutMs` / `pageTimeoutMs` 控制。
+
 ## 边界
 
 - **不做反爬对抗**：不使用代理、不伪造浏览器指纹、不处理验证码。

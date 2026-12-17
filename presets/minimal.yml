@@ -13,6 +13,9 @@
 - id: tool-paginate
   disabled: true
 
+- id: tool-sitemap
+  disabled: true
+
 - id: crawl-planner
   disabled: true
 

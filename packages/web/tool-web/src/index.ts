@@ -14,6 +14,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@coridis/tools'
 import type {} from '@coridis/web'
+import type { WebFetchAction } from '@coridis/web'
 import type {} from '@coridis/robots'
 import type {} from '@coridis/html'
 import type {} from '@coridis/agent'
@@ -148,6 +149,33 @@ interface FetchArgs {
   provider?: string
   /** `outline` 返回结构骨架；默认 `text` 返回清洗后的正文。 */
   format?: string
+  /** 隐藏 DOM 交互动作：点击、滚动、等待后抽取。只由 chrome 渲染后端执行。 */
+  actions?: Array<{
+    type?: string
+    selector?: string
+    times?: number
+    wait_ms?: number
+  }>
+}
+
+/** 把工具参数里的交互动作规整成接缝契约。非法动作类型直接报错，不静默忽略。 */
+function parseActions(raw: FetchArgs['actions']): WebFetchAction[] | undefined {
+  if (!raw || raw.length === 0) return undefined
+  const actions: WebFetchAction[] = []
+  for (const item of raw) {
+    const type = String(item.type ?? '').toLowerCase()
+    if (type === 'click' || type === 'scroll' || type === 'wait') {
+      actions.push({
+        type,
+        selector: item.selector,
+        times: item.times,
+        waitMs: item.wait_ms,
+      })
+      continue
+    }
+    throw new Error(`不支持的交互动作：${String(item.type)}（可用 click、scroll、wait）`)
+  }
+  return actions
 }
 
 /** 注册 `web_fetch`。 */
@@ -194,7 +222,19 @@ export function apply(ctx: Context, config: Config): void {
     url: string,
     requested: string | undefined,
     signal: AbortSignal,
+    actions?: readonly WebFetchAction[],
   ): Promise<{ result: Awaited<ReturnType<typeof ctx.web.fetch>>; text: string; upgrade?: string; switch?: string }> => {
+    // 交互动作只有本机 Chrome 经 DevTools 协议执行；显式指定或自动升级都走 chrome。
+    if (actions && actions.length > 0) {
+      if (requested && requested !== 'chrome') {
+        throw new Error(
+          `动作型抓取（actions）只支持 provider=chrome；当前指定了 ${requested}。` +
+            '去掉 provider 让工具自动用本机 Chrome，或去掉 actions 只取静态正文。',
+        )
+      }
+      const result = await ctx.web.fetch({ url, provider: 'chrome', actions }, signal)
+      return { result, text: await toText(result) }
+    }
     // 显式指定后端的调用尊重调用方，不做升级
     if (requested) {
       const result = await ctx.web.fetch({ url, provider: requested }, signal)
@@ -310,7 +350,7 @@ export function apply(ctx: Context, config: Config): void {
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。要按 CSS 选择器批量抽取时直接用 crawl_pages：选择器不匹配时它的回执会带上页面结构骨架，不必先用本工具探路。默认由 HTTP 直连抓取（零成本、最快）；直连失败、或只拿到依赖 JS 渲染的空壳或验证页时会自动升级到 Firecrawl，再退到本机 Chrome 重抓。命中 robots.txt 禁止时不会发起请求，重复请求同一地址只会再次被拒，应换同站的公开列表页、详情页或其他来源；返回验证页或登录墙时报失败，不会绕过。正文里已经出现答案时直接作答，不要为了「再确认一下」重复抓取同一地址。',
+            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。要按 CSS 选择器批量抽取时直接用 crawl_pages：选择器不匹配时它的回执会带上页面结构骨架，不必先用本工具探路。默认由 HTTP 直连抓取（零成本、最快）；直连失败、或只拿到依赖 JS 渲染的空壳或验证页时会自动升级到 Firecrawl，再退到本机 Chrome 重抓。内容藏在「加载更多」、折叠区、标签页或懒加载里时，用 actions 让本机 Chrome 先点击/滚动/等待再抽取；动作的选择器没命中会报错，可先用 format=outline 看页面结构。命中 robots.txt 禁止时不会发起请求，重复请求同一地址只会再次被拒，应换同站的公开列表页、详情页、站点地图或其他来源；返回验证页或登录墙时报失败，不会绕过。正文里已经出现答案时直接作答，不要为了「再确认一下」重复抓取同一地址。',
           parameters: {
             type: 'object',
             properties: {
@@ -325,6 +365,21 @@ export function apply(ctx: Context, config: Config): void {
                 enum: ['text', 'outline'],
                 description:
                   'text（默认）返回正文；outline 返回带 class / id 的节点骨架。批量抽取不必先用它——crawl_pages 选择器不匹配时会自带骨架',
+              },
+              actions: {
+                type: 'array',
+                description:
+                  '隐藏 DOM 交互动作，按顺序由本机 Chrome 执行后再抽取：click 点击元素（如「加载更多」、折叠区、标签页），scroll 滚动到底触发懒加载，wait 等待异步内容。只与 chrome 后端搭配；动作未命中元素会报错并提示先用 format=outline 看结构。只展开公开内容，不做登录、验证码或反爬对抗',
+                items: {
+                  type: 'object',
+                  properties: {
+                    type: { type: 'string', enum: ['click', 'scroll', 'wait'] },
+                    selector: { type: 'string', description: 'click 用的 CSS 选择器' },
+                    times: { type: 'number', description: '重复次数；click 默认 1（上限 10），scroll 默认 3（上限 20）' },
+                    wait_ms: { type: 'number', description: '每次动作后的等待（ms），给 DOM 更新留时间' },
+                  },
+                  required: ['type'],
+                },
               },
             },
             required: ['url'],
@@ -352,7 +407,7 @@ export function apply(ctx: Context, config: Config): void {
                     '该路径是站点明确声明的不可抓取范围，本工具不会绕过；**重复请求同一地址只会再次被拒**。' +
                     (wholeSite
                       ? '该站点被 robots.txt 整站禁止抓取：不要换该站的其他地址重试，改用 web_search 找其他来源。'
-                      : '若目标是下载入口，可改抓同一站点的分类页、详情页或站点地图中列出的公开地址；' +
+                      : '若目标是下载入口，可改抓同一站点的分类页、详情页，或用 discover_urls 查看站点地图中列出的公开地址；' +
                         '若没有合规入口，改用 web_search 找其他来源。'),
                 )
               }
@@ -360,17 +415,24 @@ export function apply(ctx: Context, config: Config): void {
 
             if (String(args.format ?? 'text').toLowerCase() === 'outline') {
               // 骨架要从标签里画，直接向渲染后端要 HTML，省掉一次注定没用的正文抓取
-              const result = await fetchHtml(url, args.provider, signal)
+              const actions = parseActions(args.actions)
+              const result = actions
+                ? await ctx.web.fetch({ url, provider: 'chrome', actions }, signal)
+                : await fetchHtml(url, args.provider, signal)
               const page = await ctx.html.outline(result.text)
               const outline = page.text || '(页面里没有带 class / id 的节点)'
               return `HTTP ${result.status}\n结构骨架（缩进表示层级，× n 表示同类兄弟的个数）：\n${outline}`
             }
 
+            const actions = parseActions(args.actions)
+
             // 先查账再抓取：命中时直接返回，不再发起网络请求。
             // 放在抓取之后只能省上下文，省不掉一次 Chrome 渲染（最长 15 秒）或
             // 一次 Firecrawl 计费调用，而模型重抓同一地址时这两样都是纯浪费。
             // 失败同样记账：拦截与空页不会因为重试而改变。
-            const before = seen.get(url)
+            // 带 actions 的抓取与普通抓取结果不同（可能展开了隐藏内容），不共用同一条记录。
+            const seenKey = actions ? `${url}\u0000${JSON.stringify(actions)}` : url
+            const before = seen.get(seenKey)
             if (before !== undefined) {
               return (
                 `${url}\n` +
@@ -379,13 +441,13 @@ export function apply(ctx: Context, config: Config): void {
               )
             }
 
-            const { result, text: body, upgrade, switch: switched } = await fetchPage(url, args.provider, signal)
+            const { result, text: body, upgrade, switch: switched } = await fetchPage(url, args.provider, signal, actions)
             // 重定向可以把请求带到另一台主机、另一条路径，而 robots 判定针对的只是
             // 原地址。落点与请求地址不一致时再判一次，不把越界页面的正文交给模型。
             if (respectRobots && result.finalUrl && result.finalUrl !== url) {
               const landedVerdict = await ctx.robots.check(result.finalUrl, signal)
               if (!landedVerdict.allowed) {
-                seen.set(url, '被重定向到 robots 不允许的地址')
+                seen.set(seenKey, '被重定向到 robots 不允许的地址')
                 return (
                   `${url}\n该地址被重定向到 ${result.finalUrl}，而 robots.txt 拒绝该落点` +
                   `（${landedVerdict.pattern ?? landedVerdict.reason}）。本工具不会绕过站点声明的访问限制，正文未返回。`
@@ -393,11 +455,12 @@ export function apply(ctx: Context, config: Config): void {
               }
             }
             const notes = [
+              actions ? '已用本机 Chrome 执行交互动作后抽取\n' : '',
               switched ? `默认后端抓取失败，已改用 ${switched} 重抓\n` : '',
               upgrade ? `正文过少或被拦截，已改用 ${upgrade} 重抓\n` : '',
             ].join('')
             if (isBlockedPage(body)) {
-              seen.set(url, '被站点拦截：返回验证 / 登录页')
+              seen.set(seenKey, '被站点拦截：返回验证 / 登录页')
               return (
                 `${notes}抓取被站点拦截：返回的是验证 / 登录页面，而不是正文，本工具不会绕过。\n${url}\n` +
                 `页面提示：${body.replace(/\s+/gu, ' ').trim().slice(0, 120)}\n` +
@@ -405,7 +468,7 @@ export function apply(ctx: Context, config: Config): void {
               )
             }
             if (isEmptyPage(body)) {
-              seen.set(url, '正文为空')
+              seen.set(seenKey, '正文为空')
               return (
                 `${notes}HTTP ${result.status} ${result.contentType ?? ''}，但正文为空。\n${url}\n` +
                 '页面依赖脚本渲染而抓取时仍为空白，或该地址本身没有内容。' +
@@ -414,7 +477,7 @@ export function apply(ctx: Context, config: Config): void {
             }
             const text = body.length > limit ? `${body.slice(0, limit)}\n[已截断]` : body
             const head = `${notes}HTTP ${result.status} ${result.contentType ?? ''}`
-            seen.set(url, `${text.length} 字符`)
+            seen.set(seenKey, `${text.length} 字符`)
             return `${head}\n\n${text}`
           },
         }),

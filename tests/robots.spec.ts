@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseRobots, pickGroup, matchPath } from '../packages/web/robots/src/index.ts'
+import { parseRobots, parseSitemaps, pickGroup, matchPath } from '../packages/web/robots/src/index.ts'
 
 const ZHIPIN = `User-agent: *
 Disallow: /*?query=*
@@ -103,4 +103,18 @@ test('robots 拉取失败只缓存一小会儿，抖动恢复后能重新判定'
   } finally {
     globalThis.fetch = original
   }
+})
+
+test('提取 robots.txt 里声明的 Sitemap 地址，与分组无关', () => {
+  const text = `User-agent: *
+Disallow: /private
+Sitemap: https://example.com/sitemap.xml
+Sitemap: https://example.com/news-sitemap.xml # 新闻
+# Sitemap: https://example.com/commented.xml
+`
+  assert.deepEqual(parseSitemaps(text), [
+    'https://example.com/sitemap.xml',
+    'https://example.com/news-sitemap.xml',
+  ])
+  assert.deepEqual(parseSitemaps('User-agent: *\nDisallow:'), [])
 })

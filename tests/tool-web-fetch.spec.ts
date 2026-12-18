@@ -7,7 +7,7 @@ import ToolsPlugin from '@coridis/tools'
 import WebPlugin from '../packages/web/web/src/index.ts'
 import RobotsPlugin from '../packages/web/robots/src/index.ts'
 import CheerioParser from '../packages/html/html-cheerio/src/index.ts'
-import { apply as applyWebTool, originalImageUrl } from '../packages/web/tool-web/src/index.ts'
+import { apply as applyWebTool, largerImageUrl } from '../packages/web/tool-web/src/index.ts'
 import LlmRuntime from '@coridis/llm'
 import { isAuxiliary } from '@coridis/llm'
 
@@ -606,24 +606,21 @@ test('显式指定 provider 重抓同一地址不受默认抓取的去重记录�
   assert.equal(stubCalls, 1)
 })
 
-test('originalImageUrl 把新浪图床缩略图路径换成原图，其余地址原样放弃', () => {
+test("largerImageUrl 把新浪图床缩略图路径换成 mw690，其余地址原样放弃", () => {
   assert.equal(
-    originalImageUrl('http://wx1.sinaimg.cn/middle/0084IxUXly1ijlfivy7c4j30u01hctrx.jpg'),
-    'http://wx1.sinaimg.cn/large/0084IxUXly1ijlfivy7c4j30u01hctrx.jpg',
+    largerImageUrl("http://wx1.sinaimg.cn/middle/0084IxUXly1ijlfivy7c4j30u01hctrx.jpg"),
+    "http://wx1.sinaimg.cn/mw690/0084IxUXly1ijlfivy7c4j30u01hctrx.jpg",
   )
   assert.equal(
-    originalImageUrl('https://wx2.sinaimg.cn/thumbnail/abc.jpg'),
-    'https://wx2.sinaimg.cn/large/abc.jpg',
+    largerImageUrl("https://wx2.sinaimg.cn/thumbnail/abc.jpg"),
+    "https://wx2.sinaimg.cn/mw690/abc.jpg",
   )
-  assert.equal(
-    originalImageUrl('https://wx1.sinaimg.cn/mw1024/abc.jpg'),
-    'https://wx1.sinaimg.cn/large/abc.jpg',
-  )
-  assert.equal(originalImageUrl('https://wx1.sinaimg.cn/large/abc.jpg'), undefined)
-  assert.equal(originalImageUrl('https://example.com/middle/abc.jpg'), undefined)
-})
+  assert.equal(largerImageUrl("https://wx1.sinaimg.cn/mw690/abc.jpg"), undefined)
+  assert.equal(largerImageUrl("https://wx1.sinaimg.cn/large/abc.jpg"), undefined)
+  assert.equal(largerImageUrl("https://example.com/middle/abc.jpg"), undefined)
+});
 
-test('抓取图床缩略图时自动改抓原图再识图', async () => {
+test('抓取图床缩略图时自动改抓 mw690 大图再识图', async () => {
   const ctx = new Context()
   await ctx.plugin(ToolsPlugin, {})
   await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
@@ -673,12 +670,12 @@ test('抓取图床缩略图时自动改抓原图再识图', async () => {
   assert.match(content, /来自宇宙的锦鲤/)
   assert.deepEqual(seenUrls, [
     'http://wx1.sinaimg.cn/middle/0084IxUXly1ijlfivy7c4j30u01hctrx.jpg',
-    'http://wx1.sinaimg.cn/large/0084IxUXly1ijlfivy7c4j30u01hctrx.jpg',
+    'http://wx1.sinaimg.cn/mw690/0084IxUXly1ijlfivy7c4j30u01hctrx.jpg',
   ])
-  assert.equal(imageParts[0]!.data, 'AAAA'.repeat(10), '识图应使用原图字节')
+  assert.equal(imageParts[0]!.data, 'AAAA'.repeat(10), '识图应使用大图字节')
 })
 
-test('原图抓不到或更小时保留缩略图识图', async () => {
+test('大图抓不到或更小时保留缩略图识图', async () => {
   const ctx = new Context()
   await ctx.plugin(ToolsPlugin, {})
   await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
@@ -703,7 +700,7 @@ test('原图抓不到或更小时保留缩略图识图', async () => {
     id: 'stub',
     available: () => true,
     fetch: async (request) => {
-      if (request.url.includes('/large/')) throw new Error('404')
+      if (request.url.includes('/mw690/')) throw new Error('404')
       return {
         url: request.url,
         status: 200,
@@ -724,4 +721,47 @@ test('原图抓不到或更小时保留缩略图识图', async () => {
   )
   assert.match(String(outcome[0]?.content ?? ''), /图中文字/)
   assert.equal(imageParts[0]!.data, 'AAAA')
+})
+
+test('识图超时按 recognizeTimeoutMs 计时，不共用 timeoutMs', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'fake' })
+
+  let aborted = false
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: async function* (_request, signal) {
+      await new Promise<void>((resolve) => {
+        signal.addEventListener('abort', () => {
+          aborted = true
+          resolve()
+        })
+      })
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  applyWebTool(ctx, { fetch: true, respectRobots: false, timeoutMs: 30_000, recognizeTimeoutMs: 50 })
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'image/png',
+      text: '',
+      image: { mediaType: 'image/png', data: 'AAAA' },
+    }),
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/a.png' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.equal(aborted, true, '识图请求应在 recognizeTimeoutMs 后取消')
+  assert.equal(outcome[0]?.isError, true, content)
 })

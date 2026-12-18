@@ -37,6 +37,8 @@ export interface Config {
   thinTextChars?: number
   /** 抓取图片地址时是否调用当前会话模型读取图上的文字。 */
   recognizeImages?: boolean
+  /** 单次识图超时（ms）；独立于 `timeoutMs`，识图比抓取慢得多。 */
+  recognizeTimeoutMs?: number
 }
 
 export const Config: z<Config> = z.object({
@@ -46,6 +48,7 @@ export const Config: z<Config> = z.object({
   respectRobots: z.boolean().default(true),
   thinTextChars: z.number().step(1).min(0).default(400),
   recognizeImages: z.boolean().default(true),
+  recognizeTimeoutMs: z.number().step(1).min(1).default(60_000),
 })
 
 /** 正文区配图清单的上限：图片多由头像、图标堆出来，全列会淹没正文。 */
@@ -205,13 +208,14 @@ function parseActions(raw: FetchArgs['actions']): WebFetchAction[] | undefined {
 }
 
 /**
- * 图床缩略图地址 → 原图地址。
+ * 图床缩略图地址 → 同一张图的更大尺寸地址。
  *
  * 新浪图床（`*.sinaimg.cn`）把尺寸写在路径第一段：`/middle/` 是 388×690 的缩略图，
- * `/large/` 是原图。页面通常只嵌缩略图，模型读小字会把中文昵称认错，因此抓图片时
- * 改抓原图，再交给识图。
+ * 页面通常只嵌缩略图，小字会被模型读错。这里升到 `/mw690/`（690×1227）：
+ * 实测两张粉丝榜海报在 mw690 下中文昵称全部读对，而 `/large/` 原图约 1.6 MB，
+ * base64 后 2 MB 以上，识图单张就要 20 秒以上，并发时直接撞上工具超时。
  */
-export function originalImageUrl(url: string): string | undefined {
+export function largerImageUrl(url: string): string | undefined {
   let parsed: URL
   try {
     parsed = new URL(url)
@@ -219,11 +223,11 @@ export function originalImageUrl(url: string): string | undefined {
     return undefined
   }
   if (!/\.sinaimg\.cn$/i.test(parsed.hostname)) return undefined
-  const match = /^\/(?:thumbnail|small|bmiddle|middle|thumb150|square|orj360|orj480|orj1080|mw690|mw1024|mw2000)(\/.+)$/i.exec(
+  const match = /^\/(?:thumbnail|small|bmiddle|middle|thumb150|square|orj360|orj480)(\/.+)$/i.exec(
     parsed.pathname,
   )
   if (!match) return undefined
-  parsed.pathname = `/large${match[1]}`
+  parsed.pathname = `/mw690${match[1]}`
   return parsed.toString()
 }
 
@@ -236,6 +240,7 @@ export function apply(ctx: Context, config: Config): void {
   const thinTextChars = config.thinTextChars ?? 400
   const limit = config.fetchMaxOutputChars ?? 30_000
   const recognizeImages = config.recognizeImages !== false
+  const recognizeTimeoutMs = config.recognizeTimeoutMs ?? 60_000
   /** 正在跑的会话句柄：识图要沿用它的 provider 与模型，而不是写死某个后端。 */
   let active: Agent | undefined
   /**
@@ -282,8 +287,11 @@ export function apply(ctx: Context, config: Config): void {
       ],
       maxTokens: 2048,
     })
+    // 识图比抓取慢得多（一张 690 宽的长图要 10～20 秒），不能共用 30 秒的抓取预算；
+    // 调用方取消时仍要跟着取消。
+    const visionSignal = AbortSignal.any([signal, AbortSignal.timeout(recognizeTimeoutMs)])
     let text = ''
-    for await (const chunk of llm.stream(request as never, signal)) {
+    for await (const chunk of llm.stream(request as never, visionSignal)) {
       if (chunk.type === 'text-delta') text += chunk.text ?? ''
     }
     const trimmed = text.trim()
@@ -291,20 +299,20 @@ export function apply(ctx: Context, config: Config): void {
     return trimmed
   }
 
-  /** 把图片结果升级成同一图床的原图；取不到、没更大或 robots 不允许时保留缩略图。 */
+  /** 把图片结果升级成同一图床的更大尺寸图；取不到、没更大或 robots 不允许时保留缩略图。 */
   const upgradeImage = async (
     result: WebFetchResult,
     url: string,
     signal: AbortSignal,
   ): Promise<WebFetchResult> => {
-    const original = originalImageUrl(url)
-    if (!original || original === url) return result
+    const larger = largerImageUrl(url)
+    if (!larger || larger === url) return result
     if (respectRobots) {
-      const verdict = await ctx.robots.check(original, signal)
+      const verdict = await ctx.robots.check(larger, signal)
       if (!verdict.allowed) return result
     }
     try {
-      const bigger = await ctx.web.fetch({ url: original }, signal)
+      const bigger = await ctx.web.fetch({ url: larger }, signal)
       if (bigger.image && bigger.image.data.length > (result.image?.data.length ?? 0)) return bigger
     } catch (error) {
       if (signal.aborted) throw error
@@ -647,7 +655,7 @@ export function apply(ctx: Context, config: Config): void {
               if (!recognizeImages) {
                 return `${url}\n该地址返回一张图片（${result.image.mediaType}），识图已关闭，未读取图中文字。`
               }
-              const recognized = await recognize(result.image, result.finalUrl || url, signal)
+              const recognized = await recognize(result.image, result.finalUrl || url, exec.signal)
               const marked = recognized.length > limit ? `${recognized.slice(0, limit)}\n[已截断]` : recognized
               const head = `HTTP ${result.status} ${result.image.mediaType}（图片，已用当前模型识别图中文字）`
               seen.set(seenKey, `${marked.length} 字符（识图）`)

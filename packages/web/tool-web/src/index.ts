@@ -141,6 +141,16 @@ export function isBlockedPage(text: string): boolean {
   return BLOCKED.test(text.slice(0, 400))
 }
 
+/**
+ * 站点返回的通用错误页判定，例如 YouTube 的 `/videos` 经渲染后端拿到的
+ * `Error 401 (Bad Request)!!1`。错误页整页很短、开头就是错误标记；
+ * 搜索页开头偶尔也带这个片段，但后面有实际结果，按正文长度排掉。
+ */
+export function isErrorPage(text: string): boolean {
+  if (contentChars(text) >= 1_000) return false
+  return /Error 401 \(Bad Request\)|\*\*401\.\*\* That['’]s an error/i.test(text.slice(0, 400))
+}
+
 /** 抓到 200 但正文为空：SPA 还没挂载或页面自行跳走，等同于没抓到。 */
 export function isEmptyPage(text: string): boolean {
   return contentChars(text) === 0
@@ -372,9 +382,9 @@ export function apply(ctx: Context, config: Config): void {
       (isHtml(result.contentType, result.text)
         ? looksShell(result.text, text, thinTextChars)
         : contentChars(text) < thinTextChars)
-    // 拦截页同样要升级：UNESCO 那类站点直连就能拿到 200 的验证页，
+    // 拦截页与站点错误页同样要升级：UNESCO 那类站点直连就能拿到 200 的验证页，
     // 正文「够长」不算空壳，但把「请稍候…」交回给模型毫无用处。
-    const blocked = isBlockedPage(text)
+    const blocked = isBlockedPage(text) || isErrorPage(text)
     if (!shell && !blocked) return { result, text, extras, switch: fallback }
 
     // 按 UPGRADE_ORDER 依次试，取第一个能给出更完整正文的后端；失败过的后端不再问一遍。
@@ -385,7 +395,7 @@ export function apply(ctx: Context, config: Config): void {
         const rendered = await ctx.web.fetch({ url, provider: renderer.id }, signal)
         const { body: renderedText, extras: renderedExtras } = await toText(rendered, rendered.finalUrl || url)
         // 重抓也拿不到更完整的内容时换下一个，不假装升级成功
-        if (isBlockedPage(renderedText)) continue
+        if (isBlockedPage(renderedText) || isErrorPage(renderedText)) continue
         if (contentChars(renderedText) <= contentChars(text) && !blocked) continue
         return {
           result: rendered,
@@ -546,7 +556,9 @@ export function apply(ctx: Context, config: Config): void {
             // 一次 Firecrawl 计费调用，而模型重抓同一地址时这两样都是纯浪费。
             // 失败同样记账：拦截与空页不会因为重试而改变。
             // 带 actions 的抓取与普通抓取结果不同（可能展开了隐藏内容），不共用同一条记录。
-            const seenKey = actions ? `${url}\u0000${JSON.stringify(actions)}` : url
+            // 显式指定 provider 时各自记账：默认抓取可能只拿到直连的空壳，
+            // 模型改 provider 重抓同一地址时不该被「本轮已抓过」拦回去。
+            const seenKey = `${args.provider ?? ''}\u0000${actions ? JSON.stringify(actions) : ''}\u0000${url}`
             const before = seen.get(seenKey)
             if (before !== undefined) {
               return (
@@ -590,6 +602,15 @@ export function apply(ctx: Context, config: Config): void {
               const head = `HTTP ${result.status} ${result.image.mediaType}（图片，已用当前模型识别图中文字）`
               seen.set(seenKey, `${marked.length} 字符（识图）`)
               return `${head}\n\n${marked}`
+            }
+            if (isErrorPage(body)) {
+              seen.set(seenKey, '站点返回错误页')
+              return (
+                `${notes}抓取失败：站点返回的是错误页，而不是正文。\n${url}\n` +
+                `页面提示：${body.replace(/\s+/gu, ' ').trim().slice(0, 120)}\n` +
+                '换抓取后端重试同一地址通常仍是同一错误页。可改用 web_search 找同主题的其他来源，' +
+                '或换同一数据在别的站点上的公开页面（例如频道统计站的榜单页）。'
+              )
             }
             if (isBlockedPage(body)) {
               seen.set(seenKey, '被站点拦截：返回验证 / 登录页')

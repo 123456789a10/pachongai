@@ -105,6 +105,58 @@ test('robots 拉取失败只缓存一小会儿，抖动恢复后能重新判定'
   }
 })
 
+test('本机读不到 robots.txt 时改由远端后端代读，规则仍按同一套判定', async () => {
+  const { Context } = await import('@deepseek-ai/cordis')
+  const RobotsPlugin = (await import('../packages/web/robots/src/index.ts')).default
+  const WebPlugin = (await import('../packages/web/web/src/index.ts')).default
+  const ctx = new Context()
+  await ctx.plugin(WebPlugin, { fetchProvider: 'firecrawl' })
+  await ctx.plugin(RobotsPlugin, {})
+  ctx.web.registerFetchProvider({
+    id: 'firecrawl',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      text: 'User-agent: *\nDisallow: /private\nAllow: /videos',
+    }),
+  })
+
+  const original = globalThis.fetch
+  globalThis.fetch = (async () => {
+    throw new Error('network jitter')
+  }) as typeof fetch
+  try {
+    const blocked = await ctx.robots.check('https://www.youtube.com/private')
+    assert.equal(blocked.reason, 'disallowed')
+    assert.equal(blocked.allowed, false)
+    const allowed = await ctx.robots.check('https://www.youtube.com/videos')
+    assert.equal(allowed.reason, 'allowed')
+    assert.equal(allowed.cached, true)
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('本机读不到 robots.txt 且远端也没有可选后端时仍判为不可用', async () => {
+  const { Context } = await import('@deepseek-ai/cordis')
+  const RobotsPlugin = (await import('../packages/web/robots/src/index.ts')).default
+  const ctx = new Context()
+  await ctx.plugin(RobotsPlugin, {})
+
+  const original = globalThis.fetch
+  globalThis.fetch = (async () => {
+    throw new Error('network jitter')
+  }) as typeof fetch
+  try {
+    const verdict = await ctx.robots.check('https://www.youtube.com/videos')
+    assert.equal(verdict.reason, 'robots-unavailable')
+    assert.equal(verdict.allowed, false)
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
 test('提取 robots.txt 里声明的 Sitemap 地址，与分组无关', () => {
   const text = `User-agent: *
 Disallow: /private

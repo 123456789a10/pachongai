@@ -652,6 +652,31 @@ robots 判定与计划白名单都针对请求地址，而抓取会跟随重定�
 `agent/status` 回到 `running` 时清空。部分路径禁止（模式不是 `/`）不广播，
 仍按原来的提示引导改抓同站允许的分类页或详情页。
 
+### robots.txt 远端代读
+
+本机网络会因出口限制连不上部分站点（实测 youtube.com、vidiq.com、google.com 等
+DNS 或 TLS 失败），`ctx.robots` 直连 `<origin>/robots.txt` 超时后判为
+`robots-unavailable` 并按 `onError: 'deny'` 拒绝，导致这些站点上 robots 明确允许的
+页面（如 YouTube `/videos`）一次都抓不到。v2 跑分两道 YouTube 题都死在这一步。
+
+`RobotsPolicy.load()` 在本机 `fetch` 网络异常时，若 `ctx.web` 注册了可用的
+`firecrawl` 后端，就用它读取同一份 `robots.txt`（`ctx.web.fetch({ url, provider })`），
+拿到文本后仍交给 `parseRobots` / `parseSitemaps` 按同一套 RFC 9309 规则判定并缓存；
+远端也失败或解析不出规则时才判为不可用。内置 20 秒超时，调用方已取消时不再连远端。
+不用 `http`（即本机网络）与 DeepSeek Fetch API（实测对 robots.txt 返回 404）。
+
+### 站点返回的错误页
+
+YouTube 的 `/videos` 页经 Firecrawl 返回 HTTP 200，但正文是
+`Error 401 (Bad Request)!!1` 错误页（408 字），此前会被当成正常正文交回。
+`web_fetch` 新增 `isErrorPage()`：正文开头 400 字匹配 `Error 401 (Bad Request)` /
+`**401.** That's an error`，且正文不足 1000 字时判为站点错误页，按失败回执并提示
+换来源或同数据的公开统计页；搜索页开头偶尔也带该片段，但后面有实际结果（实测
+9500 字），按字数排掉不误伤。
+
+同一地址重复抓取的去重键也纳入 `provider`：默认抓取只拿到直连空壳时，模型显式换
+`provider=firecrawl` 重抓同一地址不再被「本轮已抓过」拦住。
+
 ### 计费保护与重复抓取
 
 Firecrawl 按次计费，额度按账号计。实测一轮 7 题跑分里，同一轮任务有 34% 的抓取
@@ -822,10 +847,10 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果、默认后端失败后按成本顺序换后端、失败过的后端不重复询问、`actions` 交给 chrome 后端并按 URL + actions 分开记账 |
 | `tests/web-search-parallel.spec.ts` | 工具超时保留已拿到的结果、调用方取消整批作废 |
 | `tests/web-search-tool.spec.ts` | 工具层：多词合并、整串去重、只换数字的检索拦截、整站 robots 标注与跨轮清空、总量上限、超时不记账、无可用后端时说明配置问题 |
-| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、同地址二次抓取只回指针、不同地址各自交回、页面图片清单、图片地址识图与关闭开关、outline 遇图片报错 |
+| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、同地址二次抓取只回指针、不同地址各自交回、页面图片清单、图片地址识图与关闭开关、outline 遇图片报错、YouTube 401 错误页判失败且不误伤搜索页、显式换 provider 重抓不受默认去重拦截 |
 | `tests/web-render-chrome.spec.ts` | Chrome 参数构造、CDP 模式不带 `--dump-dom` / `--virtual-time-budget` / `--timeout`、点击展开与滚动触发懒加载后导出 DOM |
 | `tests/tool-sitemap.spec.ts` | `sitemapindex` / `urlset` 与 CDATA / 实体解析、robots 声明发现与过滤、`path_prefix` 与 `max_urls` 截断、整站 robots 拒绝、`include_disallowed` 保留 |
-| `tests/robots.spec.ts` | RFC 9309 判定、`Sitemap:` 声明提取 |
+| `tests/robots.spec.ts` | RFC 9309 判定、`Sitemap:` 声明提取、本机失败时远端代读 robots.txt 与无远端时仍判不可用 |
 | `tests/web-search-multi.spec.ts` | 多搜索后端：歧义、配置优先、请求级覆盖、dispose、重复 id、接缝截断、失败切换、取消不切换、工具切换 |
 | `tests/search-probe.mjs` | 真实 Key 的联调脚本，保持辅助脚本命名 |
 

@@ -635,6 +635,9 @@ importers:
 
   packages/web/robots:
     dependencies:
+      '@coridis/web':
+        specifier: workspace:*
+        version: link:../web
       '@deepseek-ai/schemastery':
         specifier: ^3.18.5
         version: 3.18.5

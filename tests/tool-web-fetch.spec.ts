@@ -536,3 +536,72 @@ test('识图沿用当前会话的 provider 与模型，而不是默认 provider'
   assert.equal(requests[0]!.provider, 'session')
   assert.equal(requests[0]!.model, 'session-model')
 })
+
+test('YouTube 的 Error 401 错误页判为失败，不当成正文交回', async () => {
+  const { register, run } = await setup()
+  register(stubProvider({
+    contentType: 'text/markdown',
+    text:
+      'Error 401 (Bad Request)!!1\n\n**401.** That’s an error.\n\n' +
+      'The server cannot process the request because it is malformed. It should not be retried. That’s all we know.',
+  }))
+
+  const content = await run('https://www.youtube.com/@NGCTaiwan/videos')
+  assert.match(content, /抓取失败：站点返回的是错误页/)
+  assert.match(content, /重试同一地址通常仍是同一错误页/)
+  assert.doesNotMatch(content, /^HTTP 200/)
+})
+
+test('带 401 片段但正文有实际结果的搜索页不判为错误页', async () => {
+  const { register, run } = await setup()
+  const rows = Array.from({ length: 40 }, (_, i) => `- 视频 ${i} 《台灣菁英戰士：陸戰蛙人》 9.8M views`).join('\n')
+  register(stubProvider({
+    contentType: 'text/markdown',
+    text: `Error 401 (Bad Request)!!1\n\n**401.** That’s an error.\n\n${rows}`,
+  }))
+
+  const content = await run('https://www.youtube.com/@NGCTaiwan/search?query=蛙人')
+  assert.match(content, /^HTTP 200/)
+  assert.match(content, /陸戰蛙人/)
+})
+
+test('显式指定 provider 重抓同一地址不受默认抓取的去重记录影响', async () => {
+  let stubCalls = 0
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: false })
+  ctx.web.registerFetchProvider(stubProvider({
+    contentType: 'text/markdown',
+    text: '# 频道首页\n\n最新视频列表与简介，正文内容充足。'.repeat(30),
+  }))
+  ctx.web.registerFetchProvider({
+    id: 'firecrawl',
+    available: () => true,
+    fetch: async (request) => {
+      stubCalls += 1
+      return {
+        url: request.url,
+        status: 200,
+        contentType: 'text/markdown',
+        text: '# 统计页\n\n播放量最高：陆战蛙人 9.8M views',
+      }
+    },
+  })
+
+  const call = (args: Record<string, unknown>) =>
+    ctx.tools.execute([{ id: 'c1', name: 'web_fetch', arguments: args }], {}).then((o) => String(o[0]?.content ?? ''))
+
+  const first = await call({ url: 'https://vidiq.com/youtube-stats/channel/@ngctaiwan/' })
+  assert.match(first, /频道首页/)
+  const second = await call({ url: 'https://vidiq.com/youtube-stats/channel/@ngctaiwan/', provider: 'firecrawl' })
+  assert.match(second, /陆战蛙人/)
+  assert.ok(!second.includes('本轮已抓过'))
+  assert.equal(stubCalls, 1)
+
+  const again = await call({ url: 'https://vidiq.com/youtube-stats/channel/@ngctaiwan/', provider: 'firecrawl' })
+  assert.match(again, /本轮已抓过/)
+  assert.equal(stubCalls, 1)
+})

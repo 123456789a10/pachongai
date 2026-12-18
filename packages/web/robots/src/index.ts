@@ -8,6 +8,7 @@
  */
 
 import { Service, type Context } from '@deepseek-ai/cordis'
+import type {} from '@coridis/web'
 import z from '@deepseek-ai/schemastery'
 
 declare module '@deepseek-ai/cordis' {
@@ -177,6 +178,17 @@ interface CacheEntry {
 /** 拉取失败（5xx / 网络错误）的缓存时长：远短于成功结果，给抖动留出恢复机会。 */
 const UNAVAILABLE_TTL_MS = 30_000
 
+/**
+ * 本机读取 robots.txt 网络失败时，改由这个远端抓取后端代读。
+ *
+ * 只用 Firecrawl：它自带出口，本机连不上的站点它常常连得上；DeepSeek Fetch API
+ * 实测对 robots.txt 返回 404，本机 Chrome 走的是同一条网络，也到不了。
+ */
+const REMOTE_ROBOTS_PROVIDER = 'firecrawl'
+
+/** 远端代读 robots.txt 的超时：Firecrawl 排队渲染，比本机直连慢。 */
+const REMOTE_ROBOTS_TIMEOUT_MS = 20_000
+
 /** robots.txt 策略服务。 */
 export class RobotsPolicy extends Service {
   static Config = Config
@@ -208,8 +220,7 @@ export class RobotsPolicy extends Service {
       return { allowed: false, reason: 'unsupported-scheme' }
     }
 
-    const signature = AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(this.timeoutMs)])
-    const { groups, unavailable, cached, robotsUrl } = await this.load(target.origin, signature)
+    const { groups, unavailable, cached, robotsUrl } = await this.load(target.origin, signal)
 
     if (unavailable) {
       return {
@@ -248,8 +259,7 @@ export class RobotsPolicy extends Service {
     if (target.protocol !== 'http:' && target.protocol !== 'https:') {
       return { sitemaps: [], robotsUrl: '' }
     }
-    const signature = AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(this.timeoutMs)])
-    const loaded = await this.load(target.origin, signature)
+    const loaded = await this.load(target.origin, signal)
     // 相对地址按站点 origin 解析；非法值与其它主机留给调用方判断
     const sitemaps = loaded.sitemaps.flatMap((value) => {
       try {
@@ -263,7 +273,7 @@ export class RobotsPolicy extends Service {
 
   private async load(
     origin: string,
-    signal: AbortSignal,
+    signal?: AbortSignal,
   ): Promise<{ groups: readonly RobotsGroup[]; sitemaps: readonly string[]; unavailable: boolean; cached: boolean; robotsUrl: string }> {
     const robotsUrl = `${origin}/robots.txt`
     const hit = this.cache.get(origin)
@@ -275,9 +285,10 @@ export class RobotsPolicy extends Service {
       return { groups: hit.groups, sitemaps: hit.sitemaps, unavailable: hit.unavailable, cached: true, robotsUrl }
     }
 
+    const local = AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(this.timeoutMs)])
     try {
       const response = await fetch(robotsUrl, {
-        signal,
+        signal: local,
         redirect: 'follow',
         headers: { 'user-agent': this.userAgent },
       })
@@ -295,8 +306,38 @@ export class RobotsPolicy extends Service {
       this.cache.set(origin, { groups, sitemaps, at: Date.now(), unavailable: false })
       return { groups, sitemaps, unavailable: false, cached: false, robotsUrl }
     } catch {
+      // 本机网络到不了站点时，远端后端可能读得到同一份 robots.txt（例如本机连不上
+      // youtube.com，Firecrawl 的出口连得上）。拿到文本仍按同一套规则判定，
+      // 不改变 robots 语义；远端也失败或读不到规则时仍判为不可用。
+      // 调用方已取消时不再多等一轮。
+      if (!signal?.aborted) {
+        const remoteText = await this.loadRemote(robotsUrl, signal)
+        if (remoteText !== undefined) {
+          const groups = parseRobots(remoteText)
+          if (groups.length > 0) {
+            const sitemaps = parseSitemaps(remoteText)
+            this.cache.set(origin, { groups, sitemaps, at: Date.now(), unavailable: false })
+            return { groups, sitemaps, unavailable: false, cached: false, robotsUrl }
+          }
+        }
+      }
       this.cache.set(origin, { groups: [], sitemaps: [], at: Date.now(), unavailable: true })
       return { groups: [], sitemaps: [], unavailable: true, cached: false, robotsUrl }
+    }
+  }
+
+  /** 经远端抓取后端读取 robots.txt；没有可用后端或读取失败时返回 undefined。 */
+  private async loadRemote(robotsUrl: string, signal?: AbortSignal): Promise<string | undefined> {
+    const web = this.ctx.get('web')
+    if (!web) return undefined
+    const provider = web.fetchProviders().find((item) => item.id === REMOTE_ROBOTS_PROVIDER)
+    if (!provider?.available()) return undefined
+    const timeout = AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(REMOTE_ROBOTS_TIMEOUT_MS)])
+    try {
+      const result = await web.fetch({ url: robotsUrl, provider: REMOTE_ROBOTS_PROVIDER }, timeout)
+      return result.text
+    } catch {
+      return undefined
     }
   }
 }

@@ -49,6 +49,10 @@
   base64 放进 `WebFetchResult.image`；`web_fetch` 用当前会话的 provider 与模型发一次
   带图片内容块的内部请求（打 `markAuxiliary` 标记），把转写出的图中文字作为正文返回。
   识图请求的增量不发成 `llm/delta`，用量仍计入 `obs/llm-usage`。
+- **缩略图自动换原图**：页面常只嵌图床缩略图（如新浪图床 `/middle/` 是 388×690），
+  小字图会让模型把中文昵称认错。抓图片地址时若命中已知图床的尺寸路径，先按 robots
+  判定原图地址，再改抓原图（`/large/`，同样走默认后端）；取不到或字节不比缩略图大
+  就保留缩略图。换原图同样对显式指定 `provider` 的抓取生效。
 - `recognizeImages: false` 关闭识图，抓图片时只说明该地址是一张图片。
 - `format=outline` 遇到图片时报错并提示改用 `format=text`。
 

@@ -705,6 +705,13 @@ base64 放进 `WebFetchResult.image`（`text` 为空）；`tool-web` 的 `web_fe
 最小接法。识图请求的增量不发成 `llm/delta`，用量仍计入 `obs/llm-usage`；压缩包等
 非图片二进制仍按原错误拒绝。
 
+页面常常只嵌图床缩略图：新浪图床把尺寸写在路径第一段（`/middle/` 388×690，
+`/large/` 原图 1080×1920），页面 HTML 里根本没有原图地址。实测同一张粉丝榜海报，
+缩略图会把「来自宇宙的锦鲤」认成「来自宇宙的俊里」，换 `/large/` 后完全正确。
+`web_fetch` 因此在抓图片地址时，若命中新浪图床的尺寸路径，先按 robots 判定原图地址
+（不允许则保留缩略图），再通过 `ctx.web.fetch` 抓原图；取不到或字节不比缩略图大时
+仍用缩略图。换原图对显式 `provider` 的抓取同样生效，识图始终使用最终选中的那张。
+
 截图抓取会遇到拦截墙：Chrome 不做反爬对抗，验证中心、安全检测、扫码登录页会原样交回，
 且 `status` 恒为 200。`web_fetch` 因此在正文**开头 400 字**内匹配拦截特征
 （`人机验证`、`验证中心`、`安全检测`、`请求存在异常`、`captcha`、`扫码登录`、
@@ -847,7 +854,7 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果、默认后端失败后按成本顺序换后端、失败过的后端不重复询问、`actions` 交给 chrome 后端并按 URL + actions 分开记账 |
 | `tests/web-search-parallel.spec.ts` | 工具超时保留已拿到的结果、调用方取消整批作废 |
 | `tests/web-search-tool.spec.ts` | 工具层：多词合并、整串去重、只换数字的检索拦截、整站 robots 标注与跨轮清空、总量上限、超时不记账、无可用后端时说明配置问题 |
-| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、同地址二次抓取只回指针、不同地址各自交回、页面图片清单、图片地址识图与关闭开关、outline 遇图片报错、YouTube 401 错误页判失败且不误伤搜索页、显式换 provider 重抓不受默认去重拦截 |
+| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、同地址二次抓取只回指针、不同地址各自交回、页面图片清单、图片地址识图与关闭开关、图床缩略图换原图、outline 遇图片报错、YouTube 401 错误页判失败且不误伤搜索页、显式换 provider 重抓不受默认去重拦截 |
 | `tests/web-render-chrome.spec.ts` | Chrome 参数构造、CDP 模式不带 `--dump-dom` / `--virtual-time-budget` / `--timeout`、点击展开与滚动触发懒加载后导出 DOM |
 | `tests/tool-sitemap.spec.ts` | `sitemapindex` / `urlset` 与 CDATA / 实体解析、robots 声明发现与过滤、`path_prefix` 与 `max_urls` 截断、整站 robots 拒绝、`include_disallowed` 保留 |
 | `tests/robots.spec.ts` | RFC 9309 判定、`Sitemap:` 声明提取、本机失败时远端代读 robots.txt 与无远端时仍判不可用 |

@@ -204,6 +204,29 @@ function parseActions(raw: FetchArgs['actions']): WebFetchAction[] | undefined {
   return actions
 }
 
+/**
+ * 图床缩略图地址 → 原图地址。
+ *
+ * 新浪图床（`*.sinaimg.cn`）把尺寸写在路径第一段：`/middle/` 是 388×690 的缩略图，
+ * `/large/` 是原图。页面通常只嵌缩略图，模型读小字会把中文昵称认错，因此抓图片时
+ * 改抓原图，再交给识图。
+ */
+export function originalImageUrl(url: string): string | undefined {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return undefined
+  }
+  if (!/\.sinaimg\.cn$/i.test(parsed.hostname)) return undefined
+  const match = /^\/(?:thumbnail|small|bmiddle|middle|thumb150|square|orj360|orj480|orj1080|mw690|mw1024|mw2000)(\/.+)$/i.exec(
+    parsed.pathname,
+  )
+  if (!match) return undefined
+  parsed.pathname = `/large${match[1]}`
+  return parsed.toString()
+}
+
 /** 注册 `web_fetch`。 */
 export function apply(ctx: Context, config: Config): void {
   if (config.fetch === false) return
@@ -266,6 +289,27 @@ export function apply(ctx: Context, config: Config): void {
     const trimmed = text.trim()
     if (!trimmed) throw new Error('识图模型没有返回文字结果；可以稍后重试同一图片地址。')
     return trimmed
+  }
+
+  /** 把图片结果升级成同一图床的原图；取不到、没更大或 robots 不允许时保留缩略图。 */
+  const upgradeImage = async (
+    result: WebFetchResult,
+    url: string,
+    signal: AbortSignal,
+  ): Promise<WebFetchResult> => {
+    const original = originalImageUrl(url)
+    if (!original || original === url) return result
+    if (respectRobots) {
+      const verdict = await ctx.robots.check(original, signal)
+      if (!verdict.allowed) return result
+    }
+    try {
+      const bigger = await ctx.web.fetch({ url: original }, signal)
+      if (bigger.image && bigger.image.data.length > (result.image?.data.length ?? 0)) return bigger
+    } catch (error) {
+      if (signal.aborted) throw error
+    }
+    return result
   }
 
   /** 把页面上的图片地址变成绝对地址并去重；只保留 http(s)。 */
@@ -342,10 +386,13 @@ export function apply(ctx: Context, config: Config): void {
       const { body, extras } = await toText(result, result.finalUrl || url)
       return { result, text: body, extras }
     }
-    // 显式指定后端的调用尊重调用方，不做升级
+    // 显式指定后端的调用尊重调用方，不做升级（图床缩略图换原图除外）
     if (requested) {
       const result = await ctx.web.fetch({ url, provider: requested }, signal)
-      if (result.image) return { result, text: '', extras: [] }
+      if (result.image) {
+        const upgraded = await upgradeImage(result, result.finalUrl || url, signal)
+        return { result: upgraded, text: '', extras: [] }
+      }
       const { body, extras } = await toText(result, result.finalUrl || url)
       return { result, text: body, extras }
     }
@@ -370,7 +417,10 @@ export function apply(ctx: Context, config: Config): void {
     const fallback = used === ctx.web.defaultFetchProvider() ? undefined : used
 
     // 图片不是空壳：交给调用方识图，不换后端重抓
-    if (result.image) return { result, text: '', extras: [], switch: fallback }
+    if (result.image) {
+      const upgraded = await upgradeImage(result, result.finalUrl || url, signal)
+      return { result: upgraded, text: '', extras: [], switch: fallback }
+    }
 
     const { body: text, extras } = await toText(result, result.finalUrl || url)
     // PDF 已由直连后端抽出文字层，全文就在这里；短 PDF 不必再升级重抓

@@ -20,6 +20,17 @@ import type {} from '@coridis/llm'
 import type {} from '@coridis/system-prompt'
 import type {} from '@coridis/tools'
 
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    taskBudget: TaskBudget
+  }
+}
+
+export interface TaskBudget {
+  /** 本轮剩余毫秒数；尚未开始或未启用时为 undefined。 */
+  remaining(): number | undefined
+}
+
 export const name = 'task-budget'
 
 export const inject = ['systemPrompt', 'tools']
@@ -67,6 +78,8 @@ export function apply(ctx: Context, config: Config): void {
 
   const remaining = (): number | undefined =>
     startedAt === undefined ? undefined : totalMs - (Date.now() - startedAt)
+
+  ctx.effect(() => ctx.provide('taskBudget', { remaining }), 'task-budget:service')
 
   ctx.effect(
     () =>

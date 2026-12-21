@@ -143,5 +143,6 @@
     # 模型可用 web_fetch 打开图片地址取出图中文字（如榜单长图）；false 关闭。
     recognizeImages: true
     # 识图总预算。一张长图识图要 10～20 秒，与抓取共用的 30 秒超时不够用；
-    # 预算内最多试两次（首次六成），接口偶发挂起时还有一次机会。
-    recognizeTimeoutMs: 60000
+    # 与 timeoutMs 共用同一次调用的总时限，每次尝试用完剩余预算，
+    # 快速失败时剩余时间还够才再试一次。
+    recognizeTimeoutMs: 30000

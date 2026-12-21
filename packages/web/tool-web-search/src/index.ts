@@ -25,6 +25,15 @@ export const name = 'tool-web-search'
 
 export const inject = ['tools', 'web']
 
+/** `@coridis/task-budget` 可选提供的服务形状；该插件不在时返回 undefined。 */
+interface TaskBudgetLike {
+  remaining(): number | undefined
+}
+
+/** 一轮剩余预算低于该值时不再发起检索；再等下去只会撞上平台限时。 */
+const ANSWER_RESERVE_MS = 20_000
+const MIN_SEARCH_MS = 5_000
+
 export { Config }
 export type { Config as WebSearchConfig } from './config.js'
 
@@ -130,7 +139,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                 '或直接说明无法检索的原因。'
               )
             }
-            const deadline = AbortSignal.timeout(settings.timeoutMs)
+            const taskLeft = (ctx.get('taskBudget') as TaskBudgetLike | undefined)?.remaining()
+            const searchTimeout = taskLeft === undefined
+              ? settings.timeoutMs
+              : Math.min(settings.timeoutMs, taskLeft - ANSWER_RESERVE_MS)
+            if (taskLeft !== undefined && searchTimeout < MIN_SEARCH_MS) {
+              return (
+                '本轮剩余时间不足以完成检索，本次没有执行。' +
+                '不要再调用工具，请立即用已经拿到的信息作答；材料不足时如实说明查不到，也要给出最终回复。'
+              )
+            }
+            const deadline = AbortSignal.timeout(searchTimeout)
             const signal = AbortSignal.any([exec.signal, deadline])
             // 工具自己的超时只丢超时的那个后端，已经拿到的摘要照常交回；
             // 调用方取消（Ctrl-C、整轮预算）才整批作废。
@@ -145,7 +164,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             // 已搜过，它照做时会被告知「已经搜过」，只能空手作答。
             if (deadline.aborted && result.sources.length === 0) {
               return (
-                `检索超时（${Math.round(settings.timeoutMs / 1000)} 秒），本次没有拿到结果。\n` +
+                `检索超时（${Math.round(searchTimeout / 1000)} 秒），本次没有拿到结果。\n` +
                 '换更短的检索词再试一次，或直接用已有的信息作答；' +
                 '如果同一个词反复超时，说明该后端此刻不通，改用 web_fetch 打开已知的公开页面。'
               )

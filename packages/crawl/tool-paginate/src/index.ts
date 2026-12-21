@@ -28,6 +28,15 @@ export const name = 'tool-paginate'
 
 export const inject = ['tools', 'web', 'html', 'robots']
 
+/** `@coridis/task-budget` 可选提供的服务形状；该插件不在时返回 undefined。 */
+interface TaskBudgetLike {
+  remaining(): number | undefined
+}
+
+/** 一轮剩余预算低于该值时不再发起分页采集；再等下去只会撞上平台限时。 */
+const ANSWER_RESERVE_MS = 20_000
+const MIN_PAGINATE_MS = 5_000
+
 export interface Config {
   /** 单次调用最多翻多少页。 */
   maxPages?: number
@@ -46,7 +55,7 @@ export const Config: z<Config> = z.object({
   delayMs: z.number().step(1).min(0).default(0),
   maxRows: z.number().step(1).min(1).default(5_000),
   maxOutputChars: z.number().step(1).min(100).default(30_000),
-  timeBudgetMs: z.number().step(1).min(1_000).default(60_000),
+  timeBudgetMs: z.number().step(1).min(1_000).default(30_000),
 })
 
 interface PageStrategy {
@@ -145,7 +154,7 @@ export function apply(ctx: Context, config: Config): void {
   const delayMs = config.delayMs ?? 0
   const maxRows = config.maxRows ?? 5_000
   const maxOutputChars = config.maxOutputChars ?? 30_000
-  const timeBudgetMs = config.timeBudgetMs ?? 60_000
+  const timeBudgetMs = config.timeBudgetMs ?? 30_000
 
   /**
    * 分页抽取依赖 CSS 选择器，需要 HTML，而只回正文的后端给不了。
@@ -244,8 +253,16 @@ export function apply(ctx: Context, config: Config): void {
             Math.min(args.max_pages ?? maxPages, maxPages, planLimits.maxPages ?? Number.POSITIVE_INFINITY),
           )
           const rowCap = Math.max(1, Math.min(maxRows, planLimits.maxRows ?? Number.POSITIVE_INFINITY))
+          const taskLeft = (ctx.get('taskBudget') as TaskBudgetLike | undefined)?.remaining()
+          const timeCap = taskLeft === undefined ? timeBudgetMs : Math.min(timeBudgetMs, taskLeft - ANSWER_RESERVE_MS)
+          if (taskLeft !== undefined && timeCap < MIN_PAGINATE_MS) {
+            return (
+              `${startUrl}\n本轮剩余时间不足以完成分页采集，本次没有执行。` +
+              '不要再调用工具，请立即用已经拿到的信息作答；材料不足时如实说明查不到，也要给出最终回复。'
+            )
+          }
           const deadline = Math.min(
-            Date.now() + timeBudgetMs,
+            Date.now() + timeCap,
             planLimits.timeBudgetMs ? Date.now() + Math.max(1, planLimits.timeBudgetMs) : Number.POSITIVE_INFINITY,
           )
           const fields = args.fields ?? {}

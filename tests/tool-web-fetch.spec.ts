@@ -1048,7 +1048,7 @@ test('识图失败后同一轮再次请求同一图片地址不再重新识图�
   assert.equal(calls, 2)
 })
 
-test('识图两次尝试的时限不相等：首次拿六成预算，第二次用剩余预算', async () => {
+test('识图每次尝试用完剩余预算，等满就结束不再重试', async () => {
   const ctx = new Context()
   await ctx.plugin(ToolsPlugin, {})
   await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
@@ -1087,9 +1087,51 @@ test('识图两次尝试的时限不相等：首次拿六成预算，第二次�
     {},
   )
   assert.equal(outcome[0]?.isError, true)
+  assert.equal(timeouts.length, 1, '等到超时后剩余预算已用完，不再重试')
+  assert.ok(timeouts[0]! >= 900, `首次应等待接近全部识图预算，实际 ${timeouts[0]}ms`)
+})
+
+test('识图第一次快速失败时用剩余预算再试一次', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'fake' })
+
+  const timeouts: number[] = []
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: async function* (_request, signal) {
+      const started = Date.now()
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 200)
+      })
+      timeouts.push(Date.now() - started)
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  applyWebTool(ctx, { fetch: true, respectRobots: false, timeoutMs: 30_000, recognizeTimeoutMs: 1000 })
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'image/png',
+      text: '',
+      image: { mediaType: 'image/png', data: 'AAAA' },
+    }),
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/a.png' } }],
+    {},
+  )
+  assert.equal(outcome[0]?.isError, true)
   assert.equal(timeouts.length, 2)
-  assert.ok(timeouts[0]! >= 500, `首次应接近六成预算，实际 ${timeouts[0]}ms`)
-  assert.ok(timeouts[1]! >= 250, `第二次应接近剩余四成预算，实际 ${timeouts[1]}ms`)
+  assert.ok(timeouts[0]! < 400, `第一次应很快返回，实际 ${timeouts[0]}ms`)
+  assert.ok(timeouts[1]! < 1000, `第二次应只用剩余预算，实际 ${timeouts[1]}ms`)
 })
 
 test('识图第一次没有返回文字时会自动重试一次，成功即正常返回', async () => {
@@ -1243,8 +1285,7 @@ test('图片地址不走文本化后端，即使显式指定 firecrawl 也直连
   assert.ok(!content.includes('0.825'), content)
 })
 
-test('识图提示要求图表逐点列出横轴刻度与各系列取值', async () => {
-  const ctx = new Context()
+test('识图提示要求图表逐点列出横轴刻度与各系列取值', async () => {  const ctx = new Context()
   await ctx.plugin(ToolsPlugin, {})
   await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
   await ctx.plugin(RobotsPlugin, {})
@@ -1280,4 +1321,121 @@ test('识图提示要求图表逐点列出横轴刻度与各系列取值', async
   assert.equal(prompts.length, 1)
   assert.match(prompts[0]!, /横轴刻度/)
   assert.match(prompts[0]!, /逐行给出/)
+})
+
+test('识图失败后换 provider 重抓同一图片地址也不重新识图', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'fake' })
+
+  let calls = 0
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: async function* () {
+      calls += 1
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  applyWebTool(ctx, { fetch: true, respectRobots: false, recognizeTimeoutMs: 100 })
+
+  const imageProvider = (id: string): WebFetchProvider => ({
+    id,
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'image/png',
+      text: '',
+      image: { mediaType: 'image/png', data: 'AAAA' },
+    }),
+  })
+  ctx.web.registerFetchProvider(imageProvider('stub'))
+  ctx.web.registerFetchProvider(imageProvider('firecrawl'))
+
+  const call = (args: Record<string, unknown>) =>
+    ctx.tools.execute([{ id: 'c1', name: 'web_fetch', arguments: args }], {})
+
+  const first = await call({ url: 'https://example.com/a.png' })
+  assert.equal(first[0]?.isError, true)
+  assert.equal(calls, 2)
+
+  const second = await call({ url: 'https://example.com/a.png', provider: 'firecrawl' })
+  const content = String(second[0]?.content ?? '')
+  assert.match(content, /该图片本轮已识图失败过/)
+  assert.match(content, /换 provider 也不会重新识图/)
+  assert.equal(calls, 2, '换 provider 不应再次调用识图模型')
+})
+
+test('任务预算剩余不足时不再发起抓取', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: false })
+  ctx.provide('taskBudget', { remaining: () => 10_000 })
+
+  let fetched = 0
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => {
+      fetched += 1
+      return { url: request.url, status: 200, contentType: 'text/markdown', text: '# 正文' }
+    },
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.match(content, /剩余时间不足以完成抓取/)
+  assert.match(content, /立即用已经拿到的信息作答/)
+  assert.equal(fetched, 0, '预算不足时不该发起网络请求')
+})
+
+test('任务预算剩余不足时图片抓取完也不再识图', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'fake' })
+  let calls = 0
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: async function* () {
+      calls += 1
+      yield { type: 'text-delta', text: '不应执行' }
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  applyWebTool(ctx, { fetch: true, respectRobots: false, recognizeTimeoutMs: 30_000 })
+  ctx.provide('taskBudget', { remaining: () => 25_000 })
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => {
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      return {
+        url: request.url,
+        status: 200,
+        contentType: 'image/png',
+        text: '',
+        image: { mediaType: 'image/png', data: 'AAAA' },
+      }
+    },
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/a.png' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.match(content, /剩余时间不足以完成识图/)
+  assert.equal(calls, 0, '预算不足时不该再调用识图模型')
 })

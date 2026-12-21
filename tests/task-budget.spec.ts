@@ -145,3 +145,16 @@ test('新一轮开始时工具声明恢复', async () => {
   ctx.emit('agent/status', AGENT, 'idle')
   assert.deepEqual(ctx.tools.schemas().map((tool) => tool.name), ['noop'])
 })
+
+test('对外提供本轮剩余时间，供工具按剩余时间裁剪', async () => {
+  const { ctx } = await setup({ totalMs: 180_000, warnMs: 70_000 })
+  const budget = ctx.get('taskBudget') as { remaining(): number | undefined } | undefined
+  assert.ok(budget, 'task-budget 应提供 taskBudget 服务')
+  assert.equal(budget.remaining(), undefined, '未开始时没有剩余时间')
+
+  rewind(ctx, 60_000)
+  assert.ok(Math.abs((budget.remaining() ?? 0) - 120_000) < 1_000, `实际 ${budget.remaining()}`)
+
+  ctx.emit('agent/status', AGENT, 'idle')
+  assert.equal(budget.remaining(), undefined, '一轮结束后清空')
+})

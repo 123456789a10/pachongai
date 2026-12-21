@@ -37,7 +37,7 @@ export interface Config {
   thinTextChars?: number
   /** 抓取图片地址时是否调用当前会话模型读取图上的文字。 */
   recognizeImages?: boolean
-  /** 单次识图超时（ms）；独立于 `timeoutMs`，识图比抓取慢得多。 */
+  /** 识图总预算（ms）；与 `timeoutMs` 共用同一次调用的总时限。 */
   recognizeTimeoutMs?: number
 }
 
@@ -48,14 +48,25 @@ export const Config: z<Config> = z.object({
   respectRobots: z.boolean().default(true),
   thinTextChars: z.number().step(1).min(0).default(400),
   recognizeImages: z.boolean().default(true),
-  recognizeTimeoutMs: z.number().step(1).min(1).default(60_000),
+  recognizeTimeoutMs: z.number().step(1).min(1).default(30_000),
 })
 
 /** 正文区配图清单的上限：图片多由头像、图标堆出来，全列会淹没正文。 */
 const MAX_PAGE_IMAGES = 12
 
-/** 单张图片的识图尝试次数：总预算内最多试两次，单次挂起时还有一次机会。 */
+/** 单张图片的识图尝试次数：总预算内最多试两次，快速失败时用剩余预算再试。 */
 const RECOGNIZE_ATTEMPTS = 2
+
+/** 识图给最终作答留的余量：任务预算快用完时提前收手，不把整轮拖过平台限时。 */
+const ANSWER_RESERVE_MS = 20_000
+
+/** 剩余预算低于该值时不再发起抓取或识图；再等下去只会撞上平台限时。 */
+const MIN_TOOL_MS = 5_000
+
+/** `@coridis/task-budget` 可选提供的服务形状；该插件不在时返回 undefined。 */
+interface TaskBudgetLike {
+  remaining(): number | undefined
+}
 
 /** 识图提示：转写文字优先，其次才是图像内容。 */
 function visionPrompt(url: string): string {
@@ -261,7 +272,7 @@ export function apply(ctx: Context, config: Config): void {
   const thinTextChars = config.thinTextChars ?? 400
   const limit = config.fetchMaxOutputChars ?? 30_000
   const recognizeImages = config.recognizeImages !== false
-  const recognizeTimeoutMs = config.recognizeTimeoutMs ?? 60_000
+  const recognizeTimeoutMs = config.recognizeTimeoutMs ?? 30_000
   /** 正在跑的会话句柄：识图要沿用它的 provider 与模型，而不是写死某个后端。 */
   let active: Agent | undefined
   /**
@@ -272,6 +283,13 @@ export function apply(ctx: Context, config: Config): void {
    * 省下的不只是这次抓取，而是此后每一步的输入。
    */
   const seen = new Map<string, string>()
+  /**
+   * 本轮识图失败过的图片地址（不含 provider）。
+   *
+   * 识图失败后模型常改 `provider` 重抓同一张图，记账键里的 provider 不同就绕过了
+   * 去重，再白等一轮完整预算；按图片地址单独记一份，换后端也直接回指针。
+   */
+  const recognizeFailed = new Set<string>()
   /**
    * 本轮内直连（`http`）已经失败或超时过的主机。
    *
@@ -287,6 +305,7 @@ export function apply(ctx: Context, config: Config): void {
         if (status !== 'running') return
         active = agent
         seen.clear()
+        recognizeFailed.clear()
         directFailedHosts.clear()
       }),
     'tool-web:seen',
@@ -296,10 +315,17 @@ export function apply(ctx: Context, config: Config): void {
    * 识图模型调用：把图上的文字取回来；图片为内容块，只存在于这次内部请求。
    *
    * 识图慢的是模型接口而非抓取：单张图常要 14～19 秒，偶尔挂起。
-   * 总预算 `recognizeTimeoutMs` 内最多试两次，首次拿六成预算、第二次用剩下的，
-   * 避免两次都在同一时刻被掐断、连 usage 帧都收不到。
+   * 总预算 `recognizeTimeoutMs` 内最多试两次：每次都用剩余的全部时间，
+   * 快速失败（如没有返回文字）还能再试一次，等到超时则不再重试。
+   * `budgetMs` 是本次 web_fetch 剩余的可用时间：任务预算紧时只给剩下的量，
+   * 不让识图把整轮拖过平台限时；最终作答要留出余量。
    */
-  const recognize = async (image: { mediaType: string; data: string }, url: string, signal: AbortSignal): Promise<string> => {
+  const recognize = async (
+    image: { mediaType: string; data: string },
+    url: string,
+    signal: AbortSignal,
+    budgetMs = recognizeTimeoutMs,
+  ): Promise<string> => {
     const llm = ctx.get('llm') as {
       defaultProvider: string
       stream(request: unknown, s: AbortSignal): AsyncIterable<{ type: string; text?: string; reason?: string }>
@@ -323,16 +349,16 @@ export function apply(ctx: Context, config: Config): void {
       maxTokens: 2048,
     })
     // 识图比抓取慢得多（一张 690 宽的长图要 10～20 秒），不能共用 30 秒的抓取预算；
-    // 调用方取消时仍要跟着取消。首次拿六成预算，第二次用剩余预算。
-    const deadline = Date.now() + recognizeTimeoutMs
-    const firstMs = Math.max(1, Math.floor((recognizeTimeoutMs * 3) / 5))
+    // 调用方取消时仍要跟着取消。每次尝试都用剩余预算，避免把 20 秒才返回的识图
+    // 在 18 秒处掐断；快速失败时剩余时间还够，才再试一次。
+    const totalMs = Math.max(1, Math.min(recognizeTimeoutMs, budgetMs))
+    const deadline = Date.now() + totalMs
     let problem = '超过等待时间'
     let elapsed = 0
     for (let attempt = 0; attempt < RECOGNIZE_ATTEMPTS; attempt += 1) {
       const left = deadline - Date.now()
       if (left <= 0) break
-      const attemptMs = attempt === 0 ? Math.min(firstMs, left) : left
-      const attemptSignal = AbortSignal.any([signal, AbortSignal.timeout(attemptMs)])
+      const attemptSignal = AbortSignal.any([signal, AbortSignal.timeout(left)])
       const startedAt = Date.now()
       let text = ''
       try {
@@ -354,7 +380,7 @@ export function apply(ctx: Context, config: Config): void {
     throw new Error(
       `图片已成功抓取（${image.mediaType}），但识图模型没有返回可用结果（${problem}，共等待 ${Math.max(1, Math.round(elapsed / 1000))} 秒）。` +
         '这是模型接口暂时繁忙或超时，不是图片地址本身的问题；本轮先不要立刻重抓同一图片地址，' +
-        '可换用其他来源（如文字版榜单、别的统计页），或稍后对同一图片地址再次调用 web_fetch。',
+        '换 provider 也不会重新识图；可换用其他来源（如文字版榜单、别的统计页），或稍后对同一图片地址再次调用 web_fetch。',
     )
   }
 
@@ -419,7 +445,8 @@ export function apply(ctx: Context, config: Config): void {
       const more = images.length > shown.length ? `\n(共 ${images.length} 张，仅列出前 ${shown.length} 张)` : ''
       extras.push(
         `[页面图片]\n${shown.map((item) => `- ${item}`).join('\n')}${more}\n` +
-          '正文若称内容（如榜单、表格、数据）只以图片发布，可用 web_fetch 打开上面的图片地址读取图中文字。',
+          '正文若称内容（如榜单、表格、数据）只以图片发布，可用 web_fetch 打开上面的图片地址读取图中文字。' +
+          '一张图需要识图时约 10～20 秒，若要看多张图，下一步在同一条消息里同时发起多个 web_fetch（一次最多 4 个并行），不要一张张串行等待；只打开与问题直接相关的图片，不必读完所有配图。',
       )
     }
     return { body, extras }
@@ -660,14 +687,32 @@ export function apply(ctx: Context, config: Config): void {
           },
           async execute(args, exec) {
             const url = String(args.url)
-            const toolTimer = AbortSignal.timeout(timeoutMs)
+            const startedAt = Date.now()
+            // 本轮任务预算快用完时，本次抓取只拿到剩余时间减作答余量，
+            // 已经开始的抓取也不能把整轮拖过平台限时。
+            const taskLeft = (ctx.get('taskBudget') as TaskBudgetLike | undefined)?.remaining()
+            const fetchTimeout = Math.min(
+              timeoutMs,
+              taskLeft === undefined ? timeoutMs : taskLeft - ANSWER_RESERVE_MS,
+            )
+            if (taskLeft !== undefined && fetchTimeout < MIN_TOOL_MS) {
+              return (
+                `${url}\n本轮剩余时间不足以完成抓取，本次没有执行。` +
+                '不要再调用工具，请立即用已经拿到的信息作答；材料不足时如实说明查不到，也要给出最终回复。'
+              )
+            }
+            const toolTimer = AbortSignal.timeout(fetchTimeout)
             const signal = AbortSignal.any([exec.signal, toolTimer])
-            const timedOut = (): Error =>
-              new Error(
-                `抓取超时：本次 web_fetch 超过 ${Math.max(1, Math.round(timeoutMs / 1000))} 秒仍未完成，已中止。\n${url}\n` +
+            const timedOut = (): Error => {
+              const seconds = Math.max(1, Math.round(fetchTimeout / 1000))
+              const reason =
+                fetchTimeout < timeoutMs ? `本轮剩余时间不足，这次最多只允许 ${seconds} 秒` : `超过 ${seconds} 秒`
+              return new Error(
+                `抓取超时：本次 web_fetch ${reason}仍未完成，已中止。\n${url}\n` +
                   '这通常是目标站点响应慢或抓取后端排队，不是地址本身被禁止；' +
                   '不要立刻重抓同一地址，可改用其他来源、web_search 摘要，或稍后重试。',
               )
+            }
 
             if (respectRobots) {
               const verdict = await ctx.robots.check(url, signal)
@@ -775,14 +820,37 @@ export function apply(ctx: Context, config: Config): void {
               if (!recognizeImages) {
                 return `${url}\n该地址返回一张图片（${result.image.mediaType}），识图已关闭，未读取图中文字。`
               }
+              // 同一张图本轮识图失败过：换 provider 也不再重试，
+              // 否则模型改个 provider 就能再白等一轮完整识图预算。
+              const failedKey = result.finalUrl || url
+              if (recognizeFailed.has(url) || recognizeFailed.has(failedKey)) {
+                return (
+                  `${url}\n` +
+                  '该图片本轮已识图失败过（识图失败，本轮不再重复），换 provider 也不会重新识图。' +
+                  '请改用上文结果或其他来源（如文字版榜单、别的统计页）。'
+                )
+              }
+              // 识图与抓取共用本次调用的总时限：抓取花掉的时间不另算，
+              // 避免「抓取 29 秒 + 识图 30 秒」这种超出工具超时的组合。
+              const leftOfTool = fetchTimeout - (Date.now() - startedAt)
+              const leftOfRecognize = Math.min(recognizeTimeoutMs, leftOfTool)
+              if (leftOfRecognize < Math.min(MIN_TOOL_MS, recognizeTimeoutMs)) {
+                return (
+                  `${url}\n图片已抓到，但剩余时间不足以完成识图，本次没有执行识图。` +
+                  '不要再重抓这张图，请立即用已经拿到的信息作答；材料不足时如实说明查不到。'
+                )
+              }
               let recognized: string
               try {
-                recognized = await recognize(result.image, result.finalUrl || url, exec.signal)
+                recognized = await recognize(result.image, failedKey, signal, leftOfRecognize)
               } catch (error) {
                 if (!exec.signal.aborted) {
                   // 识图失败也记账：模型若立刻按「可稍后重试」重抓同一图片，会再等一轮完整预算
                   seen.set(seenKey, '识图失败，本轮不再重复')
+                  recognizeFailed.add(url)
+                  recognizeFailed.add(failedKey)
                 }
+                if (toolTimer.aborted && !exec.signal.aborted) throw timedOut()
                 throw error
               }
               const marked = recognized.length > limit ? `${recognized.slice(0, limit)}\n[已截断]` : recognized

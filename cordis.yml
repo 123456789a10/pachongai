@@ -96,12 +96,13 @@
 
 # 超时判零分，答错至少还有部分分。临近时限时催模型停止检索、立即作答；
 # 硬时限后拒绝新工具调用，保证每题都交出最终回复。
+# 工具还会按本轮剩余时间裁剪自己的超时，给最终作答留 20 秒。
 - id: task-budget
   name: '@coridis/task-budget'
   config:
     # 跑分平台单题限时 180 秒（实测），扣掉启动与提交后按 160 秒计
     totalMs: 160000
-    # 用掉 100 秒就开始催作答，剩 25 秒时不再放行新工具调用
+    # 剩 60 秒开始催作答，剩 25 秒不再放行新工具调用
     warnMs: 60000
     stopToolsMs: 25000
 
@@ -110,9 +111,9 @@
 - id: tool-paginate
   name: '@coridis/tool-paginate'
   config:
-    # 单次调用最多 60 秒：站点迟迟不响应时，等它比跳过它更亏，
-    # 而一道题的总预算只有 180 秒
-    timeBudgetMs: 60000
+    # 单次调用最多 30 秒：站点迟迟不响应时，等它比跳过它更亏；
+    # 跑分历史里 crawl_pages 最长只用了 9.6 秒
+    timeBudgetMs: 30000
 
 - id: tool-sitemap
   name: '@coridis/tool-sitemap'

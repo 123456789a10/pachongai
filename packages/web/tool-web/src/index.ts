@@ -54,12 +54,17 @@ export const Config: z<Config> = z.object({
 /** 正文区配图清单的上限：图片多由头像、图标堆出来，全列会淹没正文。 */
 const MAX_PAGE_IMAGES = 12
 
+/** 单张图片的识图尝试次数：总预算内最多试两次，单次挂起时还有一次机会。 */
+const RECOGNIZE_ATTEMPTS = 2
+
 /** 识图提示：转写文字优先，其次才是图像内容。 */
 function visionPrompt(url: string): string {
   return (
     `这是从 ${url} 抓取到的图片。请完整转写图片中的所有文字，保持原有的顺序、` +
     '编号与行列关系（例如榜单名次与对应名称要逐行对上），并简要说明图像本身画了什么。' +
-    '只输出识别结果，不要寒暄。'
+    '若图片是折线图、柱状图等数据图表，还要逐项列出坐标轴名称与刻度、图例，' +
+    '以及每个横轴刻度上各条曲线的取值（按「横轴值：系列A=数值，系列B=数值」逐行给出），' +
+    '不要只概述趋势。只输出识别结果，不要寒暄。'
   )
 }
 
@@ -173,6 +178,15 @@ function isPdfUrl(url: string): boolean {
   return /\.pdf$/i.test(url.split(/[?#]/)[0] ?? '') || /\.pdf(?:$|[&#])/i.test(url)
 }
 
+/** 路径以常见图片扩展名结尾的地址。 */
+export function isImageUrl(url: string): boolean {
+  try {
+    return /\.(?:png|jpe?g|gif|webp|bmp|avif)$/i.test(new URL(url).pathname)
+  } catch {
+    return false
+  }
+}
+
 interface FetchArgs {
   url: string
   provider?: string
@@ -263,7 +277,13 @@ export function apply(ctx: Context, config: Config): void {
     'tool-web:seen',
   )
 
-  /** 调用当前会话模型读图，把图上的文字取回来；图片为内容块，只存在于这次内部请求。 */
+  /**
+   * 识图模型调用：把图上的文字取回来；图片为内容块，只存在于这次内部请求。
+   *
+   * 识图慢的是模型接口而非抓取：单张图常要 14～19 秒，偶尔挂起。
+   * 总预算 `recognizeTimeoutMs` 内最多试两次，首次拿六成预算、第二次用剩下的，
+   * 避免两次都在同一时刻被掐断、连 usage 帧都收不到。
+   */
   const recognize = async (image: { mediaType: string; data: string }, url: string, signal: AbortSignal): Promise<string> => {
     const llm = ctx.get('llm') as {
       defaultProvider: string
@@ -288,15 +308,39 @@ export function apply(ctx: Context, config: Config): void {
       maxTokens: 2048,
     })
     // 识图比抓取慢得多（一张 690 宽的长图要 10～20 秒），不能共用 30 秒的抓取预算；
-    // 调用方取消时仍要跟着取消。
-    const visionSignal = AbortSignal.any([signal, AbortSignal.timeout(recognizeTimeoutMs)])
-    let text = ''
-    for await (const chunk of llm.stream(request as never, visionSignal)) {
-      if (chunk.type === 'text-delta') text += chunk.text ?? ''
+    // 调用方取消时仍要跟着取消。首次拿六成预算，第二次用剩余预算。
+    const deadline = Date.now() + recognizeTimeoutMs
+    const firstMs = Math.max(1, Math.floor((recognizeTimeoutMs * 3) / 5))
+    let problem = '超过等待时间'
+    let elapsed = 0
+    for (let attempt = 0; attempt < RECOGNIZE_ATTEMPTS; attempt += 1) {
+      const left = deadline - Date.now()
+      if (left <= 0) break
+      const attemptMs = attempt === 0 ? Math.min(firstMs, left) : left
+      const attemptSignal = AbortSignal.any([signal, AbortSignal.timeout(attemptMs)])
+      const startedAt = Date.now()
+      let text = ''
+      try {
+        for await (const chunk of llm.stream(request as never, attemptSignal)) {
+          if (chunk.type === 'text-delta') text += chunk.text ?? ''
+        }
+        const trimmed = text.trim()
+        if (trimmed) return trimmed
+        problem = '模型没有返回文字'
+      } catch (error) {
+        if (signal.aborted) throw error
+        // 超时中止前已流式收到部分文字时，保住这部分，别整段丢弃再等一轮
+        const partial = text.trim()
+        if (partial) return partial
+        problem = attemptSignal.aborted ? '超过等待时间' : (error instanceof Error ? error.message : String(error))
+      }
+      elapsed += Date.now() - startedAt
     }
-    const trimmed = text.trim()
-    if (!trimmed) throw new Error('识图模型没有返回文字结果；可以稍后重试同一图片地址。')
-    return trimmed
+    throw new Error(
+      `图片已成功抓取（${image.mediaType}），但识图模型没有返回可用结果（${problem}，共等待 ${Math.max(1, Math.round(elapsed / 1000))} 秒）。` +
+        '这是模型接口暂时繁忙或超时，不是图片地址本身的问题；本轮先不要立刻重抓同一图片地址，' +
+        '可换用其他来源（如文字版榜单、别的统计页），或稍后对同一图片地址再次调用 web_fetch。',
+    )
   }
 
   /** 把图片结果升级成同一图床的更大尺寸图；取不到、没更大或 robots 不允许时保留缩略图。 */
@@ -304,6 +348,7 @@ export function apply(ctx: Context, config: Config): void {
     result: WebFetchResult,
     url: string,
     signal: AbortSignal,
+    provider?: string,
   ): Promise<WebFetchResult> => {
     const larger = largerImageUrl(url)
     if (!larger || larger === url) return result
@@ -312,7 +357,8 @@ export function apply(ctx: Context, config: Config): void {
       if (!verdict.allowed) return result
     }
     try {
-      const bigger = await ctx.web.fetch({ url: larger }, signal)
+      // 显式指定后端的调用沿用同一个后端：换后端可能多计一次费，甚至拿不到大图
+      const bigger = await ctx.web.fetch({ url: larger, ...(provider ? { provider } : {}) }, signal)
       if (bigger.image && bigger.image.data.length > (result.image?.data.length ?? 0)) return bigger
     } catch (error) {
       if (signal.aborted) throw error
@@ -394,11 +440,20 @@ export function apply(ctx: Context, config: Config): void {
       const { body, extras } = await toText(result, result.finalUrl || url)
       return { result, text: body, extras }
     }
+    // 图片地址不走文本化后端：Firecrawl 会把 PNG 编成 Markdown 表格，
+    // 数值看似完整却可能是幻觉；直连能拿回原始图片字节，交给识图读。
+    if (isImageUrl(url)) {
+      const result = await ctx.web.fetch({ url }, signal)
+      if (result.image) {
+        const upgraded = await upgradeImage(result, result.finalUrl || url, signal)
+        return { result: upgraded, text: '', extras: [] }
+      }
+    }
     // 显式指定后端的调用尊重调用方，不做升级（图床缩略图换原图除外）
     if (requested) {
       const result = await ctx.web.fetch({ url, provider: requested }, signal)
       if (result.image) {
-        const upgraded = await upgradeImage(result, result.finalUrl || url, signal)
+        const upgraded = await upgradeImage(result, result.finalUrl || url, signal, requested)
         return { result: upgraded, text: '', extras: [] }
       }
       const { body, extras } = await toText(result, result.finalUrl || url)
@@ -655,7 +710,16 @@ export function apply(ctx: Context, config: Config): void {
               if (!recognizeImages) {
                 return `${url}\n该地址返回一张图片（${result.image.mediaType}），识图已关闭，未读取图中文字。`
               }
-              const recognized = await recognize(result.image, result.finalUrl || url, exec.signal)
+              let recognized: string
+              try {
+                recognized = await recognize(result.image, result.finalUrl || url, exec.signal)
+              } catch (error) {
+                if (!exec.signal.aborted) {
+                  // 识图失败也记账：模型若立刻按「可稍后重试」重抓同一图片，会再等一轮完整预算
+                  seen.set(seenKey, '识图失败，本轮不再重复')
+                }
+                throw error
+              }
               const marked = recognized.length > limit ? `${recognized.slice(0, limit)}\n[已截断]` : recognized
               const head = `HTTP ${result.status} ${result.image.mediaType}（图片，已用当前模型识别图中文字）`
               seen.set(seenKey, `${marked.length} 字符（识图）`)

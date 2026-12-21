@@ -7,7 +7,7 @@ import ToolsPlugin from '@coridis/tools'
 import WebPlugin from '../packages/web/web/src/index.ts'
 import RobotsPlugin from '../packages/web/robots/src/index.ts'
 import CheerioParser from '../packages/html/html-cheerio/src/index.ts'
-import { apply as applyWebTool, largerImageUrl } from '../packages/web/tool-web/src/index.ts'
+import { apply as applyWebTool, largerImageUrl, isImageUrl } from '../packages/web/tool-web/src/index.ts'
 import LlmRuntime from '@coridis/llm'
 import { isAuxiliary } from '@coridis/llm'
 
@@ -764,4 +764,320 @@ test('识图超时按 recognizeTimeoutMs 计时，不共用 timeoutMs', async ()
   const content = String(outcome[0]?.content ?? '')
   assert.equal(aborted, true, '识图请求应在 recognizeTimeoutMs 后取消')
   assert.equal(outcome[0]?.isError, true, content)
+})
+
+test('识图在总预算内最多试两次，两次都没有文字结果时说明图片已抓到可重试', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'fake' })
+
+  let calls = 0
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: async function* () {
+      calls += 1
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  applyWebTool(ctx, { fetch: true, respectRobots: false, recognizeTimeoutMs: 100 })
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'image/png',
+      text: '',
+      image: { mediaType: 'image/png', data: 'AAAA' },
+    }),
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/a.png' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.equal(calls, 2)
+  assert.equal(outcome[0]?.isError, true, content)
+  assert.match(content, /图片已成功抓取/)
+  assert.match(content, /本轮先不要立刻重抓同一图片地址/)
+  assert.match(content, /稍后对同一图片地址再次调用 web_fetch/)
+})
+
+test('识图失败后同一轮再次请求同一图片地址不再重新识图，直接回指针', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'fake' })
+
+  let calls = 0
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: async function* () {
+      calls += 1
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  applyWebTool(ctx, { fetch: true, respectRobots: false, recognizeTimeoutMs: 100 })
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'image/png',
+      text: '',
+      image: { mediaType: 'image/png', data: 'AAAA' },
+    }),
+  })
+
+  const call = () =>
+    ctx.tools.execute([{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/a.png' } }], {})
+
+  const first = await call()
+  assert.equal(first[0]?.isError, true)
+  assert.equal(calls, 2)
+  const second = await call()
+  const content = String(second[0]?.content ?? '')
+  assert.match(content, /该地址本轮已抓过/)
+  assert.equal(calls, 2)
+})
+
+test('识图两次尝试的时限不相等：首次拿六成预算，第二次用剩余预算', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'fake' })
+
+  const timeouts: number[] = []
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: async function* (_request, signal) {
+      const started = Date.now()
+      await new Promise<void>((resolve) => {
+        if (signal.aborted) resolve()
+        else signal.addEventListener('abort', () => resolve(), { once: true })
+      })
+      timeouts.push(Date.now() - started)
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  applyWebTool(ctx, { fetch: true, respectRobots: false, timeoutMs: 30_000, recognizeTimeoutMs: 1000 })
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'image/png',
+      text: '',
+      image: { mediaType: 'image/png', data: 'AAAA' },
+    }),
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/a.png' } }],
+    {},
+  )
+  assert.equal(outcome[0]?.isError, true)
+  assert.equal(timeouts.length, 2)
+  assert.ok(timeouts[0]! >= 500, `首次应接近六成预算，实际 ${timeouts[0]}ms`)
+  assert.ok(timeouts[1]! >= 250, `第二次应接近剩余四成预算，实际 ${timeouts[1]}ms`)
+})
+
+test('识图第一次没有返回文字时会自动重试一次，成功即正常返回', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'fake' })
+
+  let calls = 0
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: async function* () {
+      calls += 1
+      if (calls === 1) {
+        yield { type: 'finish', reason: 'stop' }
+        return
+      }
+      yield { type: 'text-delta', text: '图中文字' }
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  applyWebTool(ctx, { fetch: true, respectRobots: false, recognizeTimeoutMs: 2000 })
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'image/png',
+      text: '',
+      image: { mediaType: 'image/png', data: 'AAAA' },
+    }),
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/a.png' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.equal(calls, 2)
+  assert.notEqual(outcome[0]?.isError, true, content)
+  assert.match(content, /图中文字/)
+})
+
+test('识图超时前已流式收到部分文字时保留这部分，不再整段丢弃', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'fake' })
+
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: async function* (_request, signal) {
+      yield { type: 'text-delta', text: '图中榜单：No.1 张三 1000' }
+      await new Promise<void>((resolve) => {
+        if (signal.aborted) resolve()
+        else signal.addEventListener('abort', () => resolve(), { once: true })
+      })
+      throw new Error('aborted')
+    },
+  })
+  applyWebTool(ctx, { fetch: true, respectRobots: false, recognizeTimeoutMs: 100 })
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'image/png',
+      text: '',
+      image: { mediaType: 'image/png', data: 'AAAA' },
+    }),
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/a.png' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.notEqual(outcome[0]?.isError, true, content)
+  assert.match(content, /No\.1 张三 1000/)
+})
+
+test('isImageUrl 按路径扩展名判断图片地址', () => {
+  assert.equal(isImageUrl('https://www.fast.ai/images/compare_acc.png'), true)
+  assert.equal(isImageUrl('https://example.com/a.JPG?x=1'), true)
+  assert.equal(isImageUrl('https://example.com/page.html'), false)
+  assert.equal(isImageUrl('not a url'), false)
+})
+
+test('图片地址不走文本化后端，即使显式指定 firecrawl 也直连取原图', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'fake' })
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: async function* () {
+      yield { type: 'text-delta', text: '图中文字' }
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  applyWebTool(ctx, { fetch: true, respectRobots: false })
+
+  const used: string[] = []
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => {
+      used.push('stub')
+      return {
+        url: request.url,
+        status: 200,
+        contentType: 'image/png',
+        text: '',
+        image: { mediaType: 'image/png', data: 'AAAA' },
+      }
+    },
+  })
+  ctx.web.registerFetchProvider({
+    id: 'firecrawl',
+    available: () => true,
+    fetch: async (request) => {
+      used.push('firecrawl')
+      return {
+        url: request.url,
+        status: 200,
+        contentType: 'text/markdown',
+        text: '| Category | wd |\n| --- | --- |\n| 5 | 0.825 |',
+      }
+    },
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{
+      id: 'c1',
+      name: 'web_fetch',
+      arguments: { url: 'https://www.fast.ai/images/compare_acc.png', provider: 'firecrawl' },
+    }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.deepEqual(used, ['stub'], '图片地址应直连取字节，不经过 firecrawl 文本化')
+  assert.match(content, /图中文字/)
+  assert.ok(!content.includes('0.825'), content)
+})
+
+test('识图提示要求图表逐点列出横轴刻度与各系列取值', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'fake' })
+  const prompts: string[] = []
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: async function* (request) {
+      const first = (request as { messages: Array<{ content: Array<{ text?: string }> }> }).messages[0]!
+      prompts.push(first.content.map((part) => part.text ?? '').join(''))
+      yield { type: 'text-delta', text: 'x=1: wd=0.65, L2=0.66' }
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  applyWebTool(ctx, { fetch: true, respectRobots: false })
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'image/png',
+      text: '',
+      image: { mediaType: 'image/png', data: 'AAAA' },
+    }),
+  })
+
+  await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/chart.png' } }],
+    {},
+  )
+  assert.equal(prompts.length, 1)
+  assert.match(prompts[0]!, /横轴刻度/)
+  assert.match(prompts[0]!, /逐行给出/)
 })

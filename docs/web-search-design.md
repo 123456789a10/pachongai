@@ -715,8 +715,18 @@ base64 放进 `WebFetchResult.image`（`text` 为空）；`tool-web` 的 `web_fe
 不直接升到 `/large/`：原图约 1.6 MB，base64 后超过 2 MB，识图单张要 20 秒以上；
 实测 4 张图并发抓取时，30 秒工具超时会让 `/large/` 全部失败，`/mw690/`（约 20 秒）
 仍能完成。识图另设 `recognizeTimeoutMs`（默认 60 秒），不共用 30 秒的抓取超时；
-调用方取消时仍跟着取消。换大图对显式 `provider` 的抓取同样生效，识图始终使用最终
-选中的那张。
+调用方取消时仍跟着取消。换大图对显式 `provider` 的抓取同样生效并沿用同一后端，
+识图始终使用最终选中的那张。
+
+识图在总预算内最多试两次（首次拿六成，第二次用剩余时间），因为慢和挂起的是模型
+接口而非抓取；首次超时前已流式收到的部分文字直接保留，不再整段丢弃。两次都失败时
+回执说明是模型接口繁忙、提示本轮不要立刻重抓同一地址，并把该地址记入本轮去重。
+识图提示另要求对折线图、柱状图等数据图表列出坐标轴名称与刻度、图例及每个横轴刻度
+上各曲线的取值，避免只概述趋势。
+
+图片地址（路径以常见图片扩展名结尾）先走 `ctx.web.fetch` 直连取原始字节，不走文本
+化后端：Firecrawl 会把 PNG 编成 Markdown 表格，数值看似完整却可能是幻觉；显式指定
+`provider` 时同样直连。
 
 截图抓取会遇到拦截墙：Chrome 不做反爬对抗，验证中心、安全检测、扫码登录页会原样交回，
 且 `status` 恒为 200。`web_fetch` 因此在正文**开头 400 字**内匹配拦截特征
@@ -781,7 +791,7 @@ Markdown 不是 DOM，按选择器抽取基本不会命中。
 | `fetchMaxOutputChars` | 30000 | 交回模型的正文上限，超出截断 |
 | `thinTextChars` | 400 | 正文不足该字数时自动换渲染后端重抓；0 关闭 |
 | `recognizeImages` | true | 抓图片地址时调用当前会话模型识别图中文字；false 关闭 |
-| `recognizeTimeoutMs` | 60000 | 单次识图超时，独立于 `timeoutMs`；调用方取消仍生效 |
+| `recognizeTimeoutMs` | 60000 | 识图总预算，独立于 `timeoutMs`，最多两次尝试；调用方取消仍生效 |
 
 `tool-sitemap` 的配置：
 
@@ -861,7 +871,7 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果、默认后端失败后按成本顺序换后端、失败过的后端不重复询问、`actions` 交给 chrome 后端并按 URL + actions 分开记账 |
 | `tests/web-search-parallel.spec.ts` | 工具超时保留已拿到的结果、调用方取消整批作废 |
 | `tests/web-search-tool.spec.ts` | 工具层：多词合并、整串去重、只换数字的检索拦截、整站 robots 标注与跨轮清空、总量上限、超时不记账、无可用后端时说明配置问题 |
-| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、同地址二次抓取只回指针、不同地址各自交回、页面图片清单、图片地址识图与关闭开关、图床缩略图换原图、outline 遇图片报错、YouTube 401 错误页判失败且不误伤搜索页、显式换 provider 重抓不受默认去重拦截 |
+| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、同地址二次抓取只回指针、不同地址各自交回、页面图片清单、图片地址识图与关闭开关、识图两次尝试与失败本轮去重、图表逐点读图提示、图片地址直连不走文本化后端、图床缩略图换原图、outline 遇图片报错、YouTube 401 错误页判失败且不误伤搜索页、显式换 provider 重抓不受默认去重拦截 |
 | `tests/web-render-chrome.spec.ts` | Chrome 参数构造、CDP 模式不带 `--dump-dom` / `--virtual-time-budget` / `--timeout`、点击展开与滚动触发懒加载后导出 DOM |
 | `tests/tool-sitemap.spec.ts` | `sitemapindex` / `urlset` 与 CDATA / 实体解析、robots 声明发现与过滤、`path_prefix` 与 `max_urls` 截断、整站 robots 拒绝、`include_disallowed` 保留 |
 | `tests/robots.spec.ts` | RFC 9309 判定、`Sitemap:` 声明提取、本机失败时远端代读 robots.txt 与无远端时仍判不可用 |

@@ -142,14 +142,23 @@ export function parseSitemaps(text: string): string[] {
 /** 选出适用于该 UA 的分组：最长子串匹配优先，`*` 兜底。 */
 export function pickGroup(groups: readonly RobotsGroup[], userAgent: string): RobotsGroup | undefined {
   const ua = userAgent.toLowerCase()
-  let best: { group: RobotsGroup; score: number } | undefined
+  let best: { groups: RobotsGroup[]; score: number } | undefined
   for (const group of groups) {
     for (const agent of group.agents) {
       const score = agent === '*' ? 0 : ua.includes(agent) ? agent.length : -1
-      if (score >= 0 && (!best || score > best.score)) best = { group, score }
+      if (score < 0) continue
+      if (!best || score > best.score) best = { groups: [group], score }
+      else if (score === best.score) best.groups.push(group)
     }
   }
-  return best?.group
+  // RFC 9309：同一 UA 的多个分组规则要合并，而不是只取第一组
+  if (!best) return undefined
+  if (best.groups.length === 1) return best.groups[0]
+  return {
+    agents: best.groups.flatMap((group) => group.agents),
+    rules: best.groups.flatMap((group) => group.rules),
+    crawlDelayMs: best.groups.find((group) => group.crawlDelayMs !== undefined)?.crawlDelayMs,
+  }
 }
 
 /** 判定单个路径；规则长度相同视为冲突，此时 Allow 优先。 */
@@ -286,6 +295,7 @@ export class RobotsPolicy extends Service {
     }
 
     const local = AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(this.timeoutMs)])
+    let localText: string | undefined
     try {
       const response = await fetch(robotsUrl, {
         signal: local,
@@ -296,37 +306,39 @@ export class RobotsPolicy extends Service {
         this.cache.set(origin, { groups: [], sitemaps: [], at: Date.now(), unavailable: false })
         return { groups: [], sitemaps: [], unavailable: false, cached: false, robotsUrl }
       }
-      if (!response.ok) {
-        this.cache.set(origin, { groups: [], sitemaps: [], at: Date.now(), unavailable: true })
+      if (response.ok) localText = await response.text()
+    } catch {
+      // 调用方取消时不代表站点不可达，不能把一次取消记成 30 秒的不可用
+      if (signal?.aborted) {
         return { groups: [], sitemaps: [], unavailable: true, cached: false, robotsUrl }
       }
-      const text = await response.text()
-      const groups = parseRobots(text)
-      const sitemaps = parseSitemaps(text)
+    }
+    if (localText !== undefined) {
+      const groups = parseRobots(localText)
+      const sitemaps = parseSitemaps(localText)
       this.cache.set(origin, { groups, sitemaps, at: Date.now(), unavailable: false })
       return { groups, sitemaps, unavailable: false, cached: false, robotsUrl }
-    } catch {
-      // 本机网络到不了站点时，远端后端可能读得到同一份 robots.txt（例如本机连不上
-      // youtube.com，Firecrawl 的出口连得上）。拿到文本仍按同一套规则判定，
-      // 不改变 robots 语义；远端也失败或读不到规则时仍判为不可用。
-      // 调用方已取消时不再多等一轮。
-      if (!signal?.aborted) {
-        const remoteText = await this.loadRemote(robotsUrl, signal)
-        if (remoteText !== undefined) {
-          const groups = parseRobots(remoteText)
-          if (groups.length > 0) {
-            const sitemaps = parseSitemaps(remoteText)
-            this.cache.set(origin, { groups, sitemaps, at: Date.now(), unavailable: false })
-            return { groups, sitemaps, unavailable: false, cached: false, robotsUrl }
-          }
-        }
-      }
-      this.cache.set(origin, { groups: [], sitemaps: [], at: Date.now(), unavailable: true })
+    }
+    // 本机读不到（网络异常、超时、5xx/429）时，远端后端可能读得到同一份 robots.txt
+    // （例如本机连不上 youtube.com，Firecrawl 的出口连得上）。拿到文本仍按同一套规则判定，
+    // 不改变 robots 语义；远端也失败或读不到规则时仍判为不可用。
+    const remoteText = await this.loadRemote(robotsUrl, signal)
+    if (remoteText !== undefined) {
+      // 空分组同样是合法 robots.txt（只有注释或 Sitemap 声明），表示全站允许
+      const groups = parseRobots(remoteText)
+      const sitemaps = parseSitemaps(remoteText)
+      this.cache.set(origin, { groups, sitemaps, at: Date.now(), unavailable: false })
+      return { groups, sitemaps, unavailable: false, cached: false, robotsUrl }
+    }
+    // 远端代读期间被调用方取消，同样不代表站点不可达，不写入不可用缓存
+    if (signal?.aborted) {
       return { groups: [], sitemaps: [], unavailable: true, cached: false, robotsUrl }
     }
+    this.cache.set(origin, { groups: [], sitemaps: [], at: Date.now(), unavailable: true })
+    return { groups: [], sitemaps: [], unavailable: true, cached: false, robotsUrl }
   }
 
-  /** 经远端抓取后端读取 robots.txt；没有可用后端或读取失败时返回 undefined。 */
+  /** 经远端抓取后端读取 robots.txt；没有可用后端、读取失败或拿到明显不是 robots.txt 的错误页时返回 undefined。 */
   private async loadRemote(robotsUrl: string, signal?: AbortSignal): Promise<string | undefined> {
     const web = this.ctx.get('web')
     if (!web) return undefined
@@ -335,11 +347,22 @@ export class RobotsPolicy extends Service {
     const timeout = AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(REMOTE_ROBOTS_TIMEOUT_MS)])
     try {
       const result = await web.fetch({ url: robotsUrl, provider: REMOTE_ROBOTS_PROVIDER }, timeout)
-      return result.text
+      // 远端后端对 404 也返回 200 页面（如 Cloudflare R2 的 Error 404 / Object not found），
+      // 若不校验，空规则会被当成「全站允许」，等于把站点错误页误判成授权。只有内容
+      // 不像错误页时才采信；纯注释的合法 robots.txt 仍按空规则处理。
+      return looksLikeRobots(result.text) ? result.text : undefined
     } catch {
       return undefined
     }
   }
+}
+
+/** 粗略排除明显不是 robots.txt 的响应（空文本、HTML 页面、404/Page Not Found 错误页）。 */
+function looksLikeRobots(text: string): boolean {
+  if (!text.trim()) return false
+  const head = text.slice(0, 400)
+  if (/<html[\s>]|<!doctype\s+html/i.test(head)) return false
+  return !/^\s*(?:#+\s*)?(?:Error\s*4\d\d|Page\s*Not\s*Found|404\s*Not\s*Found|Object\s*not\s*found)\b/im.test(head)
 }
 
 export default RobotsPolicy

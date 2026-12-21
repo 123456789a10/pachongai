@@ -565,6 +565,206 @@ test('带 401 片段但正文有实际结果的搜索页不判为错误页', asy
   assert.match(content, /陸戰蛙人/)
 })
 
+test('robots 暂时读不到时说明不是站点禁止，并提示可稍后重试', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: true })
+  ctx.robots.check = async () => ({
+    allowed: false,
+    reason: 'robots-unavailable',
+    robotsUrl: 'https://www.youtube.com/robots.txt',
+  })
+  const seen: string[] = []
+  ctx.on('web/site-disallowed', (host) => seen.push(host))
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://www.youtube.com/@ourislandTAIWAN/videos' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.match(content, /暂时无法读取该站点的 robots\.txt/)
+  assert.match(content, /不代表站点禁止抓取/)
+  assert.match(content, /稍后重试/)
+  assert.doesNotMatch(content, /重复请求同一地址只会再次被拒/)
+  assert.deepEqual(seen, [])
+})
+
+test('Cloudflare R2 的 Error 404 页面与 Page Not Found 判为错误页', async () => {
+  const { register, run } = await setup()
+  register(stubProvider({
+    contentType: 'text/markdown',
+    text:
+      '# Error 404\n\n### Object not found\n\nThis object does not exist or is not publicly accessible at this\n' +
+      "URL. Check the URL of the object that you're looking for or contact\nthe owner to enable Public access.",
+  }))
+
+  const r2 = await run('https://us.youtubers.me/ngc-taiwan/youtube-most-viewed-videos')
+  assert.match(r2, /抓取失败：站点返回的是错误页/)
+  assert.doesNotMatch(r2, /^HTTP 200/)
+
+  const { register: register2, run: run2 } = await setup()
+  register2(stubProvider({
+    contentType: 'text/markdown',
+    text:
+      "# Page Not Found\n\nThe page you're looking for does not exist, but you can check out one of the creators " +
+      'below or go [home](https://www.viewstats.com/).\n\n' +
+      Array.from({ length: 10 }, (_, i) => `[![avatar](https://example.com/a${i}.png)\\\n**Creator ${i}**\\\n@c${i}\\\n1.2M subscribers]`).join(' '),
+  }))
+
+  const notFound = await run2('https://www.viewstats.com/@ourislandTAIWAN/top-videos')
+  assert.match(notFound, /抓取失败：站点返回的是错误页/)
+  assert.doesNotMatch(notFound, /^HTTP 200/)
+})
+
+test('开头就是 Page Not Found 的长错误页（附带推荐卡片）也判为错误页', async () => {
+  const { register, run } = await setup()
+  register(stubProvider({
+    contentType: 'text/markdown',
+    text:
+      "# Page Not Found\n\nThe page you're looking for does not exist, but you can check out one of the creators " +
+      'below or go [home](https://www.viewstats.com/).\n\n' +
+      Array.from(
+        { length: 12 },
+        (_, i) =>
+          `[![Creator ${i} avatar](https://yt3.ggpht.com/very-long-avatar-url-${i}-s800-c-k-c0x00ffffff-no-rj)](https://www.viewstats.com/@creator${i}/channelytics) ` +
+          `**Creator ${i} Channel** @creator${i} 1.2M subscribers`,
+      ).join(' '),
+  }))
+
+  const content = await run('https://www.viewstats.com/@example/top-videos')
+  assert.match(content, /抓取失败：站点返回的是错误页/)
+  assert.doesNotMatch(content, /^HTTP 200/)
+})
+
+test('默认后端失败时把其余候选后端都试一遍，而不是只试第一个', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: false })
+
+  const order: string[] = []
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async () => {
+      order.push('stub')
+      throw new Error('直连 403')
+    },
+  })
+  ctx.web.registerFetchProvider({
+    id: 'firecrawl',
+    available: () => true,
+    fetch: async () => {
+      order.push('firecrawl')
+      throw new Error('额度耗尽')
+    },
+  })
+  ctx.web.registerFetchProvider({
+    id: 'chrome',
+    available: () => true,
+    fetch: async (request) => {
+      order.push('chrome')
+      return {
+        url: request.url,
+        status: 200,
+        contentType: 'text/html',
+        text: `<html><body><article>${'本机渲染正文。'.repeat(40)}</article></body></html>`,
+      }
+    },
+  })
+
+  const content = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/list' } }],
+    {},
+  ).then((outcome) => String(outcome[0]?.content ?? ''))
+
+  assert.deepEqual(order, ['stub', 'firecrawl', 'chrome'])
+  assert.match(content, /本机渲染正文/)
+  assert.match(content, /已改用 chrome 重抓/)
+})
+
+test('本轮内直连失败的同一主机，后续地址直接走升级后端，不再重复等直连', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'http' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: false })
+
+  const calls: string[] = []
+  ctx.web.registerFetchProvider({
+    id: 'http',
+    available: () => true,
+    fetch: async () => {
+      calls.push('http')
+      throw new Error('直连 403')
+    },
+  })
+  ctx.web.registerFetchProvider({
+    id: 'firecrawl',
+    available: () => true,
+    fetch: async (request) => {
+      calls.push('firecrawl')
+      return {
+        url: request.url,
+        status: 200,
+        contentType: 'text/html',
+        text: `<html><body><article>${'统计页正文。'.repeat(60)} 当前地址 ${request.url}</article></body></html>`,
+      }
+    },
+  })
+
+  const run = (url: string) =>
+    ctx.tools.execute([{ id: 'c1', name: 'web_fetch', arguments: { url } }], {}).then((o) => String(o[0]?.content ?? ''))
+
+  const first = await run('https://vidiq.com/youtube-stats/channel/@a/')
+  assert.match(first, /已改用 firecrawl 重抓/)
+  assert.deepEqual(calls, ['http', 'firecrawl'])
+
+  const second = await run('https://vidiq.com/youtube-stats/channel/@b/')
+  assert.match(second, /已改用 firecrawl 重抓/)
+  assert.deepEqual(calls, ['http', 'firecrawl', 'firecrawl'], '同一主机直连已失败过，第二次应跳过直连')
+
+  // 其他主机不受影响，仍先试直连
+  const other = await run('https://example.com/page')
+  assert.deepEqual(calls, ['http', 'firecrawl', 'firecrawl', 'http', 'firecrawl'])
+  assert.match(other, /已改用 firecrawl 重抓/)
+})
+
+test('工具超时回执明确说明是抓取超时，而不是笼统的中止', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: false, timeoutMs: 80 })
+
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (_request, signal) => {
+      await new Promise<void>((resolve) => {
+        signal.addEventListener('abort', () => resolve(), { once: true })
+      })
+      throw new Error('The operation was aborted')
+    },
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://slow.example.com/' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.equal(outcome[0]?.isError, true, content)
+  assert.match(content, /抓取超时/)
+  assert.match(content, /不要立刻重抓同一地址/)
+})
+
 test('显式指定 provider 重抓同一地址不受默认抓取的去重记录影响', async () => {
   let stubCalls = 0
   const ctx = new Context()

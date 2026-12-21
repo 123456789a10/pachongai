@@ -150,13 +150,20 @@ export function isBlockedPage(text: string): boolean {
 }
 
 /**
- * 站点返回的通用错误页判定，例如 YouTube 的 `/videos` 经渲染后端拿到的
- * `Error 401 (Bad Request)!!1`。错误页整页很短、开头就是错误标记；
- * 搜索页开头偶尔也带这个片段，但后面有实际结果，按正文长度排掉。
+ * 站点返回的通用错误页判定：YouTube 的 `Error 401 (Bad Request)!!1`、
+ * Firecrawl 抓 us.youtubers 返回的 Cloudflare R2「Error 404 / Object not found」（328 字）、
+ * viewstats 的「Page Not Found」（1414 字）都属于这一类。错误页整页很短、
+ * 开头就是错误标记；搜索页开头偶尔也带 401 片段，但后面有实际结果，按正文长度排掉。
  */
 export function isErrorPage(text: string): boolean {
+  const head = text.slice(0, 400)
+  // 404 / Page Not Found 出现在整页开头时，后面附带的推荐卡片、导航再长也是错误页
+  // （viewstats 的 Page Not Found 实测 1334 字），不能按字数一刀切排掉
+  if (/^\s*(?:#\s*)?(?:Error\s*404|404\s*Not\s*Found|Page\s*Not\s*Found)\b/i.test(head)) return true
   if (contentChars(text) >= 1_000) return false
-  return /Error 401 \(Bad Request\)|\*\*401\.\*\* That['’]s an error/i.test(text.slice(0, 400))
+  if (/Error 401 \(Bad Request\)|\*\*401\.\*\* That['’]s an error/i.test(head)) return true
+  // Cloudflare R2 的对象缺失页：标题 Error 404，正文「Object not found」「does not exist」
+  return /Error\s*404/i.test(head) && /Object not found|does not exist|not publicly accessible/i.test(text)
 }
 
 /** 抓到 200 但正文为空：SPA 还没挂载或页面自行跳走，等同于没抓到。 */
@@ -265,6 +272,13 @@ export function apply(ctx: Context, config: Config): void {
    * 省下的不只是这次抓取，而是此后每一步的输入。
    */
   const seen = new Map<string, string>()
+  /**
+   * 本轮内直连（`http`）已经失败或超时过的主机。
+   *
+   * 跑分网络里 YouTube 统计站、vidiq 等主机直连每次都要等满超时才轮到 Firecrawl，
+   * 同一题的多次抓取会反复付这笔等待；记住一次，之后同主机的页面直接走升级候选。
+   */
+  const directFailedHosts = new Set<string>()
 
   // 新一轮开始时清空：跨轮复用会让模型在追问里拿不到本该重发的正文。
   ctx.effect(
@@ -273,6 +287,7 @@ export function apply(ctx: Context, config: Config): void {
         if (status !== 'running') return
         active = agent
         seen.clear()
+        directFailedHosts.clear()
       }),
     'tool-web:seen',
   )
@@ -462,20 +477,46 @@ export function apply(ctx: Context, config: Config): void {
 
     // 首选后端整体失败时按成本顺序换后端：直连 403 是常见情况（政府站与 Cloudflare
     // 都爱拦），此时该问的是有自有出口的远端渲染，而不是排在注册表里的下一个。
-    let result: Awaited<ReturnType<typeof ctx.web.fetch>>
+    let result: Awaited<ReturnType<typeof ctx.web.fetch>> | undefined
     let used = ctx.web.defaultFetchProvider()
     const tried = new Set<string>(used ? [used] : [])
-    try {
-      result = await ctx.web.fetch({ url }, signal)
-    } catch (error) {
-      if (signal.aborted) throw error
-      // PDF 由直连后端本机解析，解析失败时渲染后端也不处理，不再白跑一轮
-      if (isPdfUrl(url)) throw error
-      const next = upgradeCandidates(tried)[0]
-      if (!next) throw error
-      tried.add(next.id)
-      result = await ctx.web.fetch({ url, provider: next.id }, signal)
-      used = next.id
+    const host = hostOf(url)
+    const skipDirect =
+      used === 'http' &&
+      host !== undefined &&
+      directFailedHosts.has(host) &&
+      !isPdfUrl(url) &&
+      upgradeCandidates(tried).length > 0
+    let last: unknown
+    if (!skipDirect) {
+      try {
+        result = await ctx.web.fetch({ url }, signal)
+      } catch (error) {
+        if (signal.aborted) throw error
+        // PDF 由直连后端本机解析，解析失败时渲染后端也不处理，不再白跑一轮
+        if (isPdfUrl(url)) throw error
+        if (used === 'http' && host !== undefined) directFailedHosts.add(host)
+        last = error
+      }
+    }
+    if (result === undefined) {
+      // 按成本顺序把其余候选都试一遍：首个候选（如 Firecrawl）也可能失败，还要能退到 Chrome
+      const candidates = upgradeCandidates(tried)
+      if (candidates.length === 0) throw last
+      let settled: Awaited<ReturnType<typeof ctx.web.fetch>> | undefined
+      for (const candidate of candidates) {
+        tried.add(candidate.id)
+        try {
+          settled = await ctx.web.fetch({ url, provider: candidate.id }, signal)
+          used = candidate.id
+          break
+        } catch (nextError) {
+          if (signal.aborted) throw nextError
+          last = nextError
+        }
+      }
+      if (!settled) throw last
+      result = settled
     }
     const fallback = used === ctx.web.defaultFetchProvider() ? undefined : used
 
@@ -583,7 +624,7 @@ export function apply(ctx: Context, config: Config): void {
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。正文后可能附 [页面图片] 清单：若正文说榜单、表格、数据等「以图片形式发布」，用 web_fetch 打开清单里的图片地址即可读取图中文字（工具会调用当前模型识图），不必另找来源。要按 CSS 选择器批量抽取时直接用 crawl_pages：选择器不匹配时它的回执会带上页面结构骨架，不必先用本工具探路。默认由 HTTP 直连抓取（零成本、最快）；直连失败、或只拿到依赖 JS 渲染的空壳或验证页时会自动升级到 Firecrawl，再退到本机 Chrome 重抓。内容藏在「加载更多」、折叠区、标签页或懒加载里时，用 actions 让本机 Chrome 先点击/滚动/等待再抽取；动作的选择器没命中会报错，可先用 format=outline 看页面结构。命中 robots.txt 禁止时不会发起请求，重复请求同一地址只会再次被拒，应换同站的公开列表页、详情页、站点地图或其他来源；返回验证页或登录墙时报失败，不会绕过。正文里已经出现答案时直接作答，不要为了「再确认一下」重复抓取同一地址。',
+            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。正文后可能附 [页面图片] 清单：若正文说榜单、表格、数据等「以图片形式发布」，用 web_fetch 打开清单里的图片地址即可读取图中文字（工具会调用当前模型识图），不必另找来源。要按 CSS 选择器批量抽取时直接用 crawl_pages：选择器不匹配时它的回执会带上页面结构骨架，不必先用本工具探路。默认由 HTTP 直连抓取（零成本、最快）；直连失败、或只拿到依赖 JS 渲染的空壳或验证页时会自动升级到 Firecrawl，再退到本机 Chrome 重抓。内容藏在「加载更多」、折叠区、标签页或懒加载里时，用 actions 让本机 Chrome 先点击/滚动/等待再抽取；动作的选择器没命中会报错，可先用 format=outline 看页面结构。命中 robots.txt 禁止时不会发起请求，重复请求同一地址只会再次被拒，应换同站的公开列表页、详情页、站点地图或其他来源；若只是暂时读不到 robots.txt，回执会明确说明，可稍后重试同一地址；返回验证页或登录墙时报失败，不会绕过。频道最热门视频不要抓 YouTube 的 `/videos`（Chrome 渲染常为空，Firecrawl 也只给最新上传顺序）；改用 vidIQ `https://vidiq.com/youtube-stats/channel/@<handle>/`（首页含按播放量排序的 top videos 表）或 `https://www.viewstats.com/@<handle>` 等公开统计入口，并将 `<handle>` 换成频道实际 handle。正文里已经出现答案时直接作答，不要为了「再确认一下」重复抓取同一地址。',
           parameters: {
             type: 'object',
             properties: {
@@ -619,13 +660,30 @@ export function apply(ctx: Context, config: Config): void {
           },
           async execute(args, exec) {
             const url = String(args.url)
-            const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(timeoutMs)])
+            const toolTimer = AbortSignal.timeout(timeoutMs)
+            const signal = AbortSignal.any([exec.signal, toolTimer])
+            const timedOut = (): Error =>
+              new Error(
+                `抓取超时：本次 web_fetch 超过 ${Math.max(1, Math.round(timeoutMs / 1000))} 秒仍未完成，已中止。\n${url}\n` +
+                  '这通常是目标站点响应慢或抓取后端排队，不是地址本身被禁止；' +
+                  '不要立刻重抓同一地址，可改用其他来源、web_search 摘要，或稍后重试。',
+              )
 
             if (respectRobots) {
               const verdict = await ctx.robots.check(url, signal)
               if (!verdict.allowed) {
                 const detail = verdict.pattern ? `，命中规则 ${verdict.pattern}` : ''
                 const source = verdict.robotsUrl ? `（来源 ${verdict.robotsUrl}）` : ''
+                // 读不到 robots.txt 是网络或远端代读失败，不是站点禁止抓取：
+                // 不能写成「重复请求只会被拒」，否则模型会把一次读取失败当成整站封禁。
+                if (verdict.reason === 'robots-unavailable') {
+                  if (toolTimer.aborted && !exec.signal.aborted) throw timedOut()
+                  throw new Error(
+                    `暂时无法读取该站点的 robots.txt（${verdict.reason}）${source}\n${url}\n` +
+                      '读取 robots.txt 失败，不代表站点禁止抓取；为稳妥未发起抓取请求，' +
+                      '可稍后重试本地址，或改用 web_search 找其他来源。',
+                  )
+                }
                 const wholeSite = verdict.reason === 'disallowed' && verdict.pattern === '/'
                 if (wholeSite) {
                   const host = hostOf(url)
@@ -649,9 +707,13 @@ export function apply(ctx: Context, config: Config): void {
             if (String(args.format ?? 'text').toLowerCase() === 'outline') {
               // 骨架要从标签里画，直接向渲染后端要 HTML，省掉一次注定没用的正文抓取
               const actions = parseActions(args.actions)
-              const result = actions
-                ? await ctx.web.fetch({ url, provider: 'chrome', actions }, signal)
-                : await fetchHtml(url, args.provider, signal)
+              const result = await (actions
+                ? ctx.web.fetch({ url, provider: 'chrome', actions }, signal)
+                : fetchHtml(url, args.provider, signal)
+              ).catch((error: unknown) => {
+                if (toolTimer.aborted && !exec.signal.aborted) throw timedOut()
+                throw error
+              })
               if (result.image) {
                 throw new Error(
                   `该地址返回一张图片（${result.image.mediaType}），没有可画的结构骨架；改用默认 format=text 可读取图中文字。`,
@@ -686,7 +748,10 @@ export function apply(ctx: Context, config: Config): void {
               args.provider,
               signal,
               actions,
-            )
+            ).catch((error: unknown) => {
+              if (toolTimer.aborted && !exec.signal.aborted) throw timedOut()
+              throw error
+            })
             // 重定向可以把请求带到另一台主机、另一条路径，而 robots 判定针对的只是
             // 原地址。落点与请求地址不一致时再判一次，不把越界页面的正文交给模型。
             if (respectRobots && result.finalUrl && result.finalUrl !== url) {

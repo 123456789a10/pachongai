@@ -58,7 +58,9 @@
   config:
     userAgent: coridis-bot/0.1
     acceptLanguage: zh-CN,zh;q=0.9,en;q=0.8
-    timeoutMs: 20000
+    # 跑分历史里直连成功 p50 约 1 秒、p99 约 8 秒、最大 10 秒；失败站点等 20 秒才换
+    # Firecrawl 会撞上 tool-web 的 30 秒工具超时，收紧到 12 秒给升级留出时间。
+    timeoutMs: 12000
     maxBytesMb: 8
 
 - id: web-fetch-deepseek

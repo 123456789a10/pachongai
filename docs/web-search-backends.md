@@ -366,7 +366,7 @@ Web 相关的配置集中在仓库根目录的 `web.yml`，含接缝、搜索与
   config:
     userAgent: coridis-bot/0.1
     acceptLanguage: zh-CN,zh;q=0.9,en;q=0.8
-    timeoutMs: 20000
+    timeoutMs: 12000
     maxBytesMb: 8
 
 - id: web-fetch-deepseek

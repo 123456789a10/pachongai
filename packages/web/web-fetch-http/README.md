@@ -42,7 +42,7 @@ HTTP 直连抓取后端，注册到 `ctx.web`，provider id 为 `http`。
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
-| `timeoutMs` | 20000 | 单次请求超时 |
+| `timeoutMs` | 12000 | 单次请求超时；跑分实测成功耗时 p99 约 8 秒，失败站点要尽快让升级候选接手 |
 | `maxBytesMb` | 8 | 响应体上限 |
 | `userAgent` | `coridis-bot/0.1` | 部分站点按 UA 分流移动版或拒绝默认 UA |
 | `acceptLanguage` | `zh-CN,zh;q=0.9,en;q=0.8` | 只做中文的站点会据此返回中文页面而不是 404 |

@@ -446,6 +446,7 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
   config:
     userAgent: coridis-bot/0.1
     acceptLanguage: zh-CN,zh;q=0.9,en;q=0.8
+    timeoutMs: 12000
 
 - id: web-fetch-deepseek
   name: '@coridis/web-fetch-deepseek'
@@ -659,20 +660,44 @@ DNS 或 TLS 失败），`ctx.robots` 直连 `<origin>/robots.txt` 超时后判�
 `robots-unavailable` 并按 `onError: 'deny'` 拒绝，导致这些站点上 robots 明确允许的
 页面（如 YouTube `/videos`）一次都抓不到。v2 跑分两道 YouTube 题都死在这一步。
 
-`RobotsPolicy.load()` 在本机 `fetch` 网络异常时，若 `ctx.web` 注册了可用的
-`firecrawl` 后端，就用它读取同一份 `robots.txt`（`ctx.web.fetch({ url, provider })`），
+`RobotsPolicy.load()` 在本机 `fetch` 网络异常，或返回 5xx / 429（非 ok）时，若 `ctx.web`
+注册了可用的 `firecrawl` 后端，就用它读取同一份 `robots.txt`（`ctx.web.fetch({ url, provider })`），
 拿到文本后仍交给 `parseRobots` / `parseSitemaps` 按同一套 RFC 9309 规则判定并缓存；
-远端也失败或解析不出规则时才判为不可用。内置 20 秒超时，调用方已取消时不再连远端。
+只有注释或 `Sitemap` 声明的合法空 robots 视为全站允许，不再因为分组为空判成不可用。
+远端返回的空文本、HTML 页面、`Error 4xx` / `Page Not Found` / `Object not found` 错误页
+不算 robots.txt，按代读失败处理（判 `robots-unavailable`），避免把站点错误页当成
+「全站允许」。远端也失败或解析不出规则时才判为不可用。内置 20 秒超时，调用方已取消时
+不再连远端（远端代读期间被取消时，返回结果同样不写入 30 秒不可用缓存）。同一 UA 的
+多个分组按 RFC 9309 合并规则，而不是只取第一组。
 不用 `http`（即本机网络）与 DeepSeek Fetch API（实测对 robots.txt 返回 404）。
+
+`robots-unavailable` 只是「读不到 robots.txt」，不代表站点禁止抓取。`web_fetch` 对该
+情形单独回执，说明为稳妥未发起抓取请求、可稍后重试本地址或改用 `web_search`，
+不写「重复请求只会被拒」，也不广播 `web/site-disallowed`。
 
 ### 站点返回的错误页
 
 YouTube 的 `/videos` 页经 Firecrawl 返回 HTTP 200，但正文是
 `Error 401 (Bad Request)!!1` 错误页（408 字），此前会被当成正常正文交回。
-`web_fetch` 新增 `isErrorPage()`：正文开头 400 字匹配 `Error 401 (Bad Request)` /
-`**401.** That's an error`，且正文不足 1000 字时判为站点错误页，按失败回执并提示
-换来源或同数据的公开统计页；搜索页开头偶尔也带该片段，但后面有实际结果（实测
-9500 字），按字数排掉不误伤。
+`web_fetch` 新增 `isErrorPage()`：开头 400 字命中以下任一特征时判为站点错误页，
+按失败回执并提示换来源或同数据的公开统计页：
+
+- `Error 404` / `404 Not Found` / `Page Not Found` 出现在整页开头时**不看字数**：
+  实测 Firecrawl 抓 `us.youtubers.me/youtube-most-viewed-videos` 返回 Cloudflare R2 的
+  `# Error 404 / Object not found` 328 字页面，viewstats 的 `/@handle/top-videos` 返回
+  `# Page Not Found` 后附 12 张推荐创作者卡片、共 1334 个非空白字符（超过原先 1000 字
+  门槛，会被误判成正常正文），开头命中即判错误页；
+- 其余错误页（`Error 401 (Bad Request)` / `**401.** That's an error`、R2 的
+  `Error 404` + `Object not found`）仍要求正文不足 1000 字：搜索页开头偶尔也带 401
+  片段，但后面有实际结果（实测 9500 字），按字数排掉不误伤。
+
+`web_fetch` 的工具超时（`timeoutMs`，默认 30 秒）触发时回执写明「抓取超时：本次
+web_fetch 超过 N 秒仍未完成……不要立刻重抓同一地址」，而不是把 `The operation was
+aborted` 原样抛给模型。本轮内直连（`http`）失败或超时过的主机会被记住：同一题后续
+抓取该主机直接跳到升级候选（`firecrawl` → `chrome`），不再每次空等直连超时；
+PDF 与显式 `provider` 不受影响，新一轮开始时清空。直连超时相应从 20 秒收紧到 12 秒
+（跑分历史 179 次直连成功 p50 约 1 秒、p99 约 8.3 秒、最大 10.3 秒；34 次 30 秒中止
+里多次是等满 20 秒直连后再升级，撞上 30 秒工具超时）。
 
 同一地址重复抓取的去重键也纳入 `provider`：默认抓取只拿到直连空壳时，模型显式换
 `provider=firecrawl` 重抓同一地址不再被「本轮已抓过」拦住。
@@ -787,7 +812,7 @@ Markdown 不是 DOM，按选择器抽取基本不会命中。
 |---|---|---|
 | `fetch` | true | 是否注册 `web_fetch` |
 | `respectRobots` | true | 抓取前是否判定 robots.txt |
-| `timeoutMs` | 30000 | 单次工具调用超时 |
+| `timeoutMs` | 30000 | 单次工具调用超时；触发时回执写明「抓取超时」并提示不要立刻重抓同一地址 |
 | `fetchMaxOutputChars` | 30000 | 交回模型的正文上限，超出截断 |
 | `thinTextChars` | 400 | 正文不足该字数时自动换渲染后端重抓；0 关闭 |
 | `recognizeImages` | true | 抓图片地址时调用当前会话模型识别图中文字；false 关闭 |
@@ -871,10 +896,10 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果、默认后端失败后按成本顺序换后端、失败过的后端不重复询问、`actions` 交给 chrome 后端并按 URL + actions 分开记账 |
 | `tests/web-search-parallel.spec.ts` | 工具超时保留已拿到的结果、调用方取消整批作废 |
 | `tests/web-search-tool.spec.ts` | 工具层：多词合并、整串去重、只换数字的检索拦截、整站 robots 标注与跨轮清空、总量上限、超时不记账、无可用后端时说明配置问题 |
-| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、同地址二次抓取只回指针、不同地址各自交回、页面图片清单、图片地址识图与关闭开关、识图两次尝试与失败本轮去重、图表逐点读图提示、图片地址直连不走文本化后端、图床缩略图换原图、outline 遇图片报错、YouTube 401 错误页判失败且不误伤搜索页、显式换 provider 重抓不受默认去重拦截 |
+| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、robots 暂时不可用的回执、同地址二次抓取只回指针、不同地址各自交回、页面图片清单、图片地址识图与关闭开关、识图两次尝试与失败本轮去重、图表逐点读图提示、图片地址直连不走文本化后端、图床缩略图换原图、outline 遇图片报错、YouTube 401 错误页判失败且不误伤搜索页、R2 404 与 Page Not Found 错误页、默认后端失败后依次试其余候选、直连失败主机本轮记忆、工具超时回执、显式换 provider 重抓不受默认去重拦截 |
 | `tests/web-render-chrome.spec.ts` | Chrome 参数构造、CDP 模式不带 `--dump-dom` / `--virtual-time-budget` / `--timeout`、点击展开与滚动触发懒加载后导出 DOM |
 | `tests/tool-sitemap.spec.ts` | `sitemapindex` / `urlset` 与 CDATA / 实体解析、robots 声明发现与过滤、`path_prefix` 与 `max_urls` 截断、整站 robots 拒绝、`include_disallowed` 保留 |
-| `tests/robots.spec.ts` | RFC 9309 判定、`Sitemap:` 声明提取、本机失败时远端代读 robots.txt 与无远端时仍判不可用 |
+| `tests/robots.spec.ts` | RFC 9309 判定、同 UA 多分组合并、`Sitemap:` 声明提取、本机失败或 5xx 时远端代读 robots.txt（含空 robots 与错误页校验）、取消不写不可用缓存、无远端时仍判不可用 |
 | `tests/web-search-multi.spec.ts` | 多搜索后端：歧义、配置优先、请求级覆盖、dispose、重复 id、接缝截断、失败切换、取消不切换、工具切换 |
 | `tests/search-probe.mjs` | 真实 Key 的联调脚本，保持辅助脚本命名 |
 

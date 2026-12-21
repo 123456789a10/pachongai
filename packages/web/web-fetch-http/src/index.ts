@@ -31,7 +31,7 @@ export interface Config {
 }
 
 export const Config: z<Config> = z.object({
-  timeoutMs: z.number().step(1).min(1).default(20_000),
+  timeoutMs: z.number().step(1).min(1).default(12_000),
   maxBytesMb: z.number().step(1).min(1).default(8),
   userAgent: z.string().default('coridis-bot/0.1'),
   acceptLanguage: z.string().default('zh-CN,zh;q=0.9,en;q=0.8'),
@@ -40,7 +40,7 @@ export const Config: z<Config> = z.object({
 /** 注册直连抓取 provider。 */
 export function apply(ctx: Context, config: Config): void {
   const provider = new HttpFetchProvider({
-    timeoutMs: config.timeoutMs ?? 20_000,
+    timeoutMs: config.timeoutMs ?? 12_000,
     maxBytes: (config.maxBytesMb ?? 8) * 1024 * 1024,
     userAgent: config.userAgent ?? 'coridis-bot/0.1',
     acceptLanguage: config.acceptLanguage ?? 'zh-CN,zh;q=0.9,en;q=0.8',

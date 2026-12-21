@@ -139,10 +139,21 @@ Chrome 只做渲染、不做反爬对抗，验证页与登录墙会带着 `statu
 替代路径；正文为空（SPA 未挂载）则提示换 `provider=chrome` 重试。两者都不把页面内容
 当正文交回模型。
 
-站点返回的通用错误页（如 YouTube `/videos` 经渲染后端拿到的
-`Error 401 (Bad Request)!!1`）同样按失败处理：只在正文不足 1000 字时命中，避免误伤
-开头带错误片段、后面却有实际结果的搜索页。回执提示换后端重试仍是同一错误页，建议
-改用 `web_search` 找其他来源或同数据的公开统计页。
+站点返回的通用错误页（YouTube `/videos` 经渲染后端拿到的
+`Error 401 (Bad Request)!!1`、Firecrawl 抓 us.youtubers 返回的 Cloudflare R2
+`Error 404 / Object not found`、viewstats 的 `Page Not Found`）同样按失败处理：
+整页开头就是 `Error 404` / `Page Not Found` 的不看字数直接判错；其余只在正文不足
+1000 字时命中，避免误伤开头带 401 片段、后面却有实际结果的搜索页。回执提示换后端
+重试仍是同一错误页，建议改用 `web_search` 找其他来源或同数据的公开统计页。
+
+`robots-unavailable`（本机与远端代读都读不到 robots.txt）不是站点禁止，单独回执：
+明确说明「不代表站点禁止抓取，为稳妥未发起抓取请求，可稍后重试本地址，或改用
+`web_search`」，不写「重复请求只会被拒」，也不广播 `web/site-disallowed`。
+
+工具超时（`timeoutMs`，默认 30 秒）触发时回执写明「抓取超时：本次 web_fetch
+超过 N 秒仍未完成……不要立刻重抓同一地址」。本轮内直连（`http`）失败或超时过的
+主机会被记住：同一题后续抓取该主机直接跳到升级候选（`firecrawl` → `chrome`），
+不再每次空等直连超时；PDF 与显式 `provider` 不受影响，新一轮开始时清空。
 
 重复抓取记账键包含 `provider`：默认抓取只拿到直连空壳时，模型显式改 `provider`
 重抓同一地址不会被「本轮已抓过」拦回去；同一 provider 第二次仍只回指针。

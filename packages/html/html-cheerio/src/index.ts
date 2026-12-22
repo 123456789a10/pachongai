@@ -10,6 +10,7 @@
 import { load } from 'cheerio'
 import {
   HtmlParser,
+  type HtmlImage,
   type HtmlOutlineResult,
   type HtmlQueryRequest,
   type HtmlQueryResult,
@@ -236,14 +237,15 @@ function extractJsonLd($: ReturnType<typeof load>): string | undefined {
 }
 
 /**
- * 收集正文区图片地址。
+ * 收集正文区图片与图注。
  *
  * 懒加载页面常把占位图放在 `src`、真实地址放在 `data-src` 等属性里，优先取后者；
- * `data:` 内联图与重复地址跳过。地址原样保留，相对路径交给调用方按页面地址解析。
+ * `data:` 内联图与重复地址跳过。图注优先取所在 `figure` 的 `figcaption`，其次
+ * `alt`；图注能把「配图到底画的是什么」先告诉模型，省掉一次盲抓无关图片的识图。
  */
-function extractImages($: ReturnType<typeof load>, selector: string): string[] {
+function extractImages($: ReturnType<typeof load>, selector: string): HtmlImage[] {
   const seen = new Set<string>()
-  const out: string[] = []
+  const out: HtmlImage[] = []
   for (const element of $(`${selector} img`).toArray()) {
     const holder = $(element)
     const raw = (
@@ -255,7 +257,8 @@ function extractImages($: ReturnType<typeof load>, selector: string): string[] {
     ).trim()
     if (!raw || raw.startsWith('data:') || seen.has(raw)) continue
     seen.add(raw)
-    out.push(raw)
+    const caption = tidy(holder.closest('figure').find('figcaption').first().text() || holder.attr('alt') || '')
+    out.push(caption ? { src: raw, caption } : { src: raw })
   }
   return out
 }

@@ -15,10 +15,10 @@ import { type Context } from '@deepseek-ai/cordis'
 import { execFile, spawnSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import z from '@deepseek-ai/schemastery'
-import type { WebFetchProvider, WebFetchRequest, WebFetchResult } from '@coridis/web'
+import { parseSiteCookies, siteCookieFor, type SiteCookie, type WebFetchProvider, type WebFetchRequest, type WebFetchResult } from '@coridis/web'
 import { baseChromeFlags, renderInteractive } from './cdp.js'
 
-export { baseChromeFlags, renderInteractive } from './cdp.js'
+export { baseChromeFlags, renderInteractive, parseCookiePairs } from './cdp.js'
 
 const run = promisify(execFile)
 
@@ -39,6 +39,10 @@ export interface Config {
   acceptLanguage?: string
   /** 额外传给 Chrome 的参数。 */
   extraArgs?: string[]
+  /** 读取本机账号站点会话 Cookie 的环境变量名；值为域名到 Cookie 头的 JSON 对象。 */
+  siteCookiesEnv?: string
+  /** 由插件入口解析后传入的会话 Cookie；不从 YAML 配置。 */
+  siteCookies?: readonly SiteCookie[]
 }
 
 export const Config: z<Config> = z.object({
@@ -50,6 +54,7 @@ export const Config: z<Config> = z.object({
   userAgent: z.string().default('coridis-bot/0.1'),
   acceptLanguage: z.string().default('zh-CN,zh;q=0.9'),
   extraArgs: z.array(z.string()).default([]),
+  siteCookiesEnv: z.string().default('CORIDIS_SITE_COOKIES'),
 })
 
 /** 串行队列：Chrome 单实例内存开销大，默认不并发。 */
@@ -118,6 +123,7 @@ export class ChromeRenderProvider implements WebFetchProvider {
   private readonly userAgent: string
   private readonly acceptLanguage: string
   private readonly extraArgs: readonly string[]
+  private readonly siteCookies: readonly SiteCookie[]
   private probed: boolean | undefined
 
   constructor(config: Config) {
@@ -129,6 +135,7 @@ export class ChromeRenderProvider implements WebFetchProvider {
     this.userAgent = config.userAgent ?? 'coridis-bot/0.1'
     this.acceptLanguage = config.acceptLanguage ?? 'zh-CN,zh;q=0.9'
     this.extraArgs = config.extraArgs ?? []
+    this.siteCookies = config.siteCookies ?? []
   }
 
   available(): boolean {
@@ -144,7 +151,11 @@ export class ChromeRenderProvider implements WebFetchProvider {
   }
 
   fetch(request: WebFetchRequest, signal: AbortSignal): Promise<WebFetchResult> {
-    if (request.actions && request.actions.length > 0) {
+    const actions = request.actions ?? []
+    const cookie = siteCookieFor(this.siteCookies, request.url)
+    // `--dump-dom` 没有注入 Cookie 的入口；带站点会话时与 actions 一样走 CDP，
+    // 在导航前用 Network.setCookies 设好，否则拿到的是未登录页。
+    if (actions.length > 0 || cookie) {
       return serial(async () => {
         if (!this.available()) {
           throw new Error(`渲染 provider 不可用：找不到 ${this.binary}`)
@@ -158,11 +169,12 @@ export class ChromeRenderProvider implements WebFetchProvider {
           binary: this.binary,
           launchArgs: args,
           url: request.url,
-          actions: request.actions ?? [],
+          actions,
           timeoutMs: this.timeoutMs,
           pageTimeoutMs: this.pageTimeoutMs,
           maxHtmlBytes: this.maxHtmlBytes,
           signal,
+          ...(cookie ? { cookies: cookie } : {}),
         })
         return {
           url: request.url,
@@ -215,5 +227,10 @@ export const name = 'web-render-chrome'
 export const inject = ['web']
 
 export function apply(ctx: Context, config: Config): () => void {
-  return ctx.web.registerFetchProvider(new ChromeRenderProvider(config))
+  const cookiesEnv = config.siteCookiesEnv ?? 'CORIDIS_SITE_COOKIES'
+  const provider = new ChromeRenderProvider({
+    ...config,
+    siteCookies: parseSiteCookies(process.env[cookiesEnv]),
+  })
+  return ctx.web.registerFetchProvider(provider)
 }

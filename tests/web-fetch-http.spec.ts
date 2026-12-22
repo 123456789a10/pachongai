@@ -3,7 +3,7 @@ import { gzipSync } from 'node:zlib'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { Context } from '@deepseek-ai/cordis'
-import Web from '@coridis/web'
+import Web, { parseSiteCookies } from '@coridis/web'
 import { HttpFetchProvider, decode, isTextual } from '../packages/web/web-fetch-http/src/index.ts'
 
 const signal = new AbortController().signal
@@ -231,5 +231,134 @@ test('gzip 压缩的站点地图按文本解压后返回', async () => {
     assert.match(result.text, /https:\/\/x\.test\/a/)
   } finally {
     restore()
+  }
+})
+
+test('站点 Cookie 只发给命中域名的 HTTPS 地址，且按点边界匹配', async () => {
+  const restore = stubFetch(
+    () => new Response('<html><body>已登录页</body></html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+  )
+  try {
+    const cookies = parseSiteCookies(JSON.stringify({
+      'douyin.com': 'sessionid=SECRET',
+      'api.douyin.com': 'sessionid=API',
+    }))
+    const hooked = new HttpFetchProvider({
+      timeoutMs: 5_000,
+      maxBytes: 1024 * 1024,
+      userAgent: 'coridis-test/0.1',
+      acceptLanguage: 'zh-CN',
+      siteCookies: cookies,
+    })
+    const seen: Array<string | undefined> = []
+    const original = globalThis.fetch
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      seen.push((init.headers as Record<string, string>)['cookie'])
+      return new Response('<html>ok</html>', { status: 200, headers: { 'content-type': 'text/html' } })
+    }) as typeof fetch
+    try {
+      await hooked.fetch({ url: 'https://www.douyin.com/u' }, signal)
+      await hooked.fetch({ url: 'https://api.douyin.com/v' }, signal)
+      await hooked.fetch({ url: 'https://evil-douyin.com/u' }, signal)
+      await hooked.fetch({ url: 'http://www.douyin.com/u' }, signal)
+      assert.deepEqual(seen, ['sessionid=SECRET', 'sessionid=API', undefined, undefined])
+    } finally {
+      globalThis.fetch = original
+    }
+  } finally {
+    restore()
+  }
+})
+
+test('站内重定向的落点仍携带同一站点 Cookie', async () => {
+  const server = createServer((req, res) => {
+    if (req.url === '/start') {
+      res.statusCode = 302
+      res.setHeader('location', '/landing')
+      res.end()
+      return
+    }
+    res.setHeader('content-type', 'text/html; charset=utf-8')
+    res.end(`<html><body>cookie=${req.headers.cookie ?? 'none'}</body></html>`)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  try {
+    const hooked = new HttpFetchProvider({
+      timeoutMs: 5_000,
+      maxBytes: 1024 * 1024,
+      userAgent: 'coridis-test/0.1',
+      acceptLanguage: 'zh-CN',
+      siteCookies: parseSiteCookies(JSON.stringify({ '127.0.0.1': 'sid=SECRET' })),
+    })
+    const result = await hooked.fetch({ url: `${base}/start` }, signal)
+    assert.equal(result.finalUrl, `${base}/landing`)
+    assert.match(result.text, /cookie=sid=SECRET/)
+  } finally {
+    server.close()
+  }
+})
+
+test('重定向到不匹配域名的地址时不带 Cookie', async () => {
+  const original = globalThis.fetch
+  const seen: Array<string | undefined> = []
+  let call = 0
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    seen.push((init.headers as Record<string, string>)['cookie'])
+    call += 1
+    if (call === 1) {
+      return new Response(null, { status: 302, headers: { location: 'https://other.test/x' } })
+    }
+    return new Response('<html>ok</html>', { status: 200, headers: { 'content-type': 'text/html' } })
+  }) as typeof fetch
+  try {
+    const hooked = new HttpFetchProvider({
+      timeoutMs: 5_000,
+      maxBytes: 1024 * 1024,
+      userAgent: 'coridis-test/0.1',
+      acceptLanguage: 'zh-CN',
+      siteCookies: parseSiteCookies(JSON.stringify({ 'douyin.com': 'sid=SECRET' })),
+    })
+    await hooked.fetch({ url: 'https://www.douyin.com/start' }, signal)
+    assert.deepEqual(seen, ['sid=SECRET', undefined])
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('站点 Cookie 配置非法时一个都不带，不把凭据发给猜出来的主机', async () => {
+  assert.deepEqual(parseSiteCookies(undefined), [])
+  assert.deepEqual(parseSiteCookies('not-json'), [])
+  assert.deepEqual(parseSiteCookies('["a"]'), [])
+  assert.deepEqual(parseSiteCookies('{"a.com": 1}'), [])
+})
+
+test('请求带同源 Referer：新浪图床对类浏览器 UA 无 Referer 回 403', async () => {
+  const original = globalThis.fetch
+  const seen: Array<string | undefined> = []
+  let call = 0
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    seen.push((init.headers as Record<string, string>).referer)
+    call += 1
+    if (call === 1) {
+      return new Response(null, { status: 302, headers: { location: 'https://other.test/middle/a.jpg' } })
+    }
+    return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+      status: 200,
+      headers: { 'content-type': 'image/png' },
+    })
+  }) as typeof fetch
+  try {
+    const hooked = new HttpFetchProvider({
+      timeoutMs: 5_000,
+      maxBytes: 1024 * 1024,
+      userAgent: 'Mozilla/5.0 (compatible; coridis-test/0.1)',
+      acceptLanguage: 'zh-CN',
+    })
+    await hooked.fetch({ url: 'https://wx1.sinaimg.cn/middle/a.jpg' }, signal)
+    // 每一跳用当前地址的同源 Referer，跨域跳转不会把原站地址带给第三方
+    assert.deepEqual(seen, ['https://wx1.sinaimg.cn/', 'https://other.test/'])
+  } finally {
+    globalThis.fetch = original
   }
 })

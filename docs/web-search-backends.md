@@ -364,7 +364,7 @@ Web 相关的配置集中在仓库根目录的 `web.yml`，含接缝、搜索与
 - id: web-fetch-http
   name: '@coridis/web-fetch-http'
   config:
-    userAgent: coridis-bot/0.1
+    userAgent: Mozilla/5.0 (compatible; coridis-bot/0.1)
     acceptLanguage: zh-CN,zh;q=0.9,en;q=0.8
     timeoutMs: 12000
     maxBytesMb: 8
@@ -388,7 +388,7 @@ Web 相关的配置集中在仓库根目录的 `web.yml`，含接缝、搜索与
 - id: web-render-chrome
   name: '@coridis/web-render-chrome'
   config:
-    userAgent: coridis-bot/0.1
+    userAgent: Mozilla/5.0 (compatible; coridis-bot/0.1)
 
 # 可选：兼容 Firecrawl /v2/scrape 的本机服务，把 FIRECRAWL_BASE_URL 指向它即零计费。
 # 默认不启用（每个进程都会监听端口，且能力与 chrome 后端重叠），按需打开：

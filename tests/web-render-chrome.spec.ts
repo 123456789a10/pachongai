@@ -96,3 +96,12 @@ test('CDP 交互渲染：点击展开折叠区、滚动触发懒加载后导出 
     server.close()
   }
 })
+
+test('Cookie 头按 name=value 拆分，忽略空段与缺等号的段', async () => {
+  const { parseCookiePairs } = await import('../packages/web/web-render-chrome/src/index.ts')
+  assert.deepEqual(parseCookiePairs('sid=abc; ttwid=xyz; ; broken; k=v=w'), [
+    { name: 'sid', value: 'abc' },
+    { name: 'ttwid', value: 'xyz' },
+    { name: 'k', value: 'v=w' },
+  ])
+})

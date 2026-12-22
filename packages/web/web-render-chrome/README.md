@@ -27,7 +27,7 @@
   name: '@coridis/web-render-chrome'
   config:
     virtualTimeBudgetMs: 12000
-    userAgent: coridis-bot/0.1
+    userAgent: Mozilla/5.0 (compatible; coridis-bot/0.1)
 ```
 
 `userAgent` 必须与 `robots.userAgent` 一致，否则 robots 判定与实际请求的 UA 不符。
@@ -43,6 +43,15 @@ WebSocket 后 `Page.navigate`，轮询 `readyState === 'complete'`，依次执�
 CDP 模式下**不能**带 `--virtual-time-budget` 与 `--timeout`，它们只服务于
 `--dump-dom`；在 CDP 模式下出现会让新建的 page target 立即失效（报
 `Session with given id not found`）。超时改由 `timeoutMs` / `pageTimeoutMs` 控制。
+
+## 本人账号的站点会话
+
+`siteCookiesEnv`（默认 `CORIDIS_SITE_COOKIES`）指向 `.env` 里的 JSON 对象，
+键为域名后缀、值为 `Cookie` 头，与 `web-fetch-http` 共用同一份配置。
+URL 命中域名时，渲染前经 CDP `Network.setCookies` 注入 Cookie 再 `Page.navigate`，
+因此即使不带 `actions` 也会走 CDP 路径（`--dump-dom` 没有注入 Cookie 的入口）；
+未命中域名或未配置时一切照旧走 `--dump-dom`。Cookie 只注入到命中域名对应的那一次
+渲染，临时 profile 在渲染结束后删除，不在磁盘上留存登录态。
 
 ## 边界
 

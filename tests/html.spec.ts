@@ -249,7 +249,25 @@ test('正文区图片地址：懒加载属性优先，跳过 data: 并去重', a
 </article></body></html>`
 
   const result = await ctx.html.text(page)
-  assert.deepEqual(result.images, ['/a.jpg', 'https://cdn.test/b.png'])
+  assert.deepEqual(result.images, [{ src: '/a.jpg' }, { src: 'https://cdn.test/b.png' }])
+})
+
+test('图片带图注：优先 figcaption，其次 alt', async () => {
+  const ctx = new Context()
+  await ctx.plugin(CheerioParser)
+  const page = `<!doctype html><html><body><article>
+<p>正文</p>
+<figure><img src="/chart.png" alt="备用说明"><figcaption>Accuracy with L2 regularization or weight decay</figcaption></figure>
+<img src="/icon.png" alt="站点图标">
+<img src="/plain.png">
+</article></body></html>`
+
+  const result = await ctx.html.text(page)
+  assert.deepEqual(result.images, [
+    { src: '/chart.png', caption: 'Accuracy with L2 regularization or weight decay' },
+    { src: '/icon.png', caption: '站点图标' },
+    { src: '/plain.png' },
+  ])
 })
 
 test('没有图片时不输出 images 字段', async () => {
@@ -269,5 +287,5 @@ test('图片清单只取清洗后的正文区，不含页眉页脚配图', async
 </body></html>`
 
   const result = await ctx.html.text(page)
-  assert.deepEqual(result.images, ['/content.jpg'])
+  assert.deepEqual(result.images, [{ src: '/content.jpg' }])
 })

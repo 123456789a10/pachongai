@@ -1,5 +1,5 @@
 import { gunzipSync } from 'node:zlib'
-import { WebError } from '@coridis/web'
+import { WebError, siteCookieFor, type SiteCookie } from '@coridis/web'
 import { extractPdfText, isPdf } from './pdf.js'
 
 export interface HttpOptions {
@@ -11,6 +11,8 @@ export interface HttpOptions {
   readonly userAgent: string
   /** 发送的 Accept-Language；中文站点会据此返回中文页面而不是 404。 */
   readonly acceptLanguage: string
+  /** 部署方为本机账号配置的站点会话；只在 HTTPS 且域名命中时携带。 */
+  readonly siteCookies?: readonly SiteCookie[]
 }
 
 export interface HttpResult {
@@ -23,13 +25,28 @@ export interface HttpResult {
   readonly finalUrl: string
 }
 
-/** 浏览器会发送、缺失时部分站点直接拒绝的请求头。 */
-function headers(options: HttpOptions): Record<string, string> {
+/**
+ * 浏览器会发送、缺失时部分站点直接拒绝的请求头。
+ *
+ * 同源 `Referer` 用来对付图床的防盗链：新浪图床（`*.sinaimg.cn`）对
+ * `Mozilla/5.0 (compatible; ...)` 这类浏览器样式 UA 且没有 `Referer` 的请求回 403，
+ * 带上同源地址即恢复 200；普通站点不校验该头，带上不影响。
+ */
+function headers(options: HttpOptions, url: string): Record<string, string> {
+  const cookie = siteCookieFor(options.siteCookies ?? [], url)
+  let referer: string | undefined
+  try {
+    referer = new URL(url).origin + '/'
+  } catch {
+    referer = undefined
+  }
   return {
     'user-agent': options.userAgent,
     'accept-language': options.acceptLanguage,
     accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
     'accept-encoding': 'gzip, deflate, br',
+    ...(referer ? { referer } : {}),
+    ...(cookie ? { cookie } : {}),
   }
 }
 
@@ -88,17 +105,37 @@ export function imageMediaType(bytes: Uint8Array): string | undefined {
   return undefined
 }
 
+/**
+ * 手动跟随重定向：每一跳都按当前地址重新算请求头。
+ *
+ * 不交给 `fetch` 的 `redirect: 'follow'`，因为 Cookie 只能发给命中域名的跳，
+ * 站点把它重定向到第三方主机时不能把凭据一并带过去。
+ */
+async function fetchFollowing(url: string, options: HttpOptions, signal: AbortSignal): Promise<Response> {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(options.timeoutMs)])
+  let current = url
+  for (let hop = 0; hop < 10; hop += 1) {
+    const response = await fetch(current, {
+      signal: deadline,
+      redirect: 'manual',
+      headers: headers(options, current),
+    })
+    const location = response.headers.get('location')
+    if (response.status < 300 || response.status >= 400 || !location) return response
+    // 重定向响应不带正文，先释放连接再发下一跳
+    await response.body?.cancel().catch(() => undefined)
+    current = new URL(location, current).toString()
+  }
+  throw new WebError(`重定向次数过多（超过 10 次）：${url}`, 'WEB_PROVIDER_ERROR')
+}
+
 /** 直连抓取：自己发请求、自己解码，不经过任何远端服务。 */
 export async function fetchHttp(
   url: string,
   options: HttpOptions,
   signal: AbortSignal,
 ): Promise<HttpResult> {
-  const response = await fetch(url, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(options.timeoutMs)]),
-    redirect: 'follow',
-    headers: headers(options),
-  })
+  const response = await fetchFollowing(url, options, signal)
   if (!response.ok) {
     throw new WebError(`直连抓取失败：HTTP ${response.status} ${response.statusText}`, 'WEB_PROVIDER_ERROR')
   }

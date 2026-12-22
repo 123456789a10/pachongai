@@ -10,9 +10,10 @@
   退回未剥离的正文，不返回空。
 - `text()` 同时抽取 `<script type="application/ld+json">` 结构化数据，`@graph` 展开成
   顶层条目，坏 JSON 跳过，超过 2000 字符截断并标注；没有时 `structured` 字段省略。
-- `text()` 同时收集正文区图片地址（`images`，按出现顺序去重）：懒加载页面优先取
+- `text()` 同时收集正文区图片（`images`，按出现顺序去重）：懒加载页面优先取
   `data-src` / `data-original` / `data-lazy-src`，其次 `src`，`data:` 内联图跳过；
-  地址原样保留（可能是相对地址），没有图片时省略该字段。
+  每项为 `{ src, caption? }`，`src` 原样保留（可能是相对地址），`caption` 优先取
+  所在 `figure` 的 `figcaption`，其次 `alt`；没有图片时省略该字段。
 - `outline()` 返回结构骨架：只列带 class / id 的节点，无名的容器层层穿透，同类兄弟
   超过 3 个时只列一条并标 `× n`。带数字的 id（`post-173573`）不显示——那是逐条递增的
   主键，写进选择器反而匹配不到。注释节点里的 HTML 片段不算文本，不混进骨架。

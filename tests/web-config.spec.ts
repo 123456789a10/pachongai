@@ -14,10 +14,12 @@ test('web.yml 集中配置接缝、搜索与抓取后端', async () => {
   assert.equal(byId.get('web-search-serper')?.config?.['apiKeyEnv'], 'SERPER_API_KEY')
   assert.equal(byId.get('web-search-tavily')?.config?.['searchDepth'], 'basic')
 
-  assert.equal(byId.get('web-fetch-http')?.config?.['userAgent'], 'coridis-bot/0.1')
+  assert.equal(byId.get('web-fetch-http')?.config?.['userAgent'], 'Mozilla/5.0 (compatible; coridis-bot/0.1)')
+  assert.equal(byId.get('web-fetch-http')?.config?.['siteCookiesEnv'], 'CORIDIS_SITE_COOKIES')
   assert.equal(byId.get('web-fetch-deepseek')?.config?.['apiKeyEnv'], 'DEEPSEEK_API_KEY')
   assert.equal(byId.get('web-fetch-firecrawl')?.config?.['maxCalls'], 100)
-  assert.equal(byId.get('web-render-chrome')?.config?.['userAgent'], 'coridis-bot/0.1')
+  assert.equal(byId.get('web-render-chrome')?.config?.['userAgent'], 'Mozilla/5.0 (compatible; coridis-bot/0.1)')
+  assert.equal(byId.get('web-render-chrome')?.config?.['siteCookiesEnv'], 'CORIDIS_SITE_COOKIES')
 
   const search = byId.get('tool-web-search')
   assert.equal(search?.config?.['quality'], true)

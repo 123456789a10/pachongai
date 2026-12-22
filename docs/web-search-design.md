@@ -520,8 +520,9 @@ Web 接缝、搜索/抓取后端与对应工具集中在 `web.yml`，`cordis.yml
 退回未剥离正文）；页面含 JSON-LD 时，把结构化数据附在正文之后（`[结构化数据 JSON-LD]`
 段，上限 2000 字符），比从自然语言里校读字段更准确。正文区有图片时还会附 `[页面图片]`
 清单（`[页面图片]` 段，最多 12 张，相对地址按页面地址解析为绝对地址、去重并跳过
-`data:`）：正文若称榜单、表格、数据等「以图片形式发布」，模型可用 `web_fetch` 打开清单
-里的图片地址，工具会用当前会话模型读出图中文字当作正文返回。需要看页面结构（例如挑 `crawl_pages` 的条目选择器）时，
+`data:`；每张图带图注——优先所在 `figure` 的 `figcaption`，其次 `alt`）：
+正文若称榜单、表格、数据等「以图片形式发布」，模型可按图注挑相关图片用 `web_fetch`
+打开，工具会用当前会话模型读出图中文字当作正文返回。需要看页面结构（例如挑 `crawl_pages` 的条目选择器）时，
 用 `format=outline` 取骨架：只列带 class / id 的节点，同类兄弟折叠成「× n」，
 实测统计局长列表页压到 4.5 KB / 70 行。
 
@@ -641,6 +642,14 @@ robots 判定与计划白名单都针对请求地址，而抓取会跟随重定�
 直连后端拿得到 `response.url`，Firecrawl 与 DeepSeek 不报告最终地址，落点缺省即
 按请求地址处理。
 
+抖音短链（`v.douyin.com/xxx`）是一个特例：302 落点 `www.iesdouyin.com/share/user/<数字>?sec_uid=...`
+只有一段 JS 空壳，带 Cookie 也拿不到正文；但落点 URL 自带 `sec_uid`，拼成
+`https://www.douyin.com/user/<sec_uid>` 带站点 Cookie 就是完整公开主页（实测 81.7 KB，
+含「四川·成都」「IP属地」）。`web_fetch` 在默认抓取（未显式指定 provider）见落点命中
+抖音分享页时，先用 robots 判定改写后的主站主页，允许就改抓并把正文交回，回执首行注明
+「短链落点是只有脚本的抖音分享页，已改抓对应公开主页」。显式 `provider` 时不改写，
+保持调用方指定的行为。
+
 ### 整站 robots 拒绝
 
 知乎、百度百科、腾讯新闻等站点的 robots.txt 用 `Disallow: /` 整站禁止抓取。
@@ -747,6 +756,11 @@ base64 放进 `WebFetchResult.image`（`text` 为空）；`tool-web` 的 `web_fe
 整题会被记为「用量未知」。本轮任务预算紧张时再按「剩余时间减 20 秒作答余量」裁剪；
 调用方取消时仍跟着取消。换大图对显式 `provider`
 的抓取同样生效并沿用同一后端，识图始终使用最终选中的那张。
+
+`web-fetch-http` 每次请求都带同源 `Referer`（当前地址的 origin + `/`，跳转时按落点重算）。
+抖音需要浏览器样式 UA（`Mozilla/5.0 (compatible; coridis-bot/0.1)`），但新浪图床对这类
+UA 且没有 `Referer` 的请求回 403；带上同源地址即恢复 200，普通站点不校验该头，带上
+不影响。
 
 识图在总预算内最多试两次，每次都用剩余预算，因为慢和挂起的是模型接口而非抓取；
 等到超时后预算已用完不再重试，快速失败（如模型没有返回文字）时剩余时间还够才再试
@@ -897,14 +911,14 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/web-search-relevance.spec.ts` | 查询语言判定、匹配单元切分、相关性只看前 5 条 |
 | `tests/web-search-memory.spec.ts` | `.dsh` 写入与恢复、损坏回退、未知版本只读 |
 | `tests/web-provider.spec.ts` | 抓取 provider 的选择、配置缺失与歧义 |
-| `tests/web-fetch-http.spec.ts` | 直连抓取、GBK/GB2312 解码、PDF 文字层抽取与扫描件报错、gzip 站点地图解压、图片返回 `image` 字段、压缩包拒绝、体积上限 |
+| `tests/web-fetch-http.spec.ts` | 直连抓取、GBK/GB2312 解码、PDF 文字层抽取与扫描件报错、gzip 站点地图解压、同源 Referer 应对图床防盗链、图片返回 `image` 字段、压缩包拒绝、体积上限 |
 | `tests/web-cache.spec.ts` | 同 URL 命中缓存、格式与后端隔离、容量淘汰、失败不缓存 |
 | `tests/firecrawl-guard.spec.ts` | PDF 地址拒绝且不发请求、`maxCalls` 上限与退出选择 |
 | `tests/firecrawl-runner.spec.ts` | HTML 转 Markdown、`onlyMainContent` 去框架、`/v2/scrape` 兼容响应、错误状态、Firecrawl 后端对接本机服务、插件挂载后随卸载关闭 |
 | `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果、默认后端失败后按成本顺序换后端、失败过的后端不重复询问、`actions` 交给 chrome 后端并按 URL + actions 分开记账 |
 | `tests/web-search-parallel.spec.ts` | 工具超时保留已拿到的结果、调用方取消整批作废 |
 | `tests/web-search-tool.spec.ts` | 工具层：多词合并、整串去重、只换数字的检索拦截、整站 robots 标注与跨轮清空、总量上限、超时不记账、无可用后端时说明配置问题 |
-| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、robots 暂时不可用的回执、同地址二次抓取只回指针、不同地址各自交回、页面图片清单、图片地址识图与关闭开关、识图尝试与失败本轮去重（换 provider 不重试）、识图独立预算且不受抓取超时限制、识图预算按本轮任务预算裁剪、图表逐点读图提示、图片地址直连不走文本化后端、图床缩略图换原图、outline 遇图片报错、YouTube 401 错误页判失败且不误伤搜索页、R2 404 与 Page Not Found 错误页、默认后端失败后依次试其余候选、直连失败主机本轮记忆、工具超时回执、显式换 provider 重抓不受默认去重拦截、任务预算不足时不再抓取 |
+| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、robots 暂时不可用的回执、同地址二次抓取只回指针、不同地址各自交回、页面图片清单与图注、图片地址识图与关闭开关、识图尝试与失败本轮去重（换 provider 不重试）、识图独立预算且不受抓取超时限制、识图预算按本轮任务预算裁剪、图表逐点读图提示、图片地址直连不走文本化后端、图床缩略图换原图、outline 遇图片报错、抖音分享页改写主站主页及 robots 判定、YouTube 401 错误页判失败且不误伤搜索页、R2 404 与 Page Not Found 错误页、默认后端失败后依次试其余候选、直连失败主机本轮记忆、工具超时回执、显式换 provider 重抓不受默认去重拦截、任务预算不足时不再抓取 |
 | `tests/web-render-chrome.spec.ts` | Chrome 参数构造、CDP 模式不带 `--dump-dom` / `--virtual-time-budget` / `--timeout`、点击展开与滚动触发懒加载后导出 DOM |
 | `tests/tool-sitemap.spec.ts` | `sitemapindex` / `urlset` 与 CDATA / 实体解析、robots 声明发现与过滤、`path_prefix` 与 `max_urls` 截断、整站 robots 拒绝、`include_disallowed` 保留 |
 | `tests/robots.spec.ts` | RFC 9309 判定、同 UA 多分组合并、`Sitemap:` 声明提取、本机失败或 5xx 时远端代读 robots.txt（含空 robots 与错误页校验）、取消不写不可用缓存、无远端时仍判不可用 |

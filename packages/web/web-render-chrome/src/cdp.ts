@@ -43,6 +43,21 @@ export interface CdpRenderOptions {
   readonly pageTimeoutMs: number
   readonly maxHtmlBytes: number
   readonly signal: AbortSignal
+  /** 本机账号的站点会话 Cookie 头；只对当前 URL 命中域名的才会传进来。 */
+  readonly cookies?: string
+}
+
+/** 把 Cookie 头拆成 name / value 对；空段与没有等号的段跳过。 */
+export function parseCookiePairs(header: string): Array<{ name: string; value: string }> {
+  const pairs: Array<{ name: string; value: string }> = []
+  for (const part of header.split(';')) {
+    const at = part.indexOf('=')
+    if (at <= 0) continue
+    const name = part.slice(0, at).trim()
+    const value = part.slice(at + 1).trim()
+    if (name) pairs.push({ name, value })
+  }
+  return pairs
 }
 
 function clampInt(value: number | undefined, fallback: number, min: number, max: number): number {
@@ -216,6 +231,29 @@ export async function renderInteractive(options: CdpRenderOptions): Promise<Inte
     const sessionId = attached.sessionId
     await send('Runtime.enable', {}, sessionId)
     await send('Page.enable', {}, sessionId)
+    if (options.cookies) {
+      // 先设 Cookie 再导航：本站的登录态决定首屏返回什么，晚一步拿到的
+      // 仍是登录前的空壳。
+      try {
+        const parsed = new URL(options.url)
+        await send('Network.enable', {}, sessionId)
+        await send(
+          'Network.setCookies',
+          {
+            cookies: parseCookiePairs(options.cookies).map((pair) => ({
+              name: pair.name,
+              value: pair.value,
+              domain: parsed.hostname,
+              path: '/',
+              secure: parsed.protocol === 'https:',
+            })),
+          },
+          sessionId,
+        )
+      } catch {
+        // Cookie 设不进去不该让渲染失败：退化成未登录抓取，由上层判定内容
+      }
+    }
     // 先附加到空白页再导航：直接 createTarget 带目标地址时，页面跨进程换主会让刚拿到的会话失效
     await send('Page.navigate', { url: options.url }, sessionId)
 

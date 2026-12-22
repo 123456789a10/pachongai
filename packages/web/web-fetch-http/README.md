@@ -44,10 +44,26 @@ HTTP 直连抓取后端，注册到 `ctx.web`，provider id 为 `http`。
 |---|---|---|
 | `timeoutMs` | 12000 | 单次请求超时；跑分实测成功耗时 p99 约 8 秒，失败站点要尽快让升级候选接手 |
 | `maxBytesMb` | 8 | 响应体上限 |
-| `userAgent` | `coridis-bot/0.1` | 部分站点按 UA 分流移动版或拒绝默认 UA |
+| `userAgent` | `coridis-bot/0.1` | 部分站点按 UA 分流移动版或拒绝默认 UA；`web.yml` 里配置为 `Mozilla/5.0 (compatible; coridis-bot/0.1)`，避免抖音等按爬虫拦成空响应。请求同时带同源 `Referer`：新浪图床对这类浏览器样式 UA 且无 `Referer` 的请求回 403，带上同源地址即恢复 200 |
 | `acceptLanguage` | `zh-CN,zh;q=0.9,en;q=0.8` | 只做中文的站点会据此返回中文页面而不是 404 |
+| `siteCookiesEnv` | `CORIDIS_SITE_COOKIES` | 读取本人账号站点会话 Cookie 的环境变量名 |
 
 `available()` 恒为 true：它不依赖凭据，也不消耗配额。
+
+## 本人账号的站点会话
+
+需要登录才能查看的页面（例如本人在抖音、微博上的公开主页）可在 `.env` 中配置
+`CORIDIS_SITE_COOKIES`：一个 JSON 对象，键是域名后缀，值是原样的 `Cookie` 头。
+
+```text
+CORIDIS_SITE_COOKIES={"douyin.com":"sessionid=...; ttwid=..."}
+```
+
+- **按域名匹配**：只对命中的主机携带，`www.douyin.com` 命中 `douyin.com`，
+  `evil-douyin.com` 不命中；重定向到其他主机时自动去掉，不把凭据发给第三方。
+- **只走 HTTPS**（本地回环地址为便于测试放行）：明文 HTTP 不发送 Cookie。
+- **配置非法时一个都不带**：解析失败宁可退化为未登录，也不把 Cookie 发给猜出来的主机。
+- 该变量是凭据，只放 `.env`，不写进源码、配置、提交或记忆文件。
 
 ## 不做什么
 

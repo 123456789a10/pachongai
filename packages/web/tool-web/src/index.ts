@@ -17,6 +17,7 @@ import type {} from '@coridis/web'
 import type { WebFetchAction, WebFetchResult } from '@coridis/web'
 import type {} from '@coridis/robots'
 import type {} from '@coridis/html'
+import type { HtmlImage } from '@coridis/html'
 import type { Agent } from '@coridis/agent'
 import { markAuxiliary, type LlmImagePart } from '@coridis/llm'
 
@@ -194,6 +195,27 @@ function hostOf(url: string): string | undefined {
 /** 路径或查询串以 .pdf 结尾的地址；下载入口常写成 `/get?id=7&name=report.pdf`。 */
 function isPdfUrl(url: string): boolean {
   return /\.pdf$/i.test(url.split(/[?#]/)[0] ?? '') || /\.pdf(?:$|[&#])/i.test(url)
+}
+
+/**
+ * 抖音分享页地址 → 对应的公开用户主页。
+ *
+ * 短链 `v.douyin.com/xxx` 会 302 到 `www.iesdouyin.com/share/user/<数字>?sec_uid=...`，
+ * 那个分享页只有一段 JS 空壳（无论直连还是带 Cookie），而 `www.douyin.com/user/<sec_uid>`
+ * 带站点 Cookie 就是完整的公开主页。落点 URL 自带 `sec_uid`，拼回来即可。
+ */
+export function douyinProfileUrl(url: string): string | undefined {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return undefined
+  }
+  if (!/(^|\.)iesdouyin\.com$/i.test(parsed.hostname)) return undefined
+  if (!/^\/share\/user\//i.test(parsed.pathname)) return undefined
+  const secUid = parsed.searchParams.get('sec_uid')?.trim()
+  if (!secUid || !/^MS4wLjABAAAA[\w-]+$/u.test(secUid)) return undefined
+  return `https://www.douyin.com/user/${secUid}`
 }
 
 /** 路径以常见图片扩展名结尾的地址。 */
@@ -407,20 +429,20 @@ export function apply(ctx: Context, config: Config): void {
     return result
   }
 
-  /** 把页面上的图片地址变成绝对地址并去重；只保留 http(s)。 */
-  const resolveImages = (raw: readonly string[], baseUrl: string): string[] => {
-    const out: string[] = []
+  /** 把页面上的图片变成绝对地址并去重；只保留 http(s)，图注随地址保留。 */
+  const resolveImages = (raw: readonly HtmlImage[], baseUrl: string): { url: string; caption?: string }[] => {
+    const out: { url: string; caption?: string }[] = []
     const seenUrl = new Set<string>()
     for (const item of raw) {
       let absolute: string
       try {
-        absolute = new URL(item, baseUrl).toString()
+        absolute = new URL(item.src, baseUrl).toString()
       } catch {
         continue
       }
       if (!/^https?:/i.test(absolute) || seenUrl.has(absolute)) continue
       seenUrl.add(absolute)
-      out.push(absolute)
+      out.push(item.caption ? { url: absolute, caption: item.caption } : { url: absolute })
     }
     return out
   }
@@ -443,10 +465,12 @@ export function apply(ctx: Context, config: Config): void {
     if (images.length > 0) {
       const shown = images.slice(0, MAX_PAGE_IMAGES)
       const more = images.length > shown.length ? `\n(共 ${images.length} 张，仅列出前 ${shown.length} 张)` : ''
+      const lines = shown.map((item) => `- ${item.url}${item.caption ? `（图注：${item.caption}）` : ''}`).join('\n')
       extras.push(
-        `[页面图片]\n${shown.map((item) => `- ${item}`).join('\n')}${more}\n` +
+        `[页面图片]\n${lines}${more}\n` +
           '正文若称内容（如榜单、表格、数据）只以图片发布，可用 web_fetch 打开上面的图片地址读取图中文字。' +
-          '一张图需要识图时约 10～20 秒，若要看多张图，下一步在同一条消息里同时发起多个 web_fetch（一次最多 4 个并行），不要一张张串行等待；只打开与问题直接相关的图片，不必读完所有配图。',
+          '一张图需要识图时约 10～20 秒，若要看多张图，下一步在同一条消息里同时发起多个 web_fetch（一次最多 4 个并行），不要一张张串行等待；' +
+          '按图注挑与问题直接相关的图片，不要读无关配图。',
       )
     }
     return { body, extras }
@@ -468,6 +492,7 @@ export function apply(ctx: Context, config: Config): void {
     extras: string[]
     upgrade?: string
     switch?: string
+    douyinProfile?: string
   }> => {
     // 交互动作只有本机 Chrome 经 DevTools 协议执行；显式指定或自动升级都走 chrome。
     if (actions && actions.length > 0) {
@@ -556,6 +581,31 @@ export function apply(ctx: Context, config: Config): void {
     const { body: text, extras } = await toText(result, result.finalUrl || url)
     // PDF 已由直连后端抽出文字层，全文就在这里；短 PDF 不必再升级重抓
     if (isPdfUrl(url) || /pdf/i.test(result.contentType ?? '')) return { result, text, extras, switch: fallback }
+    // 抖音短链的落点分享页只有 JS 空壳：不管拿没拿到内容，只要落点是分享页就换主站主页重抓，
+    // 不让空壳判定把它当成普通空页交给模型。
+    const douyin = result.finalUrl ? douyinProfileUrl(result.finalUrl) : undefined
+    if (douyin && douyin !== url) {
+      const verdict = respectRobots ? await ctx.robots.check(douyin, signal) : { allowed: true }
+      if (verdict.allowed) {
+        try {
+          const profile = await ctx.web.fetch({ url: douyin }, signal)
+          if (profile.text) {
+            const { body: profileText, extras: profileExtras } = await toText(profile, douyin)
+            if (!isBlockedPage(profileText) && !isErrorPage(profileText) && contentChars(profileText) > contentChars(text)) {
+              return {
+                result: profile,
+                text: profileText,
+                extras: profileExtras,
+                douyinProfile: douyin,
+                switch: fallback,
+              }
+            }
+          }
+        } catch (error) {
+          if (signal.aborted) throw error
+        }
+      }
+    }
     // 直连拿到的原文是判断「空壳」的依据：清洗后的正文会丢掉链接标签，
     // 只剩导航文字，看不出这一页到底有没有内容
     const shell =
@@ -787,7 +837,7 @@ export function apply(ctx: Context, config: Config): void {
               )
             }
 
-            const { result, text: body, extras, upgrade, switch: switched } = await fetchPage(
+            const { result, text: body, extras, upgrade, switch: switched, douyinProfile } = await fetchPage(
               url,
               args.provider,
               signal,
@@ -812,6 +862,7 @@ export function apply(ctx: Context, config: Config): void {
               actions ? '已用本机 Chrome 执行交互动作后抽取\n' : '',
               switched ? `默认后端抓取失败，已改用 ${switched} 重抓\n` : '',
               upgrade ? `正文过少或被拦截，已改用 ${upgrade} 重抓\n` : '',
+              douyinProfile ? `短链落点是只有脚本的抖音分享页，已改抓对应公开主页 ${douyinProfile}\n` : '',
             ].join('')
             // 图片地址：调用当前会话模型读图，把图上的文字当作正文交给模型。
             // 工具结果只能是字符串，图片本身不能随结果回传，识图因此发生在工具内部。

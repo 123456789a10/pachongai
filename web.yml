@@ -56,12 +56,17 @@
 - id: web-fetch-http
   name: '@coridis/web-fetch-http'
   config:
-    userAgent: coridis-bot/0.1
+    # 带浏览器样式的 UA：纯 `coridis-bot/0.1` 会被抖音等站点按爬虫拦成 0 字节空响应，
+    # 换成 `Mozilla/5.0 (compatible; ...)` 仍诚实标识本机器人，又能拿到完整页面。
+    userAgent: Mozilla/5.0 (compatible; coridis-bot/0.1)
     acceptLanguage: zh-CN,zh;q=0.9,en;q=0.8
     # 跑分历史里直连成功 p50 约 1 秒、p99 约 8 秒、最大 10 秒；失败站点等 20 秒才换
     # Firecrawl 会撞上 tool-web 的 30 秒工具超时，收紧到 12 秒给升级留出时间。
     timeoutMs: 12000
     maxBytesMb: 8
+    # 本人账号的站点会话，放在 .env 的 CORIDIS_SITE_COOKIES（JSON：域名 → Cookie 头）。
+    # 只在 HTTPS 且域名命中时携带；未配置时完全不带 Cookie。属凭据，不进源码与提交。
+    siteCookiesEnv: CORIDIS_SITE_COOKIES
 
 - id: web-fetch-deepseek
   name: '@coridis/web-fetch-deepseek'
@@ -87,12 +92,14 @@
 - id: web-render-chrome
   name: '@coridis/web-render-chrome'
   config:
-    userAgent: coridis-bot/0.1
+    userAgent: Mozilla/5.0 (compatible; coridis-bot/0.1)
     # Chrome 默认发 en-US；只做中文的站点会据此返回 404，而不是页面内容。
     acceptLanguage: zh-CN,zh;q=0.9
     # 页面持续发请求时虚拟时间不收敛，dump-dom 会一直挂着；Chrome 自身的
     # 导航超时兜底。取虚拟时间预算再加一点余量，正常页面不受影响。
     pageTimeoutMs: 15000
+    # 与直连抓取共用同一份本机会话；命中域名时经 CDP 在导航前注入 Cookie。
+    siteCookiesEnv: CORIDIS_SITE_COOKIES
 
 # 可选的本机 Firecrawl 兼容服务（零计费复用 web-fetch-firecrawl）：
 # 需要时取消下面注释，并把 FIRECRAWL_BASE_URL=http://127.0.0.1:8787、

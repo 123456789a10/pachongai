@@ -36,6 +36,13 @@ export interface HtmlQueryResult {
   readonly truncated: boolean
 }
 
+export interface HtmlImage {
+  /** 图片地址，原样保留（可能是相对地址），由调用方结合页面地址解析。 */
+  readonly src: string
+  /** 图注：`alt` 或所在 `figure` 的 `figcaption` 文本（优先 `figcaption`）；没有时省略。 */
+  readonly caption?: string
+}
+
 export interface HtmlTextResult {
   readonly title: string
   /** 已去除脚本、样式与多余空白的正文。 */
@@ -43,10 +50,9 @@ export interface HtmlTextResult {
   /** 页面 JSON-LD 结构化数据，序列化为 JSON 字符串；没有时省略。 */
   readonly structured?: string
   /**
-   * 正文区图片地址，按出现顺序去重；原样保留（可能是相对地址），
-   * 由调用方结合页面地址解析。没有图片时省略。
+   * 正文区图片，按出现顺序去重；没有图片时省略。
    */
-  readonly images?: readonly string[]
+  readonly images?: readonly HtmlImage[]
 }
 
 export interface HtmlOutlineResult {

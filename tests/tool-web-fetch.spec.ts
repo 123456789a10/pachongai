@@ -7,7 +7,7 @@ import ToolsPlugin from '@coridis/tools'
 import WebPlugin from '../packages/web/web/src/index.ts'
 import RobotsPlugin from '../packages/web/robots/src/index.ts'
 import CheerioParser from '../packages/html/html-cheerio/src/index.ts'
-import { apply as applyWebTool, largerImageUrl, isImageUrl } from '../packages/web/tool-web/src/index.ts'
+import { apply as applyWebTool, largerImageUrl, isImageUrl, douyinProfileUrl } from '../packages/web/tool-web/src/index.ts'
 import LlmRuntime from '@coridis/llm'
 import { isAuxiliary } from '@coridis/llm'
 
@@ -371,7 +371,7 @@ test('web_fetch 把 JSON-LD 结构化数据附在正文之后', async () => {
   assert.ok(!content.includes('首页'), content)
 })
 
-test('web_fetch 在正文后附 [页面图片] 清单：解析为绝对地址并去重', async () => {
+test('web_fetch 在正文后附 [页面图片] 清单：解析为绝对地址并去重，带图注', async () => {
   const { register, run } = await setup()
   register(stubProvider({
     contentType: 'text/html',
@@ -380,6 +380,7 @@ test('web_fetch 在正文后附 [页面图片] 清单：解析为绝对地址并
 <img src="/upload/bangdan.jpg">
 <img src="https://cdn.example.com/upload/bangdan.jpg">
 <img data-src="/upload/bangdan2.jpg" src="/placeholder.gif">
+<figure><img src="/upload/accuracy.png"><figcaption>Accuracy with L2 regularization or weight decay</figcaption></figure>
 </article></body></html>`,
   }))
 
@@ -388,6 +389,7 @@ test('web_fetch 在正文后附 [页面图片] 清单：解析为绝对地址并
   assert.match(content, /- https:\/\/example\.com\/upload\/bangdan\.jpg/)
   assert.match(content, /- https:\/\/example\.com\/upload\/bangdan2\.jpg/)
   assert.match(content, /- https:\/\/cdn\.example\.com\/upload\/bangdan\.jpg/)
+  assert.match(content, /- https:\/\/example\.com\/upload\/accuracy\.png（图注：Accuracy with L2 regularization or weight decay）/)
   assert.match(content, /web_fetch 打开上面的图片地址/)
   // 图片地址不计入空壳判定用的正文长度：清单放在正文之后，正文仍是正文本身
   assert.ok(content.indexOf('[页面图片]') > content.indexOf('本期榜单明细'))
@@ -1264,6 +1266,112 @@ test('isImageUrl 按路径扩展名判断图片地址', () => {
   assert.equal(isImageUrl('https://example.com/a.JPG?x=1'), true)
   assert.equal(isImageUrl('https://example.com/page.html'), false)
   assert.equal(isImageUrl('not a url'), false)
+})
+
+test('douyinProfileUrl 把抖音分享页落点改写成主站用户主页', () => {
+  const sec = 'MS4wLjABAAAABQapryGPhkxqcOLpt8Al9fvLvJ2KOyFYsotXOBHwR2I'
+  assert.equal(
+    douyinProfileUrl(`https://www.iesdouyin.com/share/user/59926124353?sec_uid=${sec}&did=xx&app=aweme`),
+    `https://www.douyin.com/user/${sec}`,
+  )
+  assert.equal(douyinProfileUrl('https://www.douyin.com/user/a'), undefined)
+  assert.equal(douyinProfileUrl('https://www.iesdouyin.com/share/user/1'), undefined)
+  assert.equal(douyinProfileUrl('not a url'), undefined)
+})
+
+test('抖音短链落点是分享空壳时改抓主站公开主页并说明改写', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: false })
+  const sec = 'MS4wLjABAAAABQapryGPhkxqcOLpt8Al9fvLvJ2KOyFYsotXOBHwR2I'
+  const calls: string[] = []
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => {
+      calls.push(request.url)
+      if (request.url === 'https://v.douyin.com/eUfHfRV') {
+        return {
+          url: request.url,
+          finalUrl: `https://www.iesdouyin.com/share/user/59926124353?sec_uid=${sec}&app=aweme`,
+          status: 200,
+          contentType: 'text/html',
+          text: '<html><body></body><script>var x=1</script></html>',
+        }
+      }
+      if (request.url === `https://www.douyin.com/user/${sec}`) {
+        return {
+          url: request.url,
+          finalUrl: request.url,
+          status: 200,
+          contentType: 'text/html',
+          text: '<html><head><title>密子君的抖音</title></head><body><article><p>密子君 女 IP属地：四川 四川·成都 抖音号：mizijun0405</p></article></body></html>',
+        }
+      }
+      throw new Error(`unexpected url ${request.url}`)
+    },
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://v.douyin.com/eUfHfRV' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.equal(outcome[0]?.isError, undefined, content)
+  assert.deepEqual(calls, ['https://v.douyin.com/eUfHfRV', `https://www.douyin.com/user/${sec}`])
+  assert.match(content, /分享页/)
+  assert.match(content, new RegExp(`https://www\\.douyin\\.com/user/${sec}`))
+  assert.match(content, /四川·成都/)
+})
+
+test('抖音分享页改抓主站主页前遵守 robots 判定', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: true })
+  ctx.robots.check = async (url: string) => ({
+    allowed: !url.startsWith('https://www.douyin.com/'),
+    reason: 'disallowed',
+    pattern: '/user',
+    robotsUrl: 'https://www.douyin.com/robots.txt',
+  })
+  const sec = 'MS4wLjABAAAABQapryGPhkxqcOLpt8Al9fvLvJ2KOyFYsotXOBHwR2I'
+  const calls: string[] = []
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => {
+      calls.push(request.url)
+      if (request.url === 'https://v.douyin.com/eUfHfRV') {
+        return {
+          url: request.url,
+          finalUrl: `https://www.iesdouyin.com/share/user/59926124353?sec_uid=${sec}`,
+          status: 200,
+          contentType: 'text/html',
+          text: '<html><body></body></html>',
+        }
+      }
+      return {
+        url: request.url,
+        status: 200,
+        contentType: 'text/html',
+        text: '<html><body><article><p>不该抓到的主页</p></article></body></html>',
+      }
+    },
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://v.douyin.com/eUfHfRV' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.ok(!calls.includes(`https://www.douyin.com/user/${sec}`), 'robots 拒绝时不应请求主站主页')
+  assert.ok(!content.includes('不该抓到的主页'), content)
 })
 
 test('图片地址不走文本化后端，即使显式指定 firecrawl 也直连取原图', async () => {

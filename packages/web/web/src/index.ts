@@ -9,6 +9,7 @@
 
 import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+export { parseSiteCookies, siteCookieFor, hostMatches, type SiteCookie } from './cookies.js'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {

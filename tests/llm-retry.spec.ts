@@ -195,3 +195,63 @@ test('空返回重发也失败时，如实交回空结果而不是一直重试',
   assert.equal(calls(), 3, '重试次数受 maxAttempts 约束')
   assert.equal(chunks.filter((chunk) => chunk.type === 'text-delta').length, 0)
 })
+
+test('失败退场时先把已收到的用量交出，再抛出错误', async () => {
+  const ctx = new Context()
+  await ctx.plugin(Llm, { defaultProvider: 'half' })
+  ctx.llm.registerAdapter({
+    provider: 'half',
+    async *stream() {
+      yield { type: 'text-delta', text: '半句' }
+      yield { type: 'usage', inputTokens: 40, outputTokens: 6 }
+      throw socketError()
+    },
+  })
+  // maxAttempts=1：直接走失败退场分支
+  await ctx.plugin(Retry as never, { baseDelayMs: 1, maxDelayMs: 1, maxAttempts: 1 } as never)
+
+  const chunks: LlmStreamChunk[] = []
+  await assert.rejects(async () => {
+    for await (const chunk of ctx.llm.stream(
+      { provider: 'half', model: 'fake', messages: [{ role: 'user', content: '你好' }] },
+      new AbortController().signal,
+    )) {
+      chunks.push(chunk)
+    }
+  }, /fetch failed/)
+  assert.deepEqual(
+    chunks.filter((chunk) => chunk.type === 'usage'),
+    [{ type: 'usage', inputTokens: 40, outputTokens: 6 }],
+  )
+})
+
+test('信号中止时也交出已收到的用量', async () => {
+  const ctx = new Context()
+  await ctx.plugin(Llm, { defaultProvider: 'cancel' })
+  ctx.llm.registerAdapter({
+    provider: 'cancel',
+    async *stream(_request, signal) {
+      yield { type: 'usage', inputTokens: 30, outputTokens: 2 }
+      await new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('取消')), { once: true })
+      })
+    },
+  })
+  await ctx.plugin(Retry as never, { baseDelayMs: 1, maxDelayMs: 1 } as never)
+
+  const controller = new AbortController()
+  setTimeout(() => controller.abort(new Error('取消')), 20)
+  const chunks: LlmStreamChunk[] = []
+  await assert.rejects(async () => {
+    for await (const chunk of ctx.llm.stream(
+      { provider: 'cancel', model: 'fake', messages: [{ role: 'user', content: '你好' }] },
+      controller.signal,
+    )) {
+      chunks.push(chunk)
+    }
+  }, /取消/)
+  assert.deepEqual(
+    chunks.filter((chunk) => chunk.type === 'usage'),
+    [{ type: 'usage', inputTokens: 30, outputTokens: 2 }],
+  )
+})

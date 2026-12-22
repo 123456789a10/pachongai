@@ -216,6 +216,41 @@ test('缺少凭据时 available 为 false，且流式调用给出结构化错误
   )
 })
 
+test('流被中途中止时先交出已知用量再抛出取消', async () => {
+  // message_start 已带 input_tokens，正文流到一半被取消：已知用量不能跟着丢掉
+  const first =
+    `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { usage: { input_tokens: 12 } } })}\n\n` +
+    `event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '半句' } })}\n\n`
+  const server = createServer((req, res) => {
+    res.statusCode = 200
+    res.setHeader('content-type', 'text/event-stream')
+    res.write(first)
+    // 之后不再发任何事件，由测试主动 abort
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  try {
+    const adapter = makeAdapter(`http://127.0.0.1:${port}`, 'ANTHROPIC_ABORT')
+    const controller = new AbortController()
+    const chunks: any[] = []
+    await assert.rejects(async () => {
+      for await (const chunk of adapter.stream(
+        { provider: 'anthropic', model: 'm', messages: [{ role: 'user', content: 'hi' }] },
+        controller.signal,
+      )) {
+        chunks.push(chunk)
+        if (chunk.type === 'text-delta') controller.abort(new Error('取消'))
+      }
+    })
+    const usages = chunks.filter((chunk) => chunk.type === 'usage')
+    assert.equal(usages.length, 1, '用量只交一次')
+    assert.deepEqual(usages[0], { type: 'usage', inputTokens: 12, outputTokens: 0 })
+  } finally {
+    server.closeAllConnections?.()
+    server.close()
+  }
+})
+
 test('HTTP 错误会把状态码带进异常信息', async () => {
   const { server, base } = await startSse('upstream boom', 500)
   try {

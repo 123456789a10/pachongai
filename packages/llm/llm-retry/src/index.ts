@@ -133,7 +133,11 @@ export function apply(ctx: Context, config: Config): void {
         yield* tail
         return
       } catch (error) {
-        if (produced || signal.aborted || attempt >= maxAttempts || !isRetryable(error)) throw error
+        if (produced || signal.aborted || attempt >= maxAttempts || !isRetryable(error)) {
+          // 失败退场前先把已收到的 usage 交出：已经花掉的 token 不该因为本次尝试失败或取消就从统计里消失。
+          yield* tail.filter((chunk) => chunk.type === 'usage')
+          throw error
+        }
         const delayMs = Math.min(baseDelayMs * 2 ** (attempt - 1), maxDelayMs)
         ctx.emit('llm/retry', {
           attempt,

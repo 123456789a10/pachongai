@@ -37,7 +37,7 @@ export interface Config {
   thinTextChars?: number
   /** 抓取图片地址时是否调用当前会话模型读取图上的文字。 */
   recognizeImages?: boolean
-  /** 识图总预算（ms）；与 `timeoutMs` 共用同一次调用的总时限。 */
+  /** 识图总预算（ms）；独立于 `timeoutMs`，识图比抓取慢得多。 */
   recognizeTimeoutMs?: number
 }
 
@@ -48,7 +48,7 @@ export const Config: z<Config> = z.object({
   respectRobots: z.boolean().default(true),
   thinTextChars: z.number().step(1).min(0).default(400),
   recognizeImages: z.boolean().default(true),
-  recognizeTimeoutMs: z.number().step(1).min(1).default(30_000),
+  recognizeTimeoutMs: z.number().step(1).min(1).default(60_000),
 })
 
 /** 正文区配图清单的上限：图片多由头像、图标堆出来，全列会淹没正文。 */
@@ -272,7 +272,7 @@ export function apply(ctx: Context, config: Config): void {
   const thinTextChars = config.thinTextChars ?? 400
   const limit = config.fetchMaxOutputChars ?? 30_000
   const recognizeImages = config.recognizeImages !== false
-  const recognizeTimeoutMs = config.recognizeTimeoutMs ?? 30_000
+  const recognizeTimeoutMs = config.recognizeTimeoutMs ?? 60_000
   /** 正在跑的会话句柄：识图要沿用它的 provider 与模型，而不是写死某个后端。 */
   let active: Agent | undefined
   /**
@@ -317,7 +317,7 @@ export function apply(ctx: Context, config: Config): void {
    * 识图慢的是模型接口而非抓取：单张图常要 14～19 秒，偶尔挂起。
    * 总预算 `recognizeTimeoutMs` 内最多试两次：每次都用剩余的全部时间，
    * 快速失败（如没有返回文字）还能再试一次，等到超时则不再重试。
-   * `budgetMs` 是本次 web_fetch 剩余的可用时间：任务预算紧时只给剩下的量，
+   * `budgetMs` 是本次调用给识图留的可用时间：任务预算紧时只给剩下的量，
    * 不让识图把整轮拖过平台限时；最终作答要留出余量。
    */
   const recognize = async (
@@ -348,7 +348,7 @@ export function apply(ctx: Context, config: Config): void {
       ],
       maxTokens: 2048,
     })
-    // 识图比抓取慢得多（一张 690 宽的长图要 10～20 秒），不能共用 30 秒的抓取预算；
+    // 识图比抓取慢得多（一张 690 宽的长图要 10～20 秒），不共用抓取的 30 秒超时，
     // 调用方取消时仍要跟着取消。每次尝试都用剩余预算，避免把 20 秒才返回的识图
     // 在 18 秒处掐断；快速失败时剩余时间还够，才再试一次。
     const totalMs = Math.max(1, Math.min(recognizeTimeoutMs, budgetMs))
@@ -687,7 +687,6 @@ export function apply(ctx: Context, config: Config): void {
           },
           async execute(args, exec) {
             const url = String(args.url)
-            const startedAt = Date.now()
             // 本轮任务预算快用完时，本次抓取只拿到剩余时间减作答余量，
             // 已经开始的抓取也不能把整轮拖过平台限时。
             const taskLeft = (ctx.get('taskBudget') as TaskBudgetLike | undefined)?.remaining()
@@ -830,11 +829,12 @@ export function apply(ctx: Context, config: Config): void {
                   '请改用上文结果或其他来源（如文字版榜单、别的统计页）。'
                 )
               }
-              // 识图与抓取共用本次调用的总时限：抓取花掉的时间不另算，
-              // 避免「抓取 29 秒 + 识图 30 秒」这种超出工具超时的组合。
-              const leftOfTool = fetchTimeout - (Date.now() - startedAt)
-              const leftOfRecognize = Math.min(recognizeTimeoutMs, leftOfTool)
-              if (leftOfRecognize < Math.min(MIN_TOOL_MS, recognizeTimeoutMs)) {
+              // 识图有自己的预算，不跟着抓取的 30 秒工具超时一起中止：
+              // 识图被中途中止时那一笔请求拿不到用量，整题会被记为「用量未知」。
+              // 任务预算紧时按剩余时间减作答余量裁剪，仍保证整轮按时收尾。
+              const leftNow = (ctx.get('taskBudget') as TaskBudgetLike | undefined)?.remaining()
+              const recognizeLeft = leftNow === undefined ? undefined : leftNow - ANSWER_RESERVE_MS
+              if (recognizeLeft !== undefined && recognizeLeft <= MIN_TOOL_MS) {
                 return (
                   `${url}\n图片已抓到，但剩余时间不足以完成识图，本次没有执行识图。` +
                   '不要再重抓这张图，请立即用已经拿到的信息作答；材料不足时如实说明查不到。'
@@ -842,7 +842,12 @@ export function apply(ctx: Context, config: Config): void {
               }
               let recognized: string
               try {
-                recognized = await recognize(result.image, failedKey, signal, leftOfRecognize)
+                recognized = await recognize(
+                  result.image,
+                  failedKey,
+                  exec.signal,
+                  Math.min(recognizeTimeoutMs, recognizeLeft ?? recognizeTimeoutMs),
+                )
               } catch (error) {
                 if (!exec.signal.aborted) {
                   // 识图失败也记账：模型若立刻按「可稍后重试」重抓同一图片，会再等一轮完整预算
@@ -850,7 +855,6 @@ export function apply(ctx: Context, config: Config): void {
                   recognizeFailed.add(url)
                   recognizeFailed.add(failedKey)
                 }
-                if (toolTimer.aborted && !exec.signal.aborted) throw timedOut()
                 throw error
               }
               const marked = recognized.length > limit ? `${recognized.slice(0, limit)}\n[已截断]` : recognized

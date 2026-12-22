@@ -966,6 +966,46 @@ test('识图超时按 recognizeTimeoutMs 计时，不共用 timeoutMs', async ()
   assert.equal(outcome[0]?.isError, true, content)
 })
 
+test('识图不受抓取工具超时限制，耗时超过 timeoutMs 仍能完成', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'fake' })
+
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: async function* (_request, signal) {
+      assert.equal(signal.aborted, false, '识图不应跟着抓取的 timeoutMs 一起中止')
+      await new Promise((resolve) => setTimeout(resolve, 120))
+      yield { type: 'text-delta', text: '图中文字' }
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  // 抓取超时 50ms 比识图耗时 120ms 短：识图独立计时，应按 recognizeTimeoutMs 完成
+  applyWebTool(ctx, { fetch: true, respectRobots: false, timeoutMs: 50, recognizeTimeoutMs: 5_000 })
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'image/png',
+      text: '',
+      image: { mediaType: 'image/png', data: 'AAAA' },
+    }),
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/a.png' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.equal(outcome[0]?.isError, undefined, content)
+  assert.match(content, /图中文字/)
+})
+
 test('识图在总预算内最多试两次，两次都没有文字结果时说明图片已抓到可重试', async () => {
   const ctx = new Context()
   await ctx.plugin(ToolsPlugin, {})

@@ -254,6 +254,9 @@ export class AnthropicAdapter implements LlmAdapter {
     let outputTokens = 0
     let reason = 'end_turn'
     let calls = 0
+    // 流在收到 message_delta 之前就被取消或断连时，已经知道的用量（至少是
+    // message_start 里的 input_tokens）仍要在 throw 前交出，否则整步用量全丢。
+    let usageSent = false
 
     const emitTool = (index: number): LlmStreamChunk | undefined => {
       const block = blocks.get(index)
@@ -276,101 +279,116 @@ export class AnthropicAdapter implements LlmAdapter {
 
     const decoder = new TextDecoder()
     let buffer = ''
+    const provider = this.provider
+    // 中途被取消（超时中止）时先交出已知用量，再把取消原样抛出：
+    // 适配器契约不允许自己吞掉取消，但已拿到的用量不该跟着丢掉。
+    const flushUsage = function* (): Generator<LlmStreamChunk> {
+      if (usageSent || (inputTokens <= 0 && outputTokens <= 0)) return
+      usageSent = true
+      yield { type: 'usage', inputTokens, outputTokens }
+    }
 
-    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-      buffer += decoder.decode(chunk, { stream: true })
-      const lines = buffer.split('\n')
-      buffer = lines.pop() ?? ''
+    const handle = function* (raw: string): Generator<LlmStreamChunk> {
+      const line = raw.trim()
+      if (!line.startsWith('data:')) return
+      const payload = line.slice(5).trim()
+      if (!payload || payload === '[DONE]') return
 
-      for (const raw of lines) {
-        const line = raw.trim()
-        if (!line.startsWith('data:')) continue
-        const payload = line.slice(5).trim()
-        if (!payload || payload === '[DONE]') continue
+      let event: AnthropicStreamEvent
+      try {
+        event = JSON.parse(payload) as AnthropicStreamEvent
+      } catch {
+        return
+      }
 
-        let event: AnthropicStreamEvent
-        try {
-          event = JSON.parse(payload) as AnthropicStreamEvent
-        } catch {
-          continue
+      switch (event.type) {
+        case 'error': {
+          const error = event.error
+          const detail =
+            isRecord(error) && typeof error['message'] === 'string'
+              ? error['message']
+              : '上游返回错误'
+          throw new Error(`coridis/${provider}: ${detail}`)
         }
-
-        switch (event.type) {
-          case 'error': {
-            const error = event.error
-            const detail =
-              isRecord(error) && typeof error['message'] === 'string'
-                ? error['message']
-                : '上游返回错误'
-            throw new Error(`coridis/${this.provider}: ${detail}`)
+        case 'message_start': {
+          const message = event.message
+          const usage = isRecord(message) ? message['usage'] : undefined
+          if (isRecord(usage)) inputTokens = Number(usage['input_tokens'] ?? 0)
+          break
+        }
+        case 'content_block_start': {
+          const index = Number(event.index ?? 0)
+          const block = event.content_block
+          if (!isRecord(block)) break
+          if (block['type'] === 'tool_use') {
+            blocks.set(index, {
+              id: typeof block['id'] === 'string' ? block['id'] : '',
+              name: typeof block['name'] === 'string' ? block['name'] : '',
+              json: '',
+              input: block['input'],
+            })
+          } else if (
+            block['type'] === 'text' &&
+            typeof block['text'] === 'string' &&
+            block['text'].length > 0
+          ) {
+            yield { type: 'text-delta', text: block['text'] }
           }
-          case 'message_start': {
-            const message = event.message
-            const usage = isRecord(message) ? message['usage'] : undefined
-            if (isRecord(usage)) inputTokens = Number(usage['input_tokens'] ?? 0)
-            break
+          break
+        }
+        case 'content_block_delta': {
+          const index = Number(event.index ?? 0)
+          const delta = event.delta
+          if (!isRecord(delta)) break
+          if (delta['type'] === 'text_delta' && typeof delta['text'] === 'string') {
+            if (delta['text'].length > 0) yield { type: 'text-delta', text: delta['text'] }
+          } else if (
+            delta['type'] === 'input_json_delta' &&
+            typeof delta['partial_json'] === 'string'
+          ) {
+            const block = blocks.get(index)
+            if (block) block.json += delta['partial_json']
           }
-          case 'content_block_start': {
-            const index = Number(event.index ?? 0)
-            const block = event.content_block
-            if (!isRecord(block)) break
-            if (block['type'] === 'tool_use') {
-              blocks.set(index, {
-                id: typeof block['id'] === 'string' ? block['id'] : '',
-                name: typeof block['name'] === 'string' ? block['name'] : '',
-                json: '',
-                input: block['input'],
-              })
-            } else if (
-              block['type'] === 'text' &&
-              typeof block['text'] === 'string' &&
-              block['text'].length > 0
-            ) {
-              yield { type: 'text-delta', text: block['text'] }
-            }
-            break
+          break
+        }
+        case 'content_block_stop': {
+          const chunk = emitTool(Number(event.index ?? 0))
+          if (chunk) yield chunk
+          break
+        }
+        case 'message_delta': {
+          const delta = event.delta
+          if (isRecord(delta) && typeof delta['stop_reason'] === 'string') {
+            reason = delta['stop_reason']
           }
-          case 'content_block_delta': {
-            const index = Number(event.index ?? 0)
-            const delta = event.delta
-            if (!isRecord(delta)) break
-            if (delta['type'] === 'text_delta' && typeof delta['text'] === 'string') {
-              if (delta['text'].length > 0) yield { type: 'text-delta', text: delta['text'] }
-            } else if (
-              delta['type'] === 'input_json_delta' &&
-              typeof delta['partial_json'] === 'string'
-            ) {
-              const block = blocks.get(index)
-              if (block) block.json += delta['partial_json']
-            }
-            break
+          if (isRecord(event.usage)) {
+            outputTokens = Number(event.usage['output_tokens'] ?? 0)
           }
-          case 'content_block_stop': {
-            const chunk = emitTool(Number(event.index ?? 0))
-            if (chunk) yield chunk
-            break
-          }
-          case 'message_delta': {
-            const delta = event.delta
-            if (isRecord(delta) && typeof delta['stop_reason'] === 'string') {
-              reason = delta['stop_reason']
-            }
-            if (isRecord(event.usage)) {
-              outputTokens = Number(event.usage['output_tokens'] ?? 0)
-            }
-            break
-          }
+          break
         }
       }
+    }
+
+    try {
+      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+        buffer += decoder.decode(chunk, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() ?? ''
+
+        for (const raw of lines) yield* handle(raw)
+      }
+      // 收尾：解码器可能还压着半个多字节字符，buffer 里也可能留着没有换行结尾的末行
+      for (const raw of (buffer + decoder.decode()).split('\n')) yield* handle(raw)
+    } catch (error) {
+      yield* flushUsage()
+      throw error
     }
 
     for (const index of blocks.keys()) {
       const chunk = emitTool(index)
       if (chunk) yield chunk
     }
-    if (inputTokens > 0 || outputTokens > 0) {
-      yield { type: 'usage', inputTokens, outputTokens }
-    }
+    yield* flushUsage()
     yield { type: 'finish', reason: calls > 0 ? 'tool-calls' : stopReason(reason) }
   }
 }

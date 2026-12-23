@@ -101,3 +101,12 @@ test('工具调用被截断时不续写，避免拼出坏 JSON', async () => {
   await drain()
   assert.equal(calls(), 1)
 })
+
+test('撞到长度上限但一个正文字都没写出时不续写，避免交接话术污染正文', async () => {
+  const { calls, drain } = await setup([
+    [{ type: 'finish', reason: 'length' }],
+  ])
+
+  await drain()
+  assert.equal(calls(), 1)
+})

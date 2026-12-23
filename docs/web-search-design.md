@@ -764,7 +764,10 @@ UA 且没有 `Referer` 的请求回 403；带上同源地址即恢复 200，普�
 
 识图在总预算内最多试两次，每次都用剩余预算，因为慢和挂起的是模型接口而非抓取；
 等到超时后预算已用完不再重试，快速失败（如模型没有返回文字）时剩余时间还够才再试
-一次；首次超时前已流式收到的部分文字直接保留，不再整段丢弃。两次都失败时回执说明
+一次；首次超时前已流式收到的部分文字直接保留，不再整段丢弃。识图正文若混入模型
+推理过程或续写交接话术（开头命中「上一条回复被截断」「请续写」「我们需要从图片
+中提取」等多项特征，见 `looksLikeModelReasoning`），不当作图上文字，按本次尝试
+没有结果处理并用剩余预算再试一次。两次都失败时回执说明
 是模型接口繁忙、提示本轮不要立刻重抓同一地址，并把该地址（不含 provider）记入本轮
 去重——模型改 `provider` 重抓同一张图也直接回指针，不再白等一轮完整识图预算。
 识图提示另要求对折线图、柱状图等数据图表列出坐标轴名称与刻度、图例及每个横轴刻度
@@ -918,7 +921,7 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果、默认后端失败后按成本顺序换后端、失败过的后端不重复询问、`actions` 交给 chrome 后端并按 URL + actions 分开记账 |
 | `tests/web-search-parallel.spec.ts` | 工具超时保留已拿到的结果、调用方取消整批作废 |
 | `tests/web-search-tool.spec.ts` | 工具层：多词合并、整串去重、只换数字的检索拦截、整站 robots 标注与跨轮清空、总量上限、超时不记账、无可用后端时说明配置问题 |
-| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、robots 暂时不可用的回执、同地址二次抓取只回指针、不同地址各自交回、页面图片清单与图注、图片地址识图与关闭开关、识图尝试与失败本轮去重（换 provider 不重试）、识图独立预算且不受抓取超时限制、识图预算按本轮任务预算裁剪、图表逐点读图提示、图片地址直连不走文本化后端、图床缩略图换原图、outline 遇图片报错、抖音分享页改写主站主页及 robots 判定、YouTube 401 错误页判失败且不误伤搜索页、R2 404 与 Page Not Found 错误页、默认后端失败后依次试其余候选、直连失败主机本轮记忆、工具超时回执、显式换 provider 重抓不受默认去重拦截、任务预算不足时不再抓取 |
+| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、robots 暂时不可用的回执、同地址二次抓取只回指针、不同地址各自交回、页面图片清单与图注、图片地址识图与关闭开关、识图尝试与失败本轮去重（换 provider 不重试）、识图独立预算且不受抓取超时限制、识图预算按本轮任务预算裁剪、识图推理过程泄漏不当作结果、图表逐点读图提示、图片地址直连不走文本化后端、图床缩略图换原图、outline 遇图片报错、抖音分享页改写主站主页及 robots 判定、YouTube 401 错误页判失败且不误伤搜索页、R2 404 与 Page Not Found 错误页、默认后端失败后依次试其余候选、直连失败主机本轮记忆、工具超时回执、显式换 provider 重抓不受默认去重拦截、任务预算不足时不再抓取 |
 | `tests/web-render-chrome.spec.ts` | Chrome 参数构造、CDP 模式不带 `--dump-dom` / `--virtual-time-budget` / `--timeout`、点击展开与滚动触发懒加载后导出 DOM |
 | `tests/tool-sitemap.spec.ts` | `sitemapindex` / `urlset` 与 CDATA / 实体解析、robots 声明发现与过滤、`path_prefix` 与 `max_urls` 截断、整站 robots 拒绝、`include_disallowed` 保留 |
 | `tests/robots.spec.ts` | RFC 9309 判定、同 UA 多分组合并、`Sitemap:` 声明提取、本机失败或 5xx 时远端代读 robots.txt（含空 robots 与错误页校验）、取消不写不可用缓存、无远端时仍判不可用 |

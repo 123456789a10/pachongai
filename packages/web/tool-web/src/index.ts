@@ -80,6 +80,42 @@ function visionPrompt(url: string): string {
   )
 }
 
+/**
+ * 识图正文里混入模型推理过程或续写交接话术的特征，只看开头。
+ *
+ * 推理模型在输出预算被思考占满时可能被续写插件追问，续写请求会把「上一条被截断、
+ * 请续写」的交接话术带进正文：模型于是把复述提示、自问自答的推理过程当成识别结果
+ * 写出来。这种文本不是图上内容，不能当作识图结果交给主模型；命中两项以上才判，
+ * 避免图本身的文字偶然包含某个词时误伤。
+ */
+const REASONING_LEAK_PATTERNS = [
+  /上一条(?:回复|消息)/u,
+  /请续写|从断掉的地方/u,
+  /不要重复已经写出|不要重新开头/u,
+  /只输出识别结果|不要寒暄/u,
+  /完整转写图片(?:中的)?所有文字/u,
+  /(?:原始|用户的?)要求[:：]/u,
+  /(?:我们|我)需要从图片(?:中)?(?:提取|读取|估算)/u,
+  /(?:让我|我来)(?:先|仔细|看看|分析)/u,
+  /没有(?:实际)?内容[？?]/u,
+  /\bLet me\b/u,
+  /\bI need to\b/u,
+  /\bWe need to\b/u,
+  /\bThe user\b/u,
+]
+
+/** 判断识图正文是否混入了模型推理过程（而非图上文字）。 */
+export function looksLikeModelReasoning(text: string): boolean {
+  const head = text.slice(0, 400)
+  let hits = 0
+  for (const pattern of REASONING_LEAK_PATTERNS) {
+    if (!pattern.test(head)) continue
+    hits += 1
+    if (hits >= 2) return true
+  }
+  return false
+}
+
 /** 只有 HTML 需要转正文；Markdown 与纯文本原样交出。 */
 function isHtml(contentType: string | undefined, text: string): boolean {
   return /html/i.test(contentType ?? '') || /^\s*<(!doctype|html)/i.test(text)
@@ -388,13 +424,14 @@ export function apply(ctx: Context, config: Config): void {
           if (chunk.type === 'text-delta') text += chunk.text ?? ''
         }
         const trimmed = text.trim()
-        if (trimmed) return trimmed
-        problem = '模型没有返回文字'
+        if (trimmed && !looksLikeModelReasoning(trimmed)) return trimmed
+        problem = trimmed ? '模型输出了推理过程而不是识图结果' : '模型没有返回文字'
       } catch (error) {
         if (signal.aborted) throw error
-        // 超时中止前已流式收到部分文字时，保住这部分，别整段丢弃再等一轮
+        // 超时中止前已流式收到部分文字时，保住这部分，别整段丢弃再等一轮；
+        // 混入推理过程的文字不是图上内容，不能当识图结果交回。
         const partial = text.trim()
-        if (partial) return partial
+        if (partial && !looksLikeModelReasoning(partial)) return partial
         problem = attemptSignal.aborted ? '超过等待时间' : (error instanceof Error ? error.message : String(error))
       }
       elapsed += Date.now() - startedAt

@@ -12,8 +12,10 @@
  * 原始事件参数），因此只能重新进 `ctx.llm.stream`。请求上挂一个标记，本监听器见到
  * 标记就原样放行，避免自己包自己。
  *
- * 只在「没有工具调用」时续写：工具参数被截断时续写会拼出无法解析的 JSON，
- * 这一类交给 `llm-retry` 的空消息重发处理更合适。
+ * 只在「没有工具调用且已写出正文」时续写：工具参数被截断时续写会拼出无法解析
+ * 的 JSON，交给 `llm-retry` 的空消息重发处理更合适；正文一个字都没写出时不是「断在
+ * 半截」，续写指令会把「上一条被截断、请续写」的交接话术带进正文流，调用方会把模型
+ * 的思考过程当成结果。
  *
  * @module @coridis/llm-continue
  */
@@ -80,8 +82,9 @@ async function* continueStream(
     }
     yield chunk
   }
-  // 已经完整收尾就照常结束；工具调用被截断时续写只会拼出坏 JSON，交给重试层处理
-  if (!finished || !truncated || called) {
+  // 已经完整收尾就照常结束；工具调用被截断时续写只会拼出坏 JSON，交给重试层处理；
+  // 没有写出任何正文时没有断点可接，续写只会把模型自问自答的话术写进结果
+  if (!finished || !truncated || called || text.trim().length === 0) {
     if (finished) yield { type: 'finish', reason: 'stop' }
     return
   }

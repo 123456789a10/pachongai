@@ -7,7 +7,7 @@ import ToolsPlugin from '@coridis/tools'
 import WebPlugin from '../packages/web/web/src/index.ts'
 import RobotsPlugin from '../packages/web/robots/src/index.ts'
 import CheerioParser from '../packages/html/html-cheerio/src/index.ts'
-import { apply as applyWebTool, largerImageUrl, isImageUrl, douyinProfileUrl } from '../packages/web/tool-web/src/index.ts'
+import { apply as applyWebTool, largerImageUrl, isImageUrl, douyinProfileUrl, looksLikeModelReasoning } from '../packages/web/tool-web/src/index.ts'
 import LlmRuntime from '@coridis/llm'
 import { isAuxiliary } from '@coridis/llm'
 
@@ -1259,6 +1259,66 @@ test('识图超时前已流式收到部分文字时保留这部分，不再整�
   const content = String(outcome[0]?.content ?? '')
   assert.notEqual(outcome[0]?.isError, true, content)
   assert.match(content, /No\.1 张三 1000/)
+})
+
+test('looksLikeModelReasoning 只对推理推导类正文判真，不误伤正常识图结果', () => {
+  const leak = '" 没有内容？ 然后用户说上一条回复被截断，请续写。需要从断掉地方接着写。' +
+    '然而没有已输出内容。需要输出完整答案？但用户说不要重复已经写出内容，也不要重新开头。' +
+    '我们需要从图片中提取精确数据。图片是折线图，两条线 wd 和 L2。'
+  assert.equal(looksLikeModelReasoning(leak), true)
+  assert.equal(looksLikeModelReasoning(
+    'Let me carefully examine the chart. I need to extract each axis tick value and series data.',
+  ), true)
+
+  const normal = '1. 来自宇宙的锦鲤 [铁粉1] 简介：锻炼身体，保卫萝卜。上月互动数：756\n' +
+    '2. 我爱喝蓝莓汁zzz [铁粉3] 上月互动数：696\n' +
+    '图像说明：橙色系卡通插画风格的粉丝互动榜。'
+  assert.equal(looksLikeModelReasoning(normal), false)
+  assert.equal(looksLikeModelReasoning('纵轴刻度：0.60、0.65、0.70；图例：wd、L2；横轴 1 至 30 逐点取值：1：wd=0.59，L2=0.60'), false)
+})
+
+test('识图正文混入模型推理过程时不当作识图结果返回，转成失败回执', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  await ctx.plugin(LlmRuntime, { defaultProvider: 'fake' })
+
+  let calls = 0
+  ctx.llm.registerAdapter({
+    provider: 'fake',
+    stream: async function* () {
+      calls += 1
+      yield {
+        type: 'text-delta',
+        text: '" 没有内容？ 然后用户说上一条回复被截断，请续写。需要从断掉地方接着写。' +
+          '我们需要从图片中提取精确数据。图片是折线图，两条线 wd 和 L2。',
+      }
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  applyWebTool(ctx, { fetch: true, respectRobots: false, recognizeTimeoutMs: 100 })
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async (request) => ({
+      url: request.url,
+      status: 200,
+      contentType: 'image/png',
+      text: '',
+      image: { mediaType: 'image/png', data: 'AAAA' },
+    }),
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/a.png' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.equal(calls, 2, '推理正文不算结果，会用剩余预算再试一次')
+  assert.equal(outcome[0]?.isError, true, content)
+  assert.doesNotMatch(content, /没有内容？/)
 })
 
 test('isImageUrl 按路径扩展名判断图片地址', () => {

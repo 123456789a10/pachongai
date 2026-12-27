@@ -61,7 +61,7 @@ test('材料不足时也要求给出最终回复', async () => {
 })
 
 test('硬时限后拒绝新工具调用，回执说明不要再调工具', async () => {
-  const { ctx } = await setup({ totalMs: 180_000, warnMs: 70_000, stopToolsMs: 45_000 })
+  const { ctx } = await setup({ totalMs: 180_000, warnMs: 70_000, minReserveMs: 45_000, maxReserveMs: 90_000 })
   let ran = 0
   ctx.tools.register({
     name: 'noop',
@@ -82,7 +82,7 @@ test('硬时限后拒绝新工具调用，回执说明不要再调工具', async
 })
 
 test('硬时限之前工具照常执行', async () => {
-  const { ctx } = await setup({ totalMs: 180_000, warnMs: 70_000, stopToolsMs: 45_000 })
+  const { ctx } = await setup({ totalMs: 180_000, warnMs: 70_000, minReserveMs: 45_000, maxReserveMs: 90_000 })
   let ran = 0
   ctx.tools.register({
     name: 'noop',
@@ -116,7 +116,7 @@ test('enabled=false 时完全不干预', async () => {
 })
 
 test('硬时限后连同工具声明一起撤下，模型这一步只能写正文', async () => {
-  const { ctx } = await setup({ totalMs: 180_000, warnMs: 70_000, stopToolsMs: 45_000 })
+  const { ctx } = await setup({ totalMs: 180_000, warnMs: 70_000, minReserveMs: 45_000, maxReserveMs: 90_000 })
   ctx.tools.register({
     name: 'noop',
     description: '测试用',
@@ -131,7 +131,7 @@ test('硬时限后连同工具声明一起撤下，模型这一步只能写正�
 })
 
 test('新一轮开始时工具声明恢复', async () => {
-  const { ctx } = await setup({ totalMs: 180_000, warnMs: 70_000, stopToolsMs: 45_000 })
+  const { ctx } = await setup({ totalMs: 180_000, warnMs: 70_000, minReserveMs: 45_000, maxReserveMs: 90_000 })
   ctx.tools.register({
     name: 'noop',
     description: '测试用',
@@ -148,13 +148,110 @@ test('新一轮开始时工具声明恢复', async () => {
 
 test('对外提供本轮剩余时间，供工具按剩余时间裁剪', async () => {
   const { ctx } = await setup({ totalMs: 180_000, warnMs: 70_000 })
-  const budget = ctx.get('taskBudget') as { remaining(): number | undefined } | undefined
+  const budget = ctx.get('taskBudget') as
+    | { remaining(): number | undefined; reserve?(): number | undefined }
+    | undefined
   assert.ok(budget, 'task-budget 应提供 taskBudget 服务')
   assert.equal(budget.remaining(), undefined, '未开始时没有剩余时间')
+  assert.equal(budget.reserve?.(), undefined, '未开始时没有作答预留')
 
   rewind(ctx, 60_000)
   assert.ok(Math.abs((budget.remaining() ?? 0) - 120_000) < 1_000, `实际 ${budget.remaining()}`)
+  assert.equal(budget.reserve?.(), 25_000, '还没观测到慢响应时用保底预留')
 
   ctx.emit('agent/status', AGENT, 'idle')
   assert.equal(budget.remaining(), undefined, '一轮结束后清空')
 })
+
+/** 用给定耗时的假流跑一次 `llm/stream`，把响应时长喂给预算。 */
+async function observeResponse(ctx: Context, ms: number): Promise<void> {
+  const inner = () =>
+    (async function* () {
+      await new Promise((resolve) => setTimeout(resolve, ms))
+      yield { type: 'text-delta' as const, text: 'x' }
+      yield { type: 'finish' as const, reason: 'stop' as const }
+    })()
+  for await (const _ of ctx.waterfall(
+    'llm/stream',
+    { provider: 'fake', model: 'fake', messages: [] },
+    new AbortController().signal,
+    inner,
+  )) {
+    // 只关心耗时，不检查帧
+  }
+}
+
+test('作答预留按本轮实测的最慢模型响应放大', async () => {
+  const { ctx } = await setup({ totalMs: 180_000, warnMs: 70_000, minReserveMs: 25_000, maxReserveMs: 90_000, reserveFactor: 1.5 })
+  const budget = ctx.get('taskBudget') as { reserve(): number | undefined }
+  ctx.emit('agent/status', AGENT, 'running')
+
+  await observeResponse(ctx, 40)
+  assert.ok((budget.reserve() ?? 0) >= 25_000, '40 毫秒响应仍用保底预留')
+
+  // 构造一次约 60 秒的响应，预留应抬到 90 秒（60 × 1.5 > 上限）
+  const realNow = Date.now
+  const base = realNow()
+  let offset = 0
+  Date.now = () => base + offset
+  const origPromise = new Promise<void>((resolve) => setImmediate(resolve))
+  await origPromise
+  // 直接推进时钟模拟 60 秒响应：在 inner 调用前后各取一次 Date.now
+  const inner = () =>
+    (async function* () {
+      offset = 60_000
+      yield { type: 'finish' as const, reason: 'stop' as const }
+    })()
+  for await (const _ of ctx.waterfall(
+    'llm/stream',
+    { provider: 'fake', model: 'fake', messages: [] },
+    new AbortController().signal,
+    inner,
+  )) {
+    // 忽略
+  }
+  Date.now = realNow
+  assert.equal(budget.reserve(), 90_000, '慢响应把作答预留抬到上限')
+
+  ctx.emit('agent/status', AGENT, 'idle')
+})
+
+test('模型响应很慢时更早停止工具，避免最后写不完被平台杀掉', async () => {
+  const { ctx } = await setup({ totalMs: 180_000, warnMs: 70_000, minReserveMs: 25_000, maxReserveMs: 90_000, reserveFactor: 1.5 })
+  ctx.tools.register({
+    name: 'noop',
+    description: '测试用',
+    parameters: { type: 'object', properties: {} },
+    execute: async () => '跑了',
+  })
+  ctx.emit('agent/status', AGENT, 'running')
+
+  // 模拟本轮已观测到一次 50 秒的响应，作答预留应被抬到 75 秒
+  const realNow = Date.now
+  const base = realNow()
+  let offset = 0
+  Date.now = () => base + offset
+  const inner = () =>
+    (async function* () {
+      offset = 50_000
+      yield { type: 'finish' as const, reason: 'stop' as const }
+    })()
+  for await (const _ of ctx.waterfall(
+    'llm/stream',
+    { provider: 'fake', model: 'fake', messages: [] },
+    new AbortController().signal,
+    inner,
+  )) {
+    // 忽略
+  }
+  // 此时已过 50 秒，再推到 110 秒（剩 70 秒，低于 75 秒预留）
+  offset = 110_000
+
+  const [result] = await ctx.tools.execute([{ id: 'c1', name: 'noop', arguments: {} }], {})
+  Date.now = realNow
+  assert.equal(result?.isError, true, '剩余时间低于作答预留后不该再跑工具')
+  assert.match(String(result?.content), /时间预算已用尽/)
+
+  ctx.emit('agent/status', AGENT, 'idle')
+})
+

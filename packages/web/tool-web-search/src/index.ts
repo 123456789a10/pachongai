@@ -28,6 +28,7 @@ export const inject = ['tools', 'web']
 /** `@coridis/task-budget` 可选提供的服务形状；该插件不在时返回 undefined。 */
 interface TaskBudgetLike {
   remaining(): number | undefined
+  reserve?(): number | undefined
 }
 
 /** 一轮剩余预算低于该值时不再发起检索；再等下去只会撞上平台限时。 */
@@ -139,10 +140,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                 '或直接说明无法检索的原因。'
               )
             }
-            const taskLeft = (ctx.get('taskBudget') as TaskBudgetLike | undefined)?.remaining()
+            const budget = ctx.get('taskBudget') as TaskBudgetLike | undefined
+            const taskLeft = budget?.remaining()
+            const reserve = budget?.reserve?.() ?? ANSWER_RESERVE_MS
             const searchTimeout = taskLeft === undefined
               ? settings.timeoutMs
-              : Math.min(settings.timeoutMs, taskLeft - ANSWER_RESERVE_MS)
+              : Math.min(settings.timeoutMs, taskLeft - reserve)
             if (taskLeft !== undefined && searchTimeout < MIN_SEARCH_MS) {
               return (
                 '本轮剩余时间不足以完成检索，本次没有执行。' +

@@ -67,6 +67,13 @@ const MIN_TOOL_MS = 5_000
 /** `@coridis/task-budget` 可选提供的服务形状；该插件不在时返回 undefined。 */
 interface TaskBudgetLike {
   remaining(): number | undefined
+  reserve?(): number | undefined
+}
+
+/** 本轮作答预留（ms）：任务预算按实测模型响应给出，拿不到时用固定余量。 */
+function answerReserve(ctx: { get(name: string): unknown }): number {
+  const budget = ctx.get('taskBudget') as TaskBudgetLike | undefined
+  return budget?.reserve?.() ?? ANSWER_RESERVE_MS
 }
 
 /** 识图提示：转写文字优先，其次才是图像内容。 */
@@ -779,7 +786,7 @@ export function apply(ctx: Context, config: Config): void {
             const taskLeft = (ctx.get('taskBudget') as TaskBudgetLike | undefined)?.remaining()
             const fetchTimeout = Math.min(
               timeoutMs,
-              taskLeft === undefined ? timeoutMs : taskLeft - ANSWER_RESERVE_MS,
+              taskLeft === undefined ? timeoutMs : taskLeft - answerReserve(ctx),
             )
             if (taskLeft !== undefined && fetchTimeout < MIN_TOOL_MS) {
               return (
@@ -921,7 +928,7 @@ export function apply(ctx: Context, config: Config): void {
               // 识图被中途中止时那一笔请求拿不到用量，整题会被记为「用量未知」。
               // 任务预算紧时按剩余时间减作答余量裁剪，仍保证整轮按时收尾。
               const leftNow = (ctx.get('taskBudget') as TaskBudgetLike | undefined)?.remaining()
-              const recognizeLeft = leftNow === undefined ? undefined : leftNow - ANSWER_RESERVE_MS
+              const recognizeLeft = leftNow === undefined ? undefined : leftNow - answerReserve(ctx)
               if (recognizeLeft !== undefined && recognizeLeft <= MIN_TOOL_MS) {
                 return (
                   `${url}\n图片已抓到，但剩余时间不足以完成识图，本次没有执行识图。` +

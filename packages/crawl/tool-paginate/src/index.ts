@@ -31,6 +31,7 @@ export const inject = ['tools', 'web', 'html', 'robots']
 /** `@coridis/task-budget` 可选提供的服务形状；该插件不在时返回 undefined。 */
 interface TaskBudgetLike {
   remaining(): number | undefined
+  reserve?(): number | undefined
 }
 
 /** 一轮剩余预算低于该值时不再发起分页采集；再等下去只会撞上平台限时。 */
@@ -253,8 +254,10 @@ export function apply(ctx: Context, config: Config): void {
             Math.min(args.max_pages ?? maxPages, maxPages, planLimits.maxPages ?? Number.POSITIVE_INFINITY),
           )
           const rowCap = Math.max(1, Math.min(maxRows, planLimits.maxRows ?? Number.POSITIVE_INFINITY))
-          const taskLeft = (ctx.get('taskBudget') as TaskBudgetLike | undefined)?.remaining()
-          const timeCap = taskLeft === undefined ? timeBudgetMs : Math.min(timeBudgetMs, taskLeft - ANSWER_RESERVE_MS)
+          const budget = ctx.get('taskBudget') as TaskBudgetLike | undefined
+          const taskLeft = budget?.remaining()
+          const reserve = budget?.reserve?.() ?? ANSWER_RESERVE_MS
+          const timeCap = taskLeft === undefined ? timeBudgetMs : Math.min(timeBudgetMs, taskLeft - reserve)
           if (taskLeft !== undefined && timeCap < MIN_PAGINATE_MS) {
             return (
               `${startUrl}\n本轮剩余时间不足以完成分页采集，本次没有执行。` +

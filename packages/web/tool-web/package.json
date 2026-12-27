@@ -30,6 +30,7 @@
   },
   "dependencies": {
     "@coridis/agent": "workspace:*",
+    "@coridis/fs": "workspace:*",
     "@coridis/html": "workspace:*",
     "@coridis/llm": "workspace:*",
     "@coridis/robots": "workspace:*",

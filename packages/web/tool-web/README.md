@@ -175,6 +175,9 @@ Chrome 只做渲染、不做反爬对抗，验证页与登录墙会带着 `statu
 剩余不足 5 秒时直接不执行抓取并提示立即作答。本轮内直连（`http`）失败或超时过的
 主机会被记住：同一题后续抓取该主机直接跳到升级候选（`firecrawl` → `chrome`），
 不再每次空等直连超时；PDF 与显式 `provider` 不受影响，新一轮开始时清空。
+失败主机还会写入 `.dsh/memory/fetch-hosts.json`（`memoryPath`，12 小时过期）供下一题
+的独立进程直接沿用，只记主机名与失败时刻，不记 URL 或页面内容；`persist: false`
+或 `memoryPath` 留空时只在当前进程内记住。
 
 重复抓取记账键包含 `provider`：默认抓取只拿到直连空壳时，模型显式改 `provider`
 重抓同一地址不会被「本轮已抓过」拦回去；同一 provider 第二次仍只回指针。

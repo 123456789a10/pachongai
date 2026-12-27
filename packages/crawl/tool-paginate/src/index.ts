@@ -261,7 +261,8 @@ export function apply(ctx: Context, config: Config): void {
           if (taskLeft !== undefined && timeCap < MIN_PAGINATE_MS) {
             return (
               `${startUrl}\n本轮剩余时间不足以完成分页采集，本次没有执行。` +
-              '不要再调用工具，请立即用已经拿到的信息作答；材料不足时如实说明查不到，也要给出最终回复。'
+              '不要再调用工具，请立即用已经拿到的信息作答；先给出你要选的唯一答案（简短），' +
+              '再补充依据与缺口，材料不足时也要在开头给出最佳猜测并标明不确定。'
             )
           }
           const deadline = Math.min(

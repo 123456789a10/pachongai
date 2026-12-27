@@ -651,6 +651,9 @@ importers:
       '@coridis/agent':
         specifier: workspace:*
         version: link:../../core/agent
+      '@coridis/fs':
+        specifier: workspace:*
+        version: link:../../fs/fs
       '@coridis/html':
         specifier: workspace:*
         version: link:../../html/html

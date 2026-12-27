@@ -20,6 +20,8 @@ import type {} from '@coridis/html'
 import type { HtmlImage } from '@coridis/html'
 import type { Agent } from '@coridis/agent'
 import { markAuxiliary, type LlmImagePart } from '@coridis/llm'
+import type { FileSystem } from '@coridis/fs'
+import { HostMemory } from './host-memory.js'
 
 export const name = 'tool-web'
 
@@ -40,6 +42,10 @@ export interface Config {
   recognizeImages?: boolean
   /** 识图总预算（ms）；独立于 `timeoutMs`，识图比抓取慢得多。 */
   recognizeTimeoutMs?: number
+  /** 直连失败主机的记忆文件路径；留空关闭跨进程记忆。 */
+  memoryPath?: string
+  /** 是否把直连失败主机写入磁盘；关闭后只在当前进程内记住。 */
+  persist?: boolean
 }
 
 export const Config: z<Config> = z.object({
@@ -50,6 +56,8 @@ export const Config: z<Config> = z.object({
   thinTextChars: z.number().step(1).min(0).default(400),
   recognizeImages: z.boolean().default(true),
   recognizeTimeoutMs: z.number().step(1).min(1).default(60_000),
+  memoryPath: z.string().default('.dsh/memory/fetch-hosts.json'),
+  persist: z.boolean().default(true),
 })
 
 /** 正文区配图清单的上限：图片多由头像、图标堆出来，全列会淹没正文。 */
@@ -358,10 +366,37 @@ export function apply(ctx: Context, config: Config): void {
   /**
    * 本轮内直连（`http`）已经失败或超时过的主机。
    *
-   * 跑分网络里 YouTube 统计站、vidiq 等主机直连每次都要等满超时才轮到 Firecrawl，
+   * 跑分网络里维基百科、社区站等主机直连每次都要等满超时才轮到 Firecrawl，
    * 同一题的多次抓取会反复付这笔等待；记住一次，之后同主机的页面直接走升级候选。
    */
   const directFailedHosts = new Set<string>()
+  // 跨进程记住直连走不通的主机：跑分每题一个独立进程，进程内的集合带不过去，
+  // 维基百科这类主机每道题都要重新等满 12 秒超时。拿不到文件系统时只在当前进程记住。
+  const memoryPath = config.memoryPath ?? '.dsh/memory/fetch-hosts.json'
+  let hostMemory: Promise<HostMemory | undefined> | undefined
+  const loadHostMemory = (): Promise<HostMemory | undefined> => {
+    if (config.persist === false || memoryPath.length === 0) return Promise.resolve(undefined)
+    hostMemory ??= (async () => {
+      const fs = ctx.get('fs') as FileSystem | undefined
+      if (!fs) return undefined
+      try {
+        return await HostMemory.open(
+          async () => {
+            const target = fs.resolve(memoryPath)
+            const info = await fs.stat(target)
+            if (!info || info.type !== 'file') return undefined
+            return (await fs.readText(target)).text
+          },
+          async (text) => {
+            await fs.writeText(fs.resolve(memoryPath), text)
+          },
+        )
+      } catch {
+        return undefined
+      }
+    })()
+    return hostMemory
+  }
 
   // 新一轮开始时清空：跨轮复用会让模型在追问里拿不到本该重发的正文。
   ctx.effect(
@@ -577,10 +612,11 @@ export function apply(ctx: Context, config: Config): void {
     let used = ctx.web.defaultFetchProvider()
     const tried = new Set<string>(used ? [used] : [])
     const host = hostOf(url)
+    const remembered = host !== undefined ? (await loadHostMemory())?.has(host) ?? false : false
     const skipDirect =
       used === 'http' &&
       host !== undefined &&
-      directFailedHosts.has(host) &&
+      (directFailedHosts.has(host) || remembered) &&
       !isPdfUrl(url) &&
       upgradeCandidates(tried).length > 0
     let last: unknown
@@ -591,7 +627,10 @@ export function apply(ctx: Context, config: Config): void {
         if (signal.aborted) throw error
         // PDF 由直连后端本机解析，解析失败时渲染后端也不处理，不再白跑一轮
         if (isPdfUrl(url)) throw error
-        if (used === 'http' && host !== undefined) directFailedHosts.add(host)
+        if (used === 'http' && host !== undefined) {
+          directFailedHosts.add(host)
+          await (await loadHostMemory())?.record(host)
+        }
         last = error
       }
     }
@@ -791,7 +830,8 @@ export function apply(ctx: Context, config: Config): void {
             if (taskLeft !== undefined && fetchTimeout < MIN_TOOL_MS) {
               return (
                 `${url}\n本轮剩余时间不足以完成抓取，本次没有执行。` +
-                '不要再调用工具，请立即用已经拿到的信息作答；材料不足时如实说明查不到，也要给出最终回复。'
+                '不要再调用工具，请立即用已经拿到的信息作答；先给出你要选的唯一答案（简短），' +
+                '再补充依据与缺口，材料不足时也要在开头给出最佳猜测并标明不确定。'
               )
             }
             const toolTimer = AbortSignal.timeout(fetchTimeout)
@@ -932,7 +972,8 @@ export function apply(ctx: Context, config: Config): void {
               if (recognizeLeft !== undefined && recognizeLeft <= MIN_TOOL_MS) {
                 return (
                   `${url}\n图片已抓到，但剩余时间不足以完成识图，本次没有执行识图。` +
-                  '不要再重抓这张图，请立即用已经拿到的信息作答；材料不足时如实说明查不到。'
+                  '不要再重抓这张图，请立即用已经拿到的信息作答；先给出你要选的唯一答案（简短），' +
+                  '再补充依据与缺口。'
                 )
               }
               let recognized: string

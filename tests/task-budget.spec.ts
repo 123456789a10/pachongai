@@ -51,13 +51,14 @@ test('进入预警窗口后要求停止检索并立即作答', async () => {
   const text = prompt()
   assert.match(text, /只剩约 60 秒/)
   assert.match(text, /立即用已经拿到的信息作答/)
-  assert.match(text, /如实说明缺口/)
+  assert.match(text, /先给出你要选的唯一答案/)
 })
 
 test('材料不足时也要求给出最终回复', async () => {
   const { ctx, prompt } = await setup({ totalMs: 180_000, warnMs: 70_000 })
   rewind(ctx, 120_000)
   assert.match(prompt(), /必须给出最终回复/)
+  assert.match(prompt(), /最佳猜测/)
 })
 
 test('硬时限后拒绝新工具调用，回执说明不要再调工具', async () => {

@@ -14,7 +14,8 @@
 .dsh/
 ├── memory/
 │   ├── tool-experience.json       # 通用工具经验（tool-experience 插件）
-│   └── search-backends.json       # 搜索后端表现（tool-web-search 插件）
+│   ├── search-backends.json       # 搜索后端表现（tool-web-search 插件）
+│   └── fetch-hosts.json           # 直连走不通的主机（tool-web 插件，12 小时过期）
 └── history/
     └── turns.json                 # 最近 7 天对话历史（启动器 /history）
 ```
@@ -96,6 +97,24 @@
 `quality` 是成功检索质量分的指数移动平均；排序分还乘上成功率，因此失败也会
 影响下一次选择。`lastAt` 用于每 `exploreEvery` 次检索探索最久未用的后端。
 
+### 3.3 `fetch-hosts.json`
+
+由 `@coridis/tool-web` 维护，记录直连（`http`）失败过的主机与失败时刻：
+
+```json
+{
+  "version": 1,
+  "hosts": {
+    "en.wikipedia.org": { "failedAt": 1764134400000 }
+  }
+}
+```
+
+下一题（独立进程）抓同一主机时直接走升级候选（`firecrawl` → `chrome`），不再先等满
+直连超时。记录 12 小时后过期，过期后重新试一次直连，避免把一次性故障固化下来。
+只保存主机名与时间，不保存 URL 或页面内容；`memoryPath` 留空或 `persist: false`
+时只在当前进程内记住。
+
 ## 4. 检查与重置
 
 经验文件是普通 JSON，可以直接查看：
@@ -120,6 +139,7 @@ rm .dsh/memory/search-backends.json
 |---|---|---|
 | `tool-experience` | `.dsh/memory/tool-experience.json` | 模型看到的提示词与失败补充 |
 | `tool-web-search` 排序器 | `.dsh/memory/search-backends.json` | 下一次向哪个搜索后端请求 |
+| `tool-web` 直连记忆 | `.dsh/memory/fetch-hosts.json` | 哪些主机直接走升级候选 |
 | 会话日志 | `.coridis/sessions/` | 模型可见内容的唯一事实源 |
 
 记忆不进入会话日志，也不改变「模型可见 ⇔ 已记录」的约束：搜索后端的选择发生在

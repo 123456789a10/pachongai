@@ -108,6 +108,49 @@ test('重复失败时在工具结果后追加经验提示', async () => {
   }
 })
 
+test('本次错误与历史高频错误不同类时不追加无关原因', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'coridis-experience-'))
+  try {
+    const ctx = await setup(root)
+    let mode = 'robots'
+    ctx.tools.register(
+      fake('web_fetch', async () => {
+        if (mode === 'robots') throw new Error('已跳过：robots.txt 不允许抓取该地址（disallowed）')
+        throw new Error('抓取超时：本次 web_fetch 超过 30 秒仍未完成')
+      }),
+    )
+
+    await call(ctx, 'web_fetch')
+    await call(ctx, 'web_fetch')
+    mode = 'timeout'
+    const third = await call(ctx, 'web_fetch')
+    assert.match(third.content, /\[工具经验\]/)
+    assert.match(third.content, /本次失败与历史高频错误不同/)
+    assert.doesNotMatch(third.content, /robots\.txt 不允许抓取/)
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+  }
+})
+
+test('会引用当次结果之前的同类高频错误', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'coridis-experience-'))
+  try {
+    const ctx = await setup(root)
+    ctx.tools.register(
+      fake('web_fetch', async () => {
+        throw new Error('抓取超时：本次 web_fetch 超过 30 秒仍未完成')
+      }),
+    )
+
+    await call(ctx, 'web_fetch')
+    await call(ctx, 'web_fetch')
+    const third = await call(ctx, 'web_fetch')
+    assert.match(third.content, /同类错误此前出现过 2 次/)
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+  }
+})
+
 test('经验写入磁盘，并在新上下文里恢复', async () => {
   const root = await mkdtemp(join(tmpdir(), 'coridis-experience-'))
   try {

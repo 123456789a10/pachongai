@@ -151,12 +151,31 @@ export function renderExperience(
   return lines.length === 0 ? '' : `${header}\n${lines.join('\n')}`
 }
 
+/**
+ * 与本次错误同类的历史高频失败。
+ *
+ * 历史里最常见的一条往往是一种固定错误（例如某站点整站 robots 拒绝），
+ * 把它挂在每次失败后面会把模型引向无关原因；只有与本次错误文本同源时才提。
+ */
+function relatedTopError(error: ErrorStat | undefined, current: string | undefined): ErrorStat | undefined {
+  if (!error || current === undefined) return error
+  const now = errorKey(sanitize(current))
+  const known = errorKey(error.sample)
+  if (now.length === 0 || known.length === 0) return undefined
+  return now === known || now.startsWith(known) || known.startsWith(now) ? error : undefined
+}
+
 /** 重复失败时给本次结果追加的短提示；只陈述历史，不替模型做决定。 */
-export function failureHint(experience: Experience, tool: string): string | undefined {
+export function failureHint(
+  experience: Experience,
+  tool: string,
+  currentError?: string,
+): string | undefined {
   const stats = experience.tools[tool]
   if (!stats || stats.failures < 2) return undefined
-  const error = topError(stats)
-  if (!error) return undefined
   const rate = Math.round((stats.failures / stats.calls) * 100)
-  return `该工具此前 ${stats.calls} 次调用中失败 ${stats.failures} 次（${rate}%）；常见原因：${error.sample}。先核对参数与凭据再重试。`
+  const history = `该工具此前 ${stats.calls} 次调用中失败 ${stats.failures} 次（${rate}%）`
+  const error = relatedTopError(topError(stats), currentError)
+  if (!error) return `${history}；本次失败与历史高频错误不同，按本次错误信息决定下一步。`
+  return `${history}；同类错误此前出现过 ${error.count} 次：${error.sample}。先核对参数与凭据再重试。`
 }

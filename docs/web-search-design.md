@@ -682,8 +682,9 @@ DNS 或 TLS 失败），`ctx.robots` 直连 `<origin>/robots.txt` 超时后判�
 不用 `http`（即本机网络）与 DeepSeek Fetch API（实测对 robots.txt 返回 404）。
 
 `robots-unavailable` 只是「读不到 robots.txt」，不代表站点禁止抓取。`web_fetch` 对该
-情形单独回执，说明为稳妥未发起抓取请求、可稍后重试本地址或改用 `web_search`，
-不写「重复请求只会被拒」，也不广播 `web/site-disallowed`。
+情形单独回执，说明为稳妥未发起抓取请求、不要在本轮反复重试同一地址、先用
+`web_search` 找其他来源（只有没有其他来源时才稍后重试），不写「重复请求只会被拒」，
+也不广播 `web/site-disallowed`。
 
 ### 站点返回的错误页
 
@@ -703,7 +704,9 @@ YouTube 的 `/videos` 页经 Firecrawl 返回 HTTP 200，但正文是
 
 `web_fetch` 的工具超时（`timeoutMs`，默认 30 秒）触发时回执写明「抓取超时：本次
 web_fetch 超过 N 秒仍未完成……不要立刻重抓同一地址」，而不是把 `The operation was
-aborted` 原样抛给模型。本轮任务预算紧张时，这次调用的超时按「剩余时间减作答余量（任务预算按实测模型响应动态给出，未给出时按 20 秒）」裁剪，回执改为说明是剩余时间不足，剩余不足 5 秒时直接不执行。本轮内
+aborted` 原样抛给模型。子后端自身的超时（直连的 12 秒时限、`TimeoutError` 等）
+同样归一成中文「抓取超时」回执，不再透传英文原文；PDF 地址单独说明「不要重新下载
+同一地址，改用 web_search 找摘要或改抓同站 HTML 页面」。本轮任务预算紧张时，这次调用的超时按「剩余时间减作答余量（任务预算按实测模型响应动态给出，未给出时按 20 秒）」裁剪，回执改为说明是剩余时间不足，剩余不足 5 秒时直接不执行。本轮内
 直连（`http`）失败或超时过的主机会被记住：同一题后续
 抓取该主机直接跳到升级候选（`firecrawl` → `chrome`），不再每次空等直连超时；
 PDF 与显式 `provider` 不受影响，新一轮开始时清空。失败主机还会写入
@@ -925,7 +928,7 @@ Serper 与 Tavily 的 Key 不是必需项：不填时它们不参与 `web_search
 | `tests/tool-web-upgrade.spec.ts` | 静态骨架自动升级渲染、内容充足不升级、显式后端不升级、渲染无收益保留原结果、默认后端失败后按成本顺序换后端、失败过的后端不重复询问、`actions` 交给 chrome 后端并按 URL + actions 分开记账 |
 | `tests/web-search-parallel.spec.ts` | 工具超时保留已拿到的结果、调用方取消整批作废 |
 | `tests/web-search-tool.spec.ts` | 工具层：多词合并、整串去重、只换数字的检索拦截、整站 robots 标注与跨轮清空、总量上限、超时不记账、无可用后端时说明配置问题 |
-| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、robots 暂时不可用的回执、同地址二次抓取只回指针、不同地址各自交回、页面图片清单与图注、图片地址识图与关闭开关、识图尝试与失败本轮去重（换 provider 不重试）、识图独立预算且不受抓取超时限制、识图预算按本轮任务预算裁剪、识图推理过程泄漏不当作结果、图表逐点读图提示、图片地址直连不走文本化后端、图床缩略图换原图、outline 遇图片报错、抖音分享页改写主站主页及 robots 判定、YouTube 401 错误页判失败且不误伤搜索页、R2 404 与 Page Not Found 错误页、默认后端失败后依次试其余候选、直连失败主机本轮记忆、工具超时回执、显式换 provider 重抓不受默认去重拦截、任务预算不足时不再抓取 |
+| `tests/tool-web-fetch.spec.ts` | HTML 清洗成正文、Markdown 原样返回、缺 content-type 时按开头判断、robots 拒绝的措辞、整站拒绝的提示与事件、robots 暂时不可用的回执、同地址二次抓取只回指针、不同地址各自交回、页面图片清单与图注、图片地址识图与关闭开关、识图尝试与失败本轮去重（换 provider 不重试）、识图独立预算且不受抓取超时限制、识图预算按本轮任务预算裁剪、识图推理过程泄漏不当作结果、图表逐点读图提示、图片地址直连不走文本化后端、图床缩略图换原图、outline 遇图片报错、抖音分享页改写主站主页及 robots 判定、YouTube 401 错误页判失败且不误伤搜索页、R2 404 与 Page Not Found 错误页、默认后端失败后依次试其余候选、直连失败主机本轮记忆、工具超时回执、子后端超时归一、PDF 超时回执、显式换 provider 重抓不受默认去重拦截、任务预算不足时不再抓取 |
 | `tests/host-memory.spec.ts` | 直连失败主机写入 `.dsh/memory/fetch-hosts.json` 并在新进程恢复、12 小时过期与过期清理、损坏文件从空记忆开始、未知版本只读不写、新进程同主机直接走升级后端、`persist: false` 不落盘 |
 | `tests/web-render-chrome.spec.ts` | Chrome 参数构造、CDP 模式不带 `--dump-dom` / `--virtual-time-budget` / `--timeout`、点击展开与滚动触发懒加载后导出 DOM |
 | `tests/tool-sitemap.spec.ts` | `sitemapindex` / `urlset` 与 CDATA / 实体解析、robots 声明发现与过滤、`path_prefix` 与 `max_urls` 截断、整站 robots 拒绝、`include_disallowed` 保留 |

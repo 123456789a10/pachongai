@@ -567,7 +567,7 @@ test('带 401 片段但正文有实际结果的搜索页不判为错误页', asy
   assert.match(content, /陸戰蛙人/)
 })
 
-test('robots 暂时读不到时说明不是站点禁止，并提示可稍后重试', async () => {
+test('robots 暂时读不到时说明不是站点禁止，优先换来源而不是反复重试', async () => {
   const ctx = new Context()
   await ctx.plugin(ToolsPlugin, {})
   await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
@@ -589,7 +589,8 @@ test('robots 暂时读不到时说明不是站点禁止，并提示可稍后重�
   const content = String(outcome[0]?.content ?? '')
   assert.match(content, /暂时无法读取该站点的 robots\.txt/)
   assert.match(content, /不代表站点禁止抓取/)
-  assert.match(content, /稍后重试/)
+  assert.match(content, /先用 web_search 找其他来源/)
+  assert.match(content, /不要在本轮反复重试同一地址/)
   assert.doesNotMatch(content, /重复请求同一地址只会再次被拒/)
   assert.deepEqual(seen, [])
 })
@@ -765,6 +766,62 @@ test('工具超时回执明确说明是抓取超时，而不是笼统的中止',
   assert.equal(outcome[0]?.isError, true, content)
   assert.match(content, /抓取超时/)
   assert.match(content, /不要立刻重抓同一地址/)
+})
+
+test('子后端自身的超时错误归一成中文回执，不把英文原文透传给模型', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: false, timeoutMs: 30_000 })
+
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async () => {
+      throw new Error('The operation was aborted due to timeout')
+    },
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://slow.example.com/page' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.equal(outcome[0]?.isError, true, content)
+  assert.match(content, /抓取超时/)
+  assert.doesNotMatch(content, /The operation was aborted/)
+  assert.match(content, /不要立刻重抓同一地址/)
+})
+
+test('PDF 下载超时单独说明不要整份重下，改抓摘要或 HTML 页面', async () => {
+  const ctx = new Context()
+  await ctx.plugin(ToolsPlugin, {})
+  await ctx.plugin(WebPlugin, { fetchProvider: 'stub' })
+  await ctx.plugin(RobotsPlugin, {})
+  await ctx.plugin(CheerioParser)
+  applyWebTool(ctx, { fetch: true, respectRobots: false, timeoutMs: 30_000 })
+
+  ctx.web.registerFetchProvider({
+    id: 'stub',
+    available: () => true,
+    fetch: async () => {
+      const error = new Error('The operation was aborted due to timeout')
+      error.name = 'TimeoutError'
+      throw error
+    },
+  })
+
+  const outcome = await ctx.tools.execute(
+    [{ id: 'c1', name: 'web_fetch', arguments: { url: 'https://example.com/report.pdf' } }],
+    {},
+  )
+  const content = String(outcome[0]?.content ?? '')
+  assert.equal(outcome[0]?.isError, true, content)
+  assert.match(content, /抓取超时/)
+  assert.match(content, /该地址是 PDF/)
+  assert.match(content, /不要重新下载同一地址/)
 })
 
 test('显式指定 provider 重抓同一地址不受默认抓取的去重记录影响', async () => {

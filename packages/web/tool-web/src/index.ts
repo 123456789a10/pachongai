@@ -249,6 +249,29 @@ function isPdfUrl(url: string): boolean {
 }
 
 /**
+ * 把后端自身的超时异常改成可操作的中文回执。
+ *
+ * 直连的 12 秒、Firecrawl 自身的超时都是原生 AbortSignal 中止，原样透传时模型
+ * 只看到一句英文 `The operation was aborted due to timeout`，不知道是超时、
+ * 更不知道下一步该换来源。PDF 地址还会在白等 12 秒后重复下载，单独说明。
+ */
+export function normalizeTimeoutError(error: unknown, url: string): unknown {
+  if (!(error instanceof Error)) return error
+  const timeoutLike =
+    error.name === 'TimeoutError' || /aborted due to timeout|operation was aborted/i.test(error.message)
+  if (!timeoutLike) return error
+  return new Error(
+    isPdfUrl(url)
+      ? `抓取超时：${url}\n` +
+          '该地址是 PDF，需要整份下载后在本机抽取文字；文件较大或站点较慢时在下载时限内没有下完，已中止。\n' +
+          '不要重新下载同一地址：改用 web_search 找摘要，或改抓同站点的 HTML 页面、该文件的说明页。'
+      : `抓取超时：${url}\n` +
+          '抓取后端在等待响应时超时，已中止。这通常是目标站点响应慢或后端排队，不是地址本身被禁止；' +
+          '不要立刻重抓同一地址，可改用其他来源、web_search 摘要，或稍后重试。',
+  )
+}
+
+/**
  * 抖音分享页地址 → 对应的公开用户主页。
  *
  * 短链 `v.douyin.com/xxx` 会 302 到 `www.iesdouyin.com/share/user/<数字>?sec_uid=...`，
@@ -784,7 +807,7 @@ export function apply(ctx: Context, config: Config): void {
         defineTool<FetchArgs, string>({
           name: 'web_fetch',
           description:
-            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。正文后可能附 [页面图片] 清单：若正文说榜单、表格、数据等「以图片形式发布」，用 web_fetch 打开清单里的图片地址即可读取图中文字（工具会调用当前模型识图），不必另找来源。要按 CSS 选择器批量抽取时直接用 crawl_pages：选择器不匹配时它的回执会带上页面结构骨架，不必先用本工具探路。默认由 HTTP 直连抓取（零成本、最快）；直连失败、或只拿到依赖 JS 渲染的空壳或验证页时会自动升级到 Firecrawl，再退到本机 Chrome 重抓。内容藏在「加载更多」、折叠区、标签页或懒加载里时，用 actions 让本机 Chrome 先点击/滚动/等待再抽取；动作的选择器没命中会报错，可先用 format=outline 看页面结构。命中 robots.txt 禁止时不会发起请求，重复请求同一地址只会再次被拒，应换同站的公开列表页、详情页、站点地图或其他来源；若只是暂时读不到 robots.txt，回执会明确说明，可稍后重试同一地址；返回验证页或登录墙时报失败，不会绕过。频道最热门视频不要抓 YouTube 的 `/videos`（Chrome 渲染常为空，Firecrawl 也只给最新上传顺序）；改用 vidIQ `https://vidiq.com/youtube-stats/channel/@<handle>/`（首页含按播放量排序的 top videos 表）或 `https://www.viewstats.com/@<handle>` 等公开统计入口，并将 `<handle>` 换成频道实际 handle。正文里已经出现答案时直接作答，不要为了「再确认一下」重复抓取同一地址。',
+            '读取一个网页。默认返回清洗后的正文 Markdown；搜索结果里的摘要只是索引，需要引用具体数据、解释原因、核实矛盾说法时，先用本工具读正文再作答。正文后可能附 [页面图片] 清单：若正文说榜单、表格、数据等「以图片形式发布」，用 web_fetch 打开清单里的图片地址即可读取图中文字（工具会调用当前模型识图），不必另找来源。要按 CSS 选择器批量抽取时直接用 crawl_pages：选择器不匹配时它的回执会带上页面结构骨架，不必先用本工具探路。默认由 HTTP 直连抓取（零成本、最快）；直连失败、或只拿到依赖 JS 渲染的空壳或验证页时会自动升级到 Firecrawl，再退到本机 Chrome 重抓。内容藏在「加载更多」、折叠区、标签页或懒加载里时，用 actions 让本机 Chrome 先点击/滚动/等待再抽取；动作的选择器没命中会报错，可先用 format=outline 看页面结构。命中 robots.txt 禁止时不会发起请求，重复请求同一地址只会再次被拒，应换同站的公开列表页、详情页、站点地图或其他来源；若只是暂时读不到 robots.txt，回执会明确说明，优先换其他来源，不要反复重试同一地址；返回验证页或登录墙时报失败，不会绕过。频道最热门视频不要抓 YouTube 的 `/videos`（Chrome 渲染常为空，Firecrawl 也只给最新上传顺序）；改用 vidIQ `https://vidiq.com/youtube-stats/channel/@<handle>/`（首页含按播放量排序的 top videos 表）或 `https://www.viewstats.com/@<handle>` 等公开统计入口，并将 `<handle>` 换成频道实际 handle。正文里已经出现答案时直接作答，不要为了「再确认一下」重复抓取同一地址。',
           parameters: {
             type: 'object',
             properties: {
@@ -858,8 +881,9 @@ export function apply(ctx: Context, config: Config): void {
                   if (toolTimer.aborted && !exec.signal.aborted) throw timedOut()
                   throw new Error(
                     `暂时无法读取该站点的 robots.txt（${verdict.reason}）${source}\n${url}\n` +
-                      '读取 robots.txt 失败，不代表站点禁止抓取；为稳妥未发起抓取请求，' +
-                      '可稍后重试本地址，或改用 web_search 找其他来源。',
+                      '读取 robots.txt 失败，不代表站点禁止抓取；为稳妥未发起抓取请求。' +
+                      '不要在本轮反复重试同一地址：先用 web_search 找其他来源或同主题的公开页面；' +
+                      '只有在没有其他来源时才稍后重试本地址。',
                   )
                 }
                 const wholeSite = verdict.reason === 'disallowed' && verdict.pattern === '/'
@@ -889,8 +913,9 @@ export function apply(ctx: Context, config: Config): void {
                 ? ctx.web.fetch({ url, provider: 'chrome', actions }, signal)
                 : fetchHtml(url, args.provider, signal)
               ).catch((error: unknown) => {
-                if (toolTimer.aborted && !exec.signal.aborted) throw timedOut()
-                throw error
+                if (exec.signal.aborted) throw error
+                if (toolTimer.aborted) throw timedOut()
+                throw normalizeTimeoutError(error, url)
               })
               if (result.image) {
                 throw new Error(
@@ -927,8 +952,9 @@ export function apply(ctx: Context, config: Config): void {
               signal,
               actions,
             ).catch((error: unknown) => {
-              if (toolTimer.aborted && !exec.signal.aborted) throw timedOut()
-              throw error
+              if (exec.signal.aborted) throw error
+              if (toolTimer.aborted) throw timedOut()
+              throw normalizeTimeoutError(error, url)
             })
             // 重定向可以把请求带到另一台主机、另一条路径，而 robots 判定针对的只是
             // 原地址。落点与请求地址不一致时再判一次，不把越界页面的正文交给模型。

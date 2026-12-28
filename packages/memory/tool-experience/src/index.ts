@@ -53,9 +53,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     () =>
       ctx.on('tools/execute', async (call, next) => {
         const startedAt = Date.now()
-        // 先取历史提示：本次失败应计入下一次统计，而不是解释当次结果。
-        const hint = settings.failureHint ? failureHint(store.data, call.name) : undefined
         const result = await next()
+        // 提示要在本次记录之前取：它只引用历史统计，不把本次失败算进去
+        const hint = settings.failureHint ? failureHint(store.data, call.name, result.content) : undefined
         record(store.data, call.name, call.arguments, result, Date.now() - startedAt)
         store.save()
         if (!hint || !result.isError) return result

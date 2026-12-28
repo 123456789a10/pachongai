@@ -108,6 +108,30 @@ test('重复失败时在工具结果后追加经验提示', async () => {
   }
 })
 
+test('经验段的常见失败只留原因，不带链接与下一步建议', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'coridis-experience-'))
+  try {
+    const ctx = await setup(root)
+    ctx.tools.register(
+      fake('web_fetch', async () => {
+        throw new Error(
+          '已跳过：robots.txt 不允许抓取该地址（disallowed，命中规则 /）（来源 https://www.zhihu.com/robots.txt）\n' +
+            'https://www.zhihu.com/people/x\n该路径是站点明确声明的不可抓取范围，本工具不会绕过。',
+        )
+      }),
+    )
+    await call(ctx, 'web_fetch')
+    await call(ctx, 'web_fetch')
+
+    const text = ctx.systemPrompt.assemble().text
+    assert.match(text, /常见失败：已跳过：robots\.txt 不允许抓取该地址/)
+    assert.doesNotMatch(text, /zhihu\.com/)
+    assert.doesNotMatch(text, /本工具不会绕过/)
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+  }
+})
+
 test('本次错误与历史高频错误不同类时不追加无关原因', async () => {
   const root = await mkdtemp(join(tmpdir(), 'coridis-experience-'))
   try {

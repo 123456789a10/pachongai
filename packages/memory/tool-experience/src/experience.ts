@@ -42,9 +42,10 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /\b(?:api[_-]?key|token|secret)\s*[:=]\s*\S+/gi,
 ]
 
-/** 折叠空白并抹掉常见凭据形态；错误文本会进入提示词，必须先过这一层。 */
+/** 错误回执第一行就是原因；多行回执的 URL 与「下一步怎么做」不进入经验。 */
 export function sanitize(text: string): string {
-  let out = text.replace(/\s+/g, ' ').trim()
+  const firstLine = text.split(/\r?\n/).find((line) => line.trim().length > 0) ?? ''
+  let out = firstLine.replace(/\s+/g, ' ').trim()
   for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, '[凭据]')
   return out.slice(0, 160)
 }
@@ -56,6 +57,25 @@ function errorKey(text: string): string {
     .replace(/\b[0-9a-f]{8,}\b/gi, '<id>')
     .replace(/\d+/g, 'N')
     .slice(0, 80)
+}
+
+/**
+ * 进系统提示词的那一句为什么失败：只留原因本身。
+ *
+ * 失败样本常是多段回执（原因 + 链接 + 下一步建议，例：robots 拒绝的回执）；
+ * 整段拼进提示词既撑预算，又把「下一步怎么做」当成「为什么失败」。
+ * 去掉来源括号与链接，在建议句之前截断，再限 80 字。
+ */
+function briefError(text: string): string {
+  let out = text
+    .replace(/（来源[^）]*）/g, '')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const cut = out.search(/。|；|;|\*\*|该路径|不要|可改用|请改用/)
+  if (cut > 0) out = out.slice(0, cut)
+  out = out.replace(/[，,、：:\s]+$/, '').trim()
+  return out.length > 80 ? `${out.slice(0, 80)}…` : out
 }
 
 function emptyStats(): ToolStats {
@@ -116,9 +136,9 @@ function helpfulArgKey(stats: ToolStats): string | undefined {
 function describe(stats: ToolStats): string {
   const parts = [`${stats.calls} 次调用，成功 ${stats.calls - stats.failures} 次`]
   const error = topError(stats)
-  if (error) parts.push(`常见失败：${error.sample}（${error.count} 次）`)
+  if (error) parts.push(`常见失败：${briefError(error.sample)}（${error.count} 次）`)
   if (stats.calls >= 3 && stats.failures / stats.calls >= 0.5) {
-    parts.push('失败率偏高，先核对参数与凭据')
+    parts.push('失败率偏高，先核对参数')
   }
   const average = stats.totalMs / stats.calls
   if (average >= 10_000) parts.push(`平均耗时 ${(average / 1000).toFixed(1)}s，避免无节制重试`)

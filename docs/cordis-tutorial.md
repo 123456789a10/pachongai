@@ -28,7 +28,7 @@
 
 ### 示例约定
 
-- 语言为 TypeScript，运行环境为 Node.js 22.19 及以上。
+- 语言为 TypeScript，运行环境为 Node.js 24 及以上。
 - 框架使用 `@deepseek-ai/cordis` 4.0.5，配置校验使用 `@deepseek-ai/schemastery`。
 - 示例用 tsx 直接运行 TypeScript，不要求先编译。
 - 为了突出主线，示例省略了重复的 `import`；每段代码都可以独立补全。
